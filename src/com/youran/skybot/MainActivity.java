@@ -791,7 +791,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.1.6 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot 0.1.7 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -863,7 +863,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(18), 0, 0);
         box.addView(name);
-        TextView ver = tv("Sky Bot · v0.1.6", 13, MUTED, false);
+        TextView ver = tv("Sky Bot · v0.1.7", 13, MUTED, false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(4), 0, 0);
         box.addView(ver);
@@ -2123,7 +2123,7 @@ public class MainActivity extends Activity {
         spacerV.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
         box.addView(spacerV);
         drawerItem(box, "ic_gear", "系统设置", "", 7, "settings", -1);
-        TextView ver = tv("v0.1.6", 12, MUTED, false);
+        TextView ver = tv("v0.1.7", 12, MUTED, false);
         ver.setPadding(dp(12), dp(8), 0, 0);
         box.addView(ver);
 
@@ -2538,8 +2538,8 @@ public class MainActivity extends Activity {
         section("相关资源");
         pageDesc("文档与生态资源，帮助你更好地使用 SkyBOT。");
         LinearLayout res = card();
-        res.addView(resourceRow("GitHub", "SkyBOT 源码与插件生态（开源准备中）",
-                "https://github.com/"));
+        res.addView(resourceRow("GitHub", "SkyBOT 源码与插件生态（已开源 MIT）",
+                "https://github.com/youran717/skybot"));
         res.addView(resourceRow("插件市场", "在插件页从 GitHub 获取 skybot-plugin 插件", null));
         res.addView(resourceRow("连接诊断", "检查各平台连接与配置", null));
         pageBox.addView(res);
@@ -6334,7 +6334,7 @@ void pageProfiles() {
         TextView aboutTitle = section("关于");
         anchor("about", aboutTitle);
         LinearLayout about = card();
-        about.addView(kvRow("Sky Bot", "0.1.6"));
+        about.addView(kvRow("Sky Bot", "0.1.7"));
         LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，手动下载安装包");
         Button updBtn = btn("检查更新", false);
         updBtn.setOnClickListener(new View.OnClickListener() {
@@ -6384,12 +6384,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.1.6：修 pip 镜像源高亮不同步");
+        LinearLayout changeRow = featureRow("更新日志", "0.1.7：官方文档与开源文案更新");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
@@ -6413,7 +6413,13 @@ void pageProfiles() {
         });
         ghRow.addView(ghBtn);
         about.addView(ghRow);
-        about.addView(planRow("官方文档", "文档站计划中，先看 App 内各页说明"));
+        LinearLayout docRow = featureRow("官方文档", "官网与插件开发文档已上线：youran717.github.io/skybot");
+        Button docBtn = btn("打开", false);
+        docBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openUrl("https://youran717.github.io/skybot/"); }
+        });
+        docRow.addView(docBtn);
+        about.addView(docRow);
         LinearLayout faqRow = featureRow("常见问题", "连接、保活、插件市场");
         Button faqBtn = btn("查看", false);
         faqBtn.setOnClickListener(new View.OnClickListener() {
