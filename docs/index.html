@@ -55,7 +55,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <body>
 <header><div class="wrap"><nav>
 <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>SkyBOT</a>
-<div class="links"><a href="#features">功能</a><a href="#plugins">插件</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
+<div class="links"><a href="#features">功能</a><a href="#plugins">插件</a><a href="plugin.html">插件开发</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
 <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
 <a class="btn primary" style="padding:9px 18px" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
 </nav></div></header>
@@ -102,14 +102,14 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <div>
 <h2>插件用 Python 写</h2>
 <p class="sub">插件市场在 App 里就能逛，看到喜欢的点安装。自己写也不难，一个文件搞定，写好打包成 zip，右下角加号导入，或者发到 GitHub，仓库名 skybot-plugin-开头、打上 skybot-plugin 标签，市场就能刷到。</p>
-<a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">看插件开发说明</a>
+<a class="btn" href="plugin.html">看插件开发文档</a>
 </div>
 <div class="code">from skybot import Star, command
 
-class Hello(Star):
+class Main(Star):
     @command("hello")
-    async def hello(self, event, ctx):
-        return event.plain_result("你好，我是 SkyBOT")</div>
+    async def hello(self, event):
+        yield event.plain_result("你好，我是 Python 插件！")</div>
 </div></section>
 
 <section id="faq" class="reveal">
@@ -135,6 +135,7 @@ class Hello(Star):
 
 <footer><div class="wrap foot">
 <span><b>SkyBOT</b> · 手机上就能跑的 AI 机器人</span><span class="sp"></span>
+<a href="plugin.html">插件开发</a>
 <a href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
 <a href="https://github.com/youran717/skybot/releases" target="_blank" rel="noopener">下载</a>
 <a href="#faq">常见问题</a>
