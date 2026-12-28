@@ -270,7 +270,7 @@ class Main(Star):
 <section id="notes">
 <h2>注意事项</h2>
 <div class="grid">
-<div class="mini"><h3>没有 pip</h3><p>内置标准库可用，例如 json、urllib、asyncio、sqlite3、ssl。不能在线装第三方库；纯 Python 单文件库可以把 <code>.py</code> 放进插件包一起带上。</p></div>
+<div class="mini"><h3>内置 pip</h3><p>插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源；plugin.json 写 <code>dependencies</code> 安装插件时自动装依赖。带编译的库如 numpy 在安卓上装不了。</p></div>
 <div class="mini"><h3>单次执行 10 秒</h3><p>插件执行超过 10 秒会被重启。网络请求要设超时，别让一条消息卡太久。</p></div>
 <div class="mini"><h3>权限要声明</h3><p>收消息、回复、日志、配置、AI、网络、文件都要在 <code>permissions</code> 里声明，没声明的能力会被忽略。</p></div>
 <div class="mini"><h3>权限不是沙箱</h3><p>插件等于在本机运行代码。发布时写清用途，用户也只应安装信任来源的插件。</p></div>

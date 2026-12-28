@@ -55,7 +55,7 @@ public class PluginManager {
     };
     static final long MAX_PLUGIN_BYTES = 20L * 1024 * 1024;
     static final int API_VERSION = 1;
-    static final String RUNTIME_VERSION = "3.14.2-1";
+    static final String RUNTIME_VERSION = "3.14.2-2";
     static final long DISPATCH_TIMEOUT_MS = 10000;
     static final long LOAD_TIMEOUT_MS = 30000;
 
@@ -64,6 +64,7 @@ public class PluginManager {
         public String entry = "main.py", repo = "", source = "", downloadUrl = "", sha256 = "";
         public int apiVersion = 1;
         public List<String> permissions = new ArrayList<String>();
+        public List<String> dependencies = new ArrayList<String>();
         public File file;               // 已安装目录（或旧版 Java 插件包文件）
         public boolean enabled = false;
         public boolean loaded = false;
@@ -239,6 +240,11 @@ public class PluginManager {
                 String s = perms.optString(i, "").trim();
                 if (s.length() > 0) p.permissions.add(s);
             }
+        }
+        JSONArray deps = o.optJSONArray("dependencies");
+        if (deps != null) for (int i = 0; i < deps.length(); i++) {
+            String d = deps.optString(i, "").trim();
+            if (d.length() > 0) p.dependencies.add(d);
         }
         if (!p.id.matches("[A-Za-z0-9._-]{1,64}"))
             throw new IOException("插件清单 id 不合法（只能用字母、数字、点、横线、下划线）");
@@ -464,6 +470,7 @@ public class PluginManager {
             new File(home, "skybot_host.py").getAbsolutePath());
         Map<String, String> env = pb.environment();
         env.put("PYTHONHOME", home.getAbsolutePath());
+        env.put("PYTHONPATH", packagesDir().getAbsolutePath());
         env.put("PYTHONDONTWRITEBYTECODE", "1");
         env.put("PYTHONIOENCODING", "utf-8");
         env.put("HOME", core.ctx.getFilesDir().getAbsolutePath());
@@ -917,6 +924,20 @@ public class PluginManager {
         reloadHostAsync();
         core.log("Python插件已安装：" + p.name + " v" + p.version
             + "（来源 " + s.source + "）");
+        if (!p.dependencies.isEmpty()) {
+            final PluginInfo fp = p;
+            new Thread(new Runnable() { public void run() {
+                try {
+                    core.log("正在为插件「" + fp.name + "」安装依赖："
+                        + fp.dependencies);
+                    pipInstall(fp.dependencies, pipIndexUrl(), null);
+                    core.log("插件「" + fp.name + "」依赖安装完成");
+                } catch (Exception e) {
+                    core.log("插件「" + fp.name + "」依赖安装失败：" + e.getMessage()
+                        + "（可在插件页 pip 库里手动装）");
+                }
+            }}).start();
+        }
         return p;
     }
 
@@ -972,6 +993,172 @@ public class PluginManager {
         f.delete();
     }
 
+
+    // ---------------- pip（纯 Python 库） ----------------
+    public interface PipLog { void line(String s); }
+    public File packagesDir() {
+        File d = new File(core.ctx.getFilesDir(), "python-packages");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+    public String pipIndexUrl() {
+        String u = core.cfg("pipIndexUrl", "").trim();
+        if (u.length() == 0) u = "https://pypi.tuna.tsinghua.edu.cn/simple";
+        return u;
+    }
+    public static boolean validPipSpec(String spec) {
+        return spec != null && spec.matches(
+            "[A-Za-z0-9._-]+(\\[[A-Za-z0-9,._-]+\\])?([<>=!~]=?[A-Za-z0-9.*+!-]+)?");
+    }
+    /** 首次用 pip 时把 ensurepip 内置 pip wheel 解压到 python-packages。 */
+    synchronized void ensurePip() throws Exception {
+        File pkgs = packagesDir();
+        if (new File(pkgs, "pip").isDirectory()) return;
+        File home = ensureRuntime();
+        File bundled = new File(home, "lib/python3.14/ensurepip/_bundled");
+        File[] wheels = bundled.listFiles();
+        File wheel = null;
+        if (wheels != null) for (File f : wheels)
+            if (f.getName().startsWith("pip-") && f.getName().endsWith(".whl")) wheel = f;
+        if (wheel == null) throw new IOException("内置 pip 不见了，请覆盖重装 App");
+        ZipFile zip = new ZipFile(wheel);
+        try {
+            java.util.Enumeration<? extends ZipEntry> en = zip.entries();
+            byte[] buf = new byte[16384];
+            while (en.hasMoreElements()) {
+                ZipEntry e = en.nextElement();
+                File out = new File(pkgs, e.getName());
+                if (!out.getCanonicalPath().startsWith(pkgs.getCanonicalPath())) continue;
+                if (e.isDirectory()) { out.mkdirs(); continue; }
+                out.getParentFile().mkdirs();
+                InputStream in = zip.getInputStream(e);
+                FileOutputStream fos = new FileOutputStream(out);
+                int n; while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                fos.close();
+            }
+        } finally { zip.close(); }
+        core.log("pip 已就绪（纯 Python 库可装，带编译的库如 numpy 装不了）");
+    }
+    /** pip 安装纯 Python 库到 python-packages。log 可为 null。 */
+    public void pipInstall(List<String> specs, String indexUrl, final PipLog log)
+            throws Exception {
+        for (String sp : specs)
+            if (!validPipSpec(sp))
+                throw new IOException("包名格式不对：" + sp + "（只填包名，如 requests 或 requests==2.32.0）");
+        ensurePip();
+        File home = ensureRuntime();
+        String nativeDir = core.ctx.getApplicationInfo().nativeLibraryDir;
+        File launcher = new File(nativeDir, "libskybotpython.so");
+        if (!launcher.exists()) throw new IOException("找不到 Python 启动器，这个包可能不是 arm64 版");
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(launcher.getAbsolutePath()); cmd.add("-u"); cmd.add("-m"); cmd.add("pip");
+        cmd.add("install"); cmd.add("--target"); cmd.add(packagesDir().getAbsolutePath());
+        cmd.add("--only-binary=:all:"); cmd.add("--no-cache-dir");
+        cmd.add("--disable-pip-version-check");
+        if (indexUrl != null && indexUrl.trim().length() > 0) {
+            cmd.add("-i"); cmd.add(indexUrl.trim());
+        }
+        cmd.addAll(specs);
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        Map<String, String> env = pb.environment();
+        env.put("PYTHONHOME", home.getAbsolutePath());
+        env.put("PYTHONPATH", packagesDir().getAbsolutePath());
+        env.put("PYTHONDONTWRITEBYTECODE", "1");
+        env.put("PYTHONIOENCODING", "utf-8");
+        env.put("HOME", core.ctx.getFilesDir().getAbsolutePath());
+        env.put("TMPDIR", core.ctx.getCacheDir().getAbsolutePath());
+        env.put("LD_LIBRARY_PATH", nativeDir);
+        env.put("SSL_CERT_DIR", "/system/etc/security/cacerts");
+        env.put("LANG", "C.UTF-8");
+        pb.redirectErrorStream(true);
+        final Process proc = pb.start();
+        final StringBuilder all = new StringBuilder();
+        Thread reader = new Thread(new Runnable() { public void run() {
+            try {
+                BufferedReader r = new BufferedReader(new InputStreamReader(
+                    proc.getInputStream(), "UTF-8"));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    synchronized (all) { all.append(line).append("\n"); }
+                    if (log != null) log.line(line);
+                    core.log("[pip] " + line);
+                }
+            } catch (Exception ignored) {}
+        }});
+        reader.setDaemon(true); reader.start();
+        long deadline = System.currentTimeMillis() + 240000;
+        int code = -1;
+        while (System.currentTimeMillis() < deadline) {
+            try { code = proc.exitValue(); break; }
+            catch (IllegalThreadStateException e) { Thread.sleep(300); }
+        }
+        if (code == -1) {
+            proc.destroy();
+            throw new IOException("pip 安装超时（4 分钟），检查网络或换镜像源重试");
+        }
+        reader.join(3000);
+        if (code != 0) {
+            String out;
+            synchronized (all) { out = all.toString(); }
+            if (out.contains("No matching distribution") || out.contains("Could not find a version"))
+                throw new IOException("没有兼容的纯 Python 包（带编译的库如 numpy、Pillow 在安卓上装不了），或包名写错了");
+            if (out.contains("Connection") || out.contains("timed out") || out.contains("NameResolution") || out.contains("SSLError"))
+                throw new IOException("网络连不上镜像源，检查网络或换镜像源重试");
+            throw new IOException("pip 安装失败，看上面日志最后一行");
+        }
+        hostDirty = true;
+        reloadHostAsync();
+    }
+    /** 已装库列表：每项 [包名, 版本]，扫 dist-info。 */
+    public List<String[]> pipList() {
+        List<String[]> out = new ArrayList<String[]>();
+        File[] dirs = packagesDir().listFiles();
+        if (dirs != null) for (File d : dirs) {
+            String n = d.getName();
+            if (!d.isDirectory() || !n.endsWith(".dist-info")) continue;
+            String baseName = n.substring(0, n.length() - ".dist-info".length());
+            int dash = baseName.lastIndexOf('-');
+            if (dash > 0) out.add(new String[]{baseName.substring(0, dash),
+                baseName.substring(dash + 1)});
+            else out.add(new String[]{baseName, ""});
+        }
+        Collections.sort(out, new java.util.Comparator<String[]>() {
+            public int compare(String[] a, String[] b) { return a[0].compareToIgnoreCase(b[0]); }
+        });
+        return out;
+    }
+    /** 卸载：按 dist-info/RECORD 删文件。pip 本体不许卸。 */
+    public void pipUninstall(String name) throws Exception {
+        if ("pip".equalsIgnoreCase(name)) throw new IOException("pip 本体不能卸载");
+        File pkgs = packagesDir();
+        File[] dirs = pkgs.listFiles();
+        File distInfo = null;
+        if (dirs != null) for (File d : dirs) {
+            String n = d.getName();
+            if (d.isDirectory() && n.endsWith(".dist-info")
+                    && n.toLowerCase().startsWith(name.toLowerCase().replace('-', '_') + "-"))
+                distInfo = d;
+        }
+        if (distInfo == null) throw new IOException("没找到已装的库：" + name);
+        File record = new File(distInfo, "RECORD");
+        if (record.exists()) {
+            BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(record), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                String path = line.split(",")[0].trim();
+                if (path.length() == 0 || path.contains("..")) continue;
+                File f = new File(pkgs, path);
+                if (f.getCanonicalPath().startsWith(pkgs.getCanonicalPath())) f.delete();
+            }
+            r.close();
+        }
+        deleteRecursive(distInfo);
+        hostDirty = true;
+        reloadHostAsync();
+        core.log("pip 已卸载：" + name);
+    }
+
     // ---------------- HTTP（只走 HTTPS，手动跟随重定向） ----------------
     byte[] httpGetBytes(String url, int timeoutMs) throws Exception {
         String current = url;
@@ -982,7 +1169,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.1.2");
+            c.setRequestProperty("User-Agent", "SkyBot/0.1.6");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

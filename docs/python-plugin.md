@@ -120,8 +120,18 @@ def on_message(event, ctx):
 ## 标准库与第三方库
 
 内置完整标准库（json、urllib、asyncio、sqlite3、ssl 等都能用，
-去掉了 test/idle/tkinter 等用不上的部分）。没有 pip，不能装第三方库；
-纯 Python 的单文件库可以把 .py 放进插件包一起带上，`import` 即可。
+去掉了 test/idle/tkinter 等用不上的部分）。
+
+0.1.3 起内置 pip：插件页「pip 库」可装纯 Python 第三方库
+（如 requests、beautifulsoup4），可选清华/PyPI 官方/阿里云/自定义镜像源，
+装好的库所有插件共用，`import` 即可。带编译的库如 numpy、Pillow
+在安卓上没有兼容包，装不了。纯 Python 单文件库也可以把 .py 放进插件包。
+
+插件可在 plugin.json 声明依赖，安装插件后自动 pip 安装：
+
+```json
+"dependencies": ["requests", "beautifulsoup4>=4.12"]
+```
 
 ## 安装与发布
 

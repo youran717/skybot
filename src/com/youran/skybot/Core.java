@@ -1692,7 +1692,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.2");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -1701,7 +1701,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.2");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -1874,7 +1874,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.1.2");
+            root.put("app","skybot"); root.put("version","0.1.6");
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -1945,109 +1945,193 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.1.2";
+    public static final String APP_VERSION="0.1.6";
     public static final String UPDATE_REPO="youran717/skybot";
-    /** 返回 JSONObject：state=new/latest/error，tag/name/body/apkUrl/htmlUrl/message。 */
-    public JSONObject checkAppUpdateInfo(){
-        JSONObject out=new JSONObject();
+    String updateRepo(){
         String repo=cfg("updateRepo","").trim();
         if(repo.length()==0) repo=UPDATE_REPO;
         repo=repo.replace("https://github.com/","").replace("http://github.com/","");
         while(repo.endsWith("/")) repo=repo.substring(0,repo.length()-1);
         if(repo.endsWith(".git")) repo=repo.substring(0,repo.length()-4);
-        try{
-            Map<String,String> h=new HashMap<String,String>();
-            h.put("Accept","application/vnd.github+json");
-            String resp=httpGetH("https://api.github.com/repos/"+repo+"/releases/latest",h,15000);
-            JSONObject o=new JSONObject(resp);
+        return repo;
+    }
+    String apkUrlFor(String repo,String tag){
+        String ver=tag.replaceFirst("^[vV]","");
+        return githubMirrorUrl("https://github.com/"+repo+"/releases/download/"
+            +tag+"/skybot-"+ver+".apk");
+    }
+    static String htmlToText(String s){
+        if(s==null) return "";
+        s=s.replaceAll("(?i)</(p|h[1-6]|li|ul|ol|div|tr)>","\n")
+           .replaceAll("(?i)<br[^>]*>","\n")
+           .replaceAll("(?i)<li[^>]*>","· ")
+           .replaceAll("<[^>]+>","");
+        s=s.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"")
+           .replace("&#39;","'").replace("&apos;","'").replace("&nbsp;"," ")
+           .replace("&amp;","&");
+        s=s.replaceAll("[ \t]+"," ").replaceAll("\n{3,}","\n\n");
+        return s.trim();
+    }
+    static String xmlTag(String block,String tag){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile(
+            "<"+tag+"[^>]*>(.*?)</"+tag+">",java.util.regex.Pattern.DOTALL).matcher(block);
+        return m.find()?m.group(1).trim():"";
+    }
+    /** 主来源：releases.atom 订阅，不吃 api.github.com 未认证限额。 */
+    JSONArray fetchReleasesAtom(String repo) throws Exception{
+        String xml=httpGet("https://github.com/"+repo+"/releases.atom",15000);
+        JSONArray list=new JSONArray();
+        java.util.regex.Matcher em=java.util.regex.Pattern.compile(
+            "<entry>(.*?)</entry>",java.util.regex.Pattern.DOTALL).matcher(xml);
+        while(em.find()){
+            String e=em.group(1);
+            String id=xmlTag(e,"id");
+            String tag=id.substring(id.lastIndexOf('/')+1);
+            if(tag.length()==0) continue;
+            String title=htmlToText(xmlTag(e,"title"));
+            String body=htmlToText(xmlTag(e,"content"));
+            if(body.length()>4000) body=body.substring(0,4000);
+            boolean pre=tag.toLowerCase().matches(".*(alpha|beta|rc|pre|dev).*");
+            JSONObject r=new JSONObject();
+            r.put("tag",tag); r.put("name",title.length()>0?title:tag);
+            r.put("body",body);
+            r.put("published",xmlTag(e,"updated"));
+            r.put("prerelease",pre);
+            r.put("htmlUrl","https://github.com/"+repo+"/releases/tag/"+tag);
+            r.put("apkUrl",apkUrlFor(repo,tag));
+            list.put(r);
+        }
+        if(list.length()==0) throw new IOException("empty");
+        return list;
+    }
+    /** 备选来源：GitHub API（未认证有每小时限额，共享 IP 容易 403）。 */
+    JSONArray fetchReleasesApi(String repo) throws Exception{
+        Map<String,String> h=new HashMap<String,String>();
+        h.put("Accept","application/vnd.github+json");
+        String resp=httpGetH("https://api.github.com/repos/"+repo+"/releases?per_page=30",h,15000);
+        JSONArray arr=new JSONArray(resp);
+        JSONArray list=new JSONArray();
+        for(int i=0;i<arr.length();i++){
+            JSONObject o=arr.optJSONObject(i);
+            if(o==null||o.optBoolean("draft",false)) continue;
             String tag=o.optString("tag_name","");
-            if(tag.length()==0){
-                out.put("state","error");
-                out.put("message","检查更新失败（中文提示：仓库还没有发布版本）。");
-                return out;
-            }
+            if(tag.length()==0) continue;
             String apkUrl="";
             JSONArray assets=o.optJSONArray("assets");
-            if(assets!=null) for(int i=0;i<assets.length();i++){
-                JSONObject a=assets.optJSONObject(i);
-                if(a==null) continue;
-                String n=a.optString("name","");
-                if(n.toLowerCase().endsWith(".apk")){
+            if(assets!=null) for(int j=0;j<assets.length();j++){
+                JSONObject a=assets.optJSONObject(j);
+                if(a!=null&&a.optString("name","").toLowerCase().endsWith(".apk")){
                     apkUrl=a.optString("browser_download_url",""); break;
                 }
             }
-            out.put("tag",tag);
-            out.put("name",o.optString("name",tag));
-            out.put("body",o.optString("body",""));
-            out.put("htmlUrl",o.optString("html_url",""));
-            out.put("apkUrl",apkUrl.length()>0?githubMirrorUrl(apkUrl):"");
-            int cmp=PluginManager.compareVersion(tag.replaceFirst("^[vV]",""),APP_VERSION);
-            if(cmp>0){
-                out.put("state","new");
-                out.put("message","有新版本 "+tag+"（当前 "+APP_VERSION+"）。手动下载安装包后覆盖安装，数据保留，不会自动安装。");
-            }else{
-                out.put("state","latest");
-                out.put("message","已是最新版本（当前 "+APP_VERSION+"，仓库最新 "+tag+"）。");
-            }
-        }catch(Exception e){
-            try{
-                out.put("state","error");
-                out.put("message","检查更新失败（中文提示：网络连不上 GitHub，检查网络或在系统设置-网络里配镜像后再试）："+e.getMessage());
-            }catch(Exception ignored){}
+            String body=o.optString("body","");
+            if(body.length()>4000) body=body.substring(0,4000);
+            JSONObject r=new JSONObject();
+            r.put("tag",tag); r.put("name",o.optString("name",tag));
+            r.put("body",body);
+            r.put("published",o.optString("published_at",""));
+            r.put("prerelease",o.optBoolean("prerelease",false));
+            r.put("htmlUrl",o.optString("html_url",""));
+            r.put("apkUrl",apkUrl.length()>0?githubMirrorUrl(apkUrl):apkUrlFor(repo,tag));
+            list.put(r);
         }
-        return out;
+        if(list.length()==0) throw new IOException("empty");
+        return list;
     }
-    /** 版本列表（更新页）：GitHub Releases 列表 API。includePre=false 过滤预发布。 */
-    public JSONObject fetchReleases(boolean includePre){
+    static String friendlyUpdateError(Exception e){
+        String m=e==null?"":String.valueOf(e.getMessage());
+        if(m.contains("403")||m.toLowerCase().contains("rate limit"))
+            return "GitHub 限流了（开 VPN 时共享网络常见）。稍后再试，或关掉 VPN 再检查。";
+        if(m.contains("404")) return "仓库或版本不存在，检查更新仓库设置。";
+        if(m.contains("empty")) return "仓库还没有发布版本。";
+        return "网络连不上 GitHub，检查网络后再试。";
+    }
+    JSONObject releasesOut(JSONArray all,boolean includePre,boolean cached,String note){
         JSONObject out=new JSONObject();
-        String repo=cfg("updateRepo","").trim();
-        if(repo.length()==0) repo=UPDATE_REPO;
-        repo=repo.replace("https://github.com/","").replace("http://github.com/","");
-        while(repo.endsWith("/")) repo=repo.substring(0,repo.length()-1);
-        if(repo.endsWith(".git")) repo=repo.substring(0,repo.length()-4);
         try{
-            Map<String,String> h=new HashMap<String,String>();
-            h.put("Accept","application/vnd.github+json");
-            String resp=httpGetH("https://api.github.com/repos/"+repo+"/releases?per_page=30",h,15000);
-            JSONArray arr=new JSONArray(resp);
             JSONArray list=new JSONArray();
             String latestTag=""; boolean hasNew=false;
-            for(int i=0;i<arr.length();i++){
-                JSONObject o=arr.optJSONObject(i);
-                if(o==null||o.optBoolean("draft",false)) continue;
-                boolean pre=o.optBoolean("prerelease",false);
-                if(pre&&!includePre) continue;
-                String tag=o.optString("tag_name","");
-                if(tag.length()==0) continue;
-                String apkUrl="";
-                JSONArray assets=o.optJSONArray("assets");
-                if(assets!=null) for(int j=0;j<assets.length();j++){
-                    JSONObject a=assets.optJSONObject(j);
-                    if(a!=null&&a.optString("name","").toLowerCase().endsWith(".apk")){
-                        apkUrl=a.optString("browser_download_url",""); break;
-                    }
-                }
+            for(int i=0;i<all.length();i++){
+                JSONObject r=all.optJSONObject(i);
+                if(r==null) continue;
+                if(r.optBoolean("prerelease",false)&&!includePre) continue;
+                String tag=r.optString("tag","");
                 int cmp=PluginManager.compareVersion(tag.replaceFirst("^[vV]",""),APP_VERSION);
-                JSONObject r=new JSONObject();
-                r.put("tag",tag); r.put("name",o.optString("name",tag));
-                r.put("body",o.optString("body",""));
-                r.put("published",o.optString("published_at",""));
-                r.put("prerelease",pre);
-                r.put("htmlUrl",o.optString("html_url",""));
-                r.put("apkUrl",apkUrl.length()>0?githubMirrorUrl(apkUrl):"");
-                r.put("isNew",cmp>0); r.put("isCurrent",cmp==0);
-                list.put(r);
+                JSONObject c=new JSONObject(r.toString());
+                c.put("isNew",cmp>0); c.put("isCurrent",cmp==0);
+                list.put(c);
                 if(latestTag.length()==0) latestTag=tag;
                 if(cmp>0) hasNew=true;
             }
             out.put("state","ok"); out.put("releases",list);
             out.put("latestTag",latestTag); out.put("hasNew",hasNew);
-            out.put("message",list.length()==0?"仓库还没有发布版本。":"");
-        }catch(Exception e){
-            try{
-                out.put("state","error"); out.put("releases",new JSONArray());
-                out.put("message","检查更新失败（中文提示：网络连不上 GitHub，检查网络或在系统设置-网络里配镜像后再试）："+e.getMessage());
-            }catch(Exception ignored){}
+            out.put("cached",cached);
+            out.put("message",note==null?"":note);
+        }catch(Exception ignored){}
+        return out;
+    }
+    /** 版本列表（更新页）：atom 优先，API 备选，失败显示上次缓存。 */
+    public JSONObject fetchReleases(boolean includePre){
+        String repo=updateRepo();
+        Exception lastErr=null;
+        try{
+            JSONArray list=fetchReleasesAtom(repo);
+            setCfg("releasesCache",list.toString());
+            setCfg("releasesCacheAt",String.valueOf(System.currentTimeMillis()));
+            return releasesOut(list,includePre,false,"");
+        }catch(Exception e){ lastErr=e; }
+        try{
+            JSONArray list=fetchReleasesApi(repo);
+            setCfg("releasesCache",list.toString());
+            setCfg("releasesCacheAt",String.valueOf(System.currentTimeMillis()));
+            return releasesOut(list,includePre,false,"");
+        }catch(Exception e){ lastErr=e; }
+        try{
+            String cache=cfg("releasesCache","");
+            if(cache.length()>2){
+                JSONArray list=new JSONArray(cache);
+                if(list.length()>0)
+                    return releasesOut(list,includePre,true,
+                        friendlyUpdateError(lastErr)+"下面是上次检查到的版本。");
+            }
+        }catch(Exception ignored){}
+        JSONObject out=new JSONObject();
+        try{
+            out.put("state","error"); out.put("releases",new JSONArray());
+            out.put("message","检查更新失败："+friendlyUpdateError(lastErr));
+        }catch(Exception ignored){}
+        return out;
+    }
+    /** 返回 JSONObject：state=new/latest/error，tag/name/body/apkUrl/htmlUrl/message。 */
+    public JSONObject checkAppUpdateInfo(){
+        JSONObject out=new JSONObject();
+        JSONObject o=fetchReleases(false);
+        try{
+            JSONArray list=o.optJSONArray("releases");
+            if(!"ok".equals(o.optString("state",""))||list==null||list.length()==0){
+                out.put("state","error");
+                out.put("message",o.optString("message","检查更新失败，稍后再试。"));
+                return out;
+            }
+            JSONObject r=list.optJSONObject(0);
+            String tag=r.optString("tag","");
+            out.put("tag",tag); out.put("name",r.optString("name",tag));
+            out.put("body",r.optString("body",""));
+            out.put("htmlUrl",r.optString("htmlUrl",""));
+            out.put("apkUrl",r.optString("apkUrl",""));
+            int cmp=PluginManager.compareVersion(tag.replaceFirst("^[vV]",""),APP_VERSION);
+            String note=o.optBoolean("cached",false)?"（网络失败，显示上次检查结果）":"";
+            if(cmp>0){
+                out.put("state","new");
+                out.put("message","有新版本 "+tag+"（当前 "+APP_VERSION+"）"+note
+                    +"。手动下载安装包后覆盖安装，数据保留，不会自动安装。");
+            }else{
+                out.put("state","latest");
+                out.put("message","已是最新版本（当前 "+APP_VERSION+"，仓库最新 "+tag+"）"+note+"。");
+            }
+        }catch(Exception ignored){
+            try{ out.put("state","error"); out.put("message","检查更新失败，稍后再试。"); }
+            catch(Exception ignored2){}
         }
         return out;
     }

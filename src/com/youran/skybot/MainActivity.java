@@ -34,7 +34,6 @@ import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -650,6 +649,11 @@ public class MainActivity extends Activity {
         });
         return b;
     }
+    /** 选项按钮选中态重绘：切换后立即调用，高亮与保存值一致（0.1.6）。 */
+    void styleBtn(Button b, boolean primary) {
+        b.setTextColor(primary ? Color.WHITE : ACCENT_DARK);
+        b.setBackground(round(primary ? ACCENT : ACCENT_SOFT, 16));
+    }
     Button dangerBtn(String s) {
         Button b = btn(s, false);
         b.setTextColor(pal.danger);
@@ -787,7 +791,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.1.2 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot 0.1.6 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -859,7 +863,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(18), 0, 0);
         box.addView(name);
-        TextView ver = tv("Sky Bot · v0.1.2", 13, MUTED, false);
+        TextView ver = tv("Sky Bot · v0.1.6", 13, MUTED, false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(4), 0, 0);
         box.addView(ver);
@@ -1788,13 +1792,13 @@ public class MainActivity extends Activity {
         });
         opt.addView(refresh);
         pageBox.addView(opt);
-        pageBox.addView(section("更新日志"));
+        section("更新日志");
         final LinearLayout logCard = card();
         final TextView logText = tv("加载中…", 14, INK, false);
         logText.setTextIsSelectable(true);
         logCard.addView(logText);
         pageBox.addView(logCard);
-        pageBox.addView(section("版本列表"));
+        section("版本列表");
         final LinearLayout listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
         listBox.addView(tv("加载中…", 13, MUTED, false));
@@ -1826,12 +1830,14 @@ public class MainActivity extends Activity {
                             listBox.addView(tv("暂无版本。", 13, MUTED, false));
                             return;
                         }
+                        String cachedNote = o.optBoolean("cached", false)
+                                ? "\n" + o.optString("message", "") : "";
                         if (o.optBoolean("hasNew", false))
                             bannerText.setText("有新版本 " + o.optString("latestTag", "")
-                                    + " 可用，在下面版本列表点查看，手动下载安装包覆盖安装。");
+                                    + " 可用，在下面版本列表点查看，手动下载安装包覆盖安装。" + cachedNote);
                         else
                             bannerText.setText("已是最新版本（当前 v" + Core.APP_VERSION
-                                    + "，仓库最新 " + o.optString("latestTag", "") + "）。");
+                                    + "，仓库最新 " + o.optString("latestTag", "") + "）。" + cachedNote);
                         org.json.JSONObject first = list.optJSONObject(0);
                         String body = first == null ? "" : first.optString("body", "").trim();
                         if (body.length() > 1200)
@@ -2117,7 +2123,7 @@ public class MainActivity extends Activity {
         spacerV.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
         box.addView(spacerV);
         drawerItem(box, "ic_gear", "系统设置", "", 7, "settings", -1);
-        TextView ver = tv("v0.1.2", 12, MUTED, false);
+        TextView ver = tv("v0.1.6", 12, MUTED, false);
         ver.setPadding(dp(12), dp(8), 0, 0);
         box.addView(ver);
 
@@ -2350,24 +2356,32 @@ public class MainActivity extends Activity {
     }
     /** AstrBot 式横向标签行：选中胶囊高亮，点了回调切页内标签。 */
     void tabRow(String[] labels, int selected, final java.util.function.IntConsumer onPick) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabs = row();
-        for (int i = 0; i < labels.length; i++) {
-            final int idx = i;
-            Button b = btn(labels[i], i == selected);
-            if (i != selected) b.setBackground(cardBg());
-            b.setMinHeight(dp(46));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMargins(0, dp(6), dp(10), dp(12));
-            b.setLayoutParams(lp);
-            b.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { onPick.accept(idx); }
-            });
-            tabs.addView(b);
+        // 页签等宽平分、超出一行自动换行，不横向滚动，
+        // 避免最右边页签被切一半（0.1.5 修插件页截图）。
+        int perRow = labels.length <= 4 ? Math.max(labels.length, 1) : 3;
+        for (int start = 0; start < labels.length; start += perRow) {
+            LinearLayout tabs = row();
+            int end = Math.min(start + perRow, labels.length);
+            for (int i = start; i < end; i++) {
+                final int idx = i;
+                Button b = btn(labels[i], i == selected);
+                if (i != selected) b.setBackground(cardBg());
+                b.setMinHeight(dp(46));
+                b.setMinWidth(0);
+                b.setTextSize(13 * fontScale);
+                b.setPadding(dp(6), dp(8), dp(6), dp(8));
+                b.setSingleLine(true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(0, dp(6), i < end - 1 ? dp(8) : 0,
+                        end >= labels.length ? dp(12) : dp(2));
+                b.setLayoutParams(lp);
+                b.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { onPick.accept(idx); }
+                });
+                tabs.addView(b);
+            }
+            pageBox.addView(tabs);
         }
-        hsv.addView(tabs);
-        pageBox.addView(hsv);
     }
     /** AstrBot 式下拉选择器按钮：左图标+名字+说明，右下拉箭头。 */
     Button selectorBtn(String title, String desc) {
@@ -3923,27 +3937,14 @@ public class MainActivity extends Activity {
     // ---------- 扩展 ----------
     void pageExt() {
         bigTitle("插件");
-        String[] panes = {"插件", "技能", "MCP", "管理行为"};
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabs = row();
-        for (int i = 0; i < panes.length; i++) {
-            final int idx = i;
-            Button b = btn(panes[i], i == extPane);
-            if (i != extPane) b.setBackground(cardBg());
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-            p.setMargins(0, dp(6), dp(10), dp(12));
-            b.setLayoutParams(p);
-            b.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { extPane = idx; showTab(4); }
-            });
-            tabs.addView(b);
-        }
-        hsv.addView(tabs);
-        pageBox.addView(hsv);
+        String[] panes = {"插件", "pip 库", "技能", "MCP", "管理行为"};
+        tabRow(panes, extPane, new java.util.function.IntConsumer() {
+            public void accept(int idx) { extPane = idx; showTab(4); }
+        });
         if (extPane == 0) extPlugins();
-        else if (extPane == 1) extSkills();
-        else if (extPane == 2) extMcp();
+        else if (extPane == 1) extPip();
+        else if (extPane == 2) extSkills();
+        else if (extPane == 3) extMcp();
         else extCommands();
     }
 
@@ -3972,7 +3973,8 @@ public class MainActivity extends Activity {
         listBox.setOrientation(LinearLayout.VERTICAL);
         card.addView(listBox);
         final String[] cat = {"all"};
-        LinearLayout cats = row();
+        LinearLayout catsBox = new LinearLayout(this);
+        catsBox.setOrientation(LinearLayout.VERTICAL);
         String[][] catDefs = {{"all", "全部", "ic_grid"}, {"ai", "AI", "ic_cpu"},
                 {"group", "群管理", "ic_users"}, {"tool", "工具", "ic_wrench"},
                 {"automation", "自动化", "ic_clock"}};
@@ -3980,11 +3982,10 @@ public class MainActivity extends Activity {
         for (final String[] cd : catDefs) {
             Button b = btnIcon(cd[1], cd[2], "all".equals(cd[0]));
             b.setTextSize(12 * fontScale);
-            b.setPadding(dp(12), dp(6), dp(12), dp(6));
+            b.setPadding(dp(6), dp(6), dp(6), dp(6));
             b.setMinHeight(dp(40));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-            p.setMargins(0, dp(4), dp(10), dp(8));
-            b.setLayoutParams(p);
+            b.setMinWidth(0);
+            b.setSingleLine(true);
             b.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     cat[0] = cd[0];
@@ -4005,12 +4006,18 @@ public class MainActivity extends Activity {
                 }
             });
             catBtns.add(b);
-            cats.addView(b);
         }
-        HorizontalScrollView chsv = new HorizontalScrollView(this);
-        chsv.setHorizontalScrollBarEnabled(false);
-        chsv.addView(cats);
-        card.addView(chsv, 1);
+        for (int start = 0; start < catBtns.size(); start += 3) {
+            LinearLayout crow = row();
+            int end = Math.min(start + 3, catBtns.size());
+            for (int i = start; i < end; i++) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+                p.setMargins(0, dp(4), i < end - 1 ? dp(8) : 0, dp(4));
+                crow.addView(catBtns.get(i), p);
+            }
+            catsBox.addView(crow);
+        }
+        card.addView(catsBox, 1);
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -4070,6 +4077,147 @@ public class MainActivity extends Activity {
         if (shown == 0) listBox.addView(emptyState("没找到这个插件，换个关键词或分类试试"));
         listBox.addView(tv("共 " + shown + " 个功能 · 已启用内置 " + core.pluginCount() + " 个",
                 12, MUTED, false), 0);
+    }
+
+    // ---------- pip 库（纯 Python 第三方库） ----------
+    void extPip() {
+        LinearLayout card = card();
+        card.addView(tv("pip 库", 17, INK, true));
+        card.addView(tv("给 Python 插件装第三方库，只能装纯 Python 的（如 requests、"
+                + "beautifulsoup4）。带编译的库如 numpy、Pillow 在安卓上没有兼容包，装不了。",
+                13, MUTED, false));
+        card.addView(label("包名（多个用空格分开，可带版本如 requests==2.32.0）"));
+        final EditText pkgInput = input("例如 requests", "", false);
+        card.addView(pkgInput);
+        card.addView(label("镜像源"));
+        final String[] mirrors = {
+                "https://pypi.tuna.tsinghua.edu.cn/simple",
+                "https://pypi.org/simple",
+                "https://mirrors.aliyun.com/pypi/simple/"};
+        final String[] mirrorNames = {"清华镜像（默认）", "PyPI 官方", "阿里云镜像"};
+        final String curMirror = core.pluginManager.pipIndexUrl();
+        final TextView mirrorText = tv("当前：" + curMirror, 12, MUTED, false);
+        card.addView(mirrorText);
+        LinearLayout mrow = row();
+        final Button[] mirrorBtns = new Button[mirrors.length];
+        for (int i = 0; i < mirrors.length; i++) {
+            final String url = mirrors[i];
+            final Button mb = btn(mirrorNames[i], url.equals(curMirror));
+            mirrorBtns[i] = mb;
+            mb.setTextSize(12 * fontScale);
+            mb.setMinWidth(0);
+            mb.setMinHeight(dp(48));
+            mb.setPadding(dp(6), dp(8), dp(6), dp(8));
+            mb.setGravity(Gravity.CENTER);
+            mb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    core.setCfg("pipIndexUrl", url);
+                    mirrorText.setText("当前：" + url);
+                    for (int j = 0; j < mirrorBtns.length; j++)
+                        styleBtn(mirrorBtns[j], mirrors[j].equals(url));
+                    toast("镜像源已切换");
+                }
+            });
+            // 三个镜像源按钮等宽平分，不横向溢出切成竖条（0.1.5）
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1);
+            mp.setMargins(0, dp(6), i < mirrors.length - 1 ? dp(8) : 0, dp(6));
+            mrow.addView(mb, mp);
+        }
+        card.addView(mrow);
+        card.addView(label("自定义镜像源地址（留空不用）"));
+        final EditText customMirror = input("https://…/simple", "", false);
+        card.addView(customMirror);
+        final TextView pipLog = tv("", 12, MUTED, false);
+        pipLog.setTextIsSelectable(true);
+        final Button installBtn = btn("安装", true);
+        installBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                final String text = pkgInput.getText().toString().trim();
+                if (text.length() == 0) { toast("先填包名"); return; }
+                final java.util.List<String> specs =
+                        new ArrayList<String>(java.util.Arrays.asList(text.split("\\s+")));
+                String custom = customMirror.getText().toString().trim();
+                final String index = custom.length() > 0 ? custom
+                        : core.pluginManager.pipIndexUrl();
+                dlg().setTitle("确认安装？")
+                        .setMessage("将从 " + index + " 下载安装：" + text
+                                + "\n\n装库等于在本机运行第三方代码，只装你信任的包。"
+                                + "带编译的库如 numpy 装不了。")
+                        .setPositiveButton("确认安装", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                installBtn.setEnabled(false);
+                                pipLog.setText("正在安装 " + text + " …\n");
+                                new Thread(new Runnable() { public void run() {
+                                    try {
+                                        core.pluginManager.pipInstall(specs, index,
+                                            new PluginManager.PipLog() {
+                                                public void line(final String s) {
+                                                    handler.post(new Runnable() {
+                                                        public void run() {
+                                                            pipLog.append(s + "\n");
+                                                        }
+                                                    });
+                                                }
+                                            });
+                                        handler.post(new Runnable() { public void run() {
+                                            pipLog.append("安装完成，插件可直接 import。\n");
+                                            toast("pip 安装完成");
+                                            showTab(4);
+                                        }});
+                                    } catch (final Exception e) {
+                                        handler.post(new Runnable() { public void run() {
+                                            pipLog.append("失败：" + e.getMessage() + "\n");
+                                            toast("pip 安装失败：" + e.getMessage());
+                                            installBtn.setEnabled(true);
+                                        }});
+                                    }
+                                }}).start();
+                            }
+                        })
+                        .setNegativeButton("取消", null).show();
+            }
+        });
+        card.addView(installBtn);
+        card.addView(pipLog);
+        pageBox.addView(card);
+
+        section("已装的库");
+        LinearLayout listCard = card();
+        java.util.List<String[]> libs = core.pluginManager.pipList();
+        if (libs.isEmpty()) {
+            listCard.addView(emptyState("还没装过库。上面填包名安装，或插件声明 dependencies 后自动装。"));
+        } else {
+            for (final String[] lib : libs) {
+                LinearLayout r = featureRow(lib[0], "版本 " + lib[1]);
+                if (!"pip".equalsIgnoreCase(lib[0])) {
+                    Button un = btn("卸载", false);
+                    un.setOnClickListener(new View.OnClickListener() {
+                        public void onClick(View v) {
+                            dlg().setTitle("卸载 " + lib[0] + "？")
+                                    .setMessage("依赖它的插件可能用不了。")
+                                    .setPositiveButton("卸载",
+                                            new DialogInterface.OnClickListener() {
+                                                public void onClick(DialogInterface d, int w) {
+                                                    try {
+                                                        core.pluginManager.pipUninstall(lib[0]);
+                                                        toast("已卸载 " + lib[0]);
+                                                        showTab(4);
+                                                    } catch (Exception e) {
+                                                        toast("卸载失败：" + e.getMessage());
+                                                    }
+                                                }
+                                            })
+                                    .setNegativeButton("取消", null).show();
+                        }
+                    });
+                    r.addView(un);
+                } else {
+                    r.addView(tag("本体", 3));
+                }
+                listCard.addView(r);
+            }
+        }
+        pageBox.addView(listCard);
     }
 
     void extSkills() {
@@ -5832,21 +5980,35 @@ void pageProfiles() {
                 {"网络", "set-network"}, {"安全", "policy"},
                 {"维护", "backup"}, {"OpenAPI", "set-openapi"},
                 {"关于", "about"}};
-        HorizontalScrollView catScroll = new HorizontalScrollView(this);
-        catScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout catBar = row();
+        LinearLayout catBar = new LinearLayout(this);
+        catBar.setOrientation(LinearLayout.VERTICAL);
         catBar.setBackground(cardBg());
         catBar.setPadding(dp(6), dp(6), dp(6), dp(6));
-        for (final String[] c : cats) {
-            Button b = btn(c[0], false);
-            b.setBackgroundColor(0);
-            b.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { go(7, c[1]); }
-            });
-            catBar.addView(b);
+        LinearLayout.LayoutParams catBarLp = new LinearLayout.LayoutParams(-1, -2);
+        catBarLp.setMargins(0, dp(6), 0, dp(10));
+        catBar.setLayoutParams(catBarLp);
+        for (int start = 0; start < cats.length; start += 4) {
+            LinearLayout crow = row();
+            int end = Math.min(start + 4, cats.length);
+            for (int i = start; i < end; i++) {
+                final String[] c = cats[i];
+                Button b = btn(c[0], false);
+                b.setBackgroundColor(0);
+                b.setMinWidth(0);
+                b.setMinHeight(dp(42));
+                b.setTextSize(13 * fontScale);
+                b.setPadding(dp(4), dp(6), dp(4), dp(6));
+                b.setSingleLine(true);
+                b.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { go(7, c[1]); }
+                });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
+                bp.setMargins(0, dp(2), i < end - 1 ? dp(6) : 0, dp(2));
+                crow.addView(b, bp);
+            }
+            catBar.addView(crow);
         }
-        catScroll.addView(catBar);
-        pageBox.addView(catScroll);
+        pageBox.addView(catBar);
         settingsGeneral();
         pagePersonalization();
         settingsNetwork();
@@ -6172,7 +6334,7 @@ void pageProfiles() {
         TextView aboutTitle = section("关于");
         anchor("about", aboutTitle);
         LinearLayout about = card();
-        about.addView(kvRow("Sky Bot", "0.1.2"));
+        about.addView(kvRow("Sky Bot", "0.1.6"));
         LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，手动下载安装包");
         Button updBtn = btn("检查更新", false);
         updBtn.setOnClickListener(new View.OnClickListener() {
@@ -6222,12 +6384,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.1.2：检查更新接 GitHub 最新版");
+        LinearLayout changeRow = featureRow("更新日志", "0.1.6：修 pip 镜像源高亮不同步");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
