@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     // 页索引：0总览 1机器人 2人格设定 3配置文件 4插件 5试聊(选项菜单进) 6数据与日志 7系统设置
     //         8模型提供商 9知识库 10未来任务（抽屉顺序照 AstrBot，不等于索引顺序）
     static final String[] PAGE_NAMES = {"总览","机器人","人格设定","配置文件","插件","试聊",
-            "数据与日志","系统设置","模型提供商","知识库","未来任务"};
+            "数据与日志","系统设置","模型提供商","知识库","未来任务","更新"};
     FrameLayout root;
     View drawerMask;
     PopupWindow optionsPopup;
@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
     int unlockFails = 0;
     int tab = 0;
     // 每页滚动位置：切页/刷新/主题切换回来不回顶
-    final int[] tabScrollY = new int[11];
+    final int[] tabScrollY = new int[12];
     boolean pageBuilt = false;
     // 首页动态控件引用（局部刷新用，不整页重绘）
     TextView homeCtlTitle, homeCtlTag, homeCtlDesc;
@@ -787,7 +787,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.1.1 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot 0.1.2 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -859,7 +859,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(18), 0, 0);
         box.addView(name);
-        TextView ver = tv("Sky Bot · v0.1.1", 13, MUTED, false);
+        TextView ver = tv("Sky Bot · v0.1.2", 13, MUTED, false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(4), 0, 0);
         box.addView(ver);
@@ -1621,7 +1621,7 @@ public class MainActivity extends Activity {
         menu.addView(themeBox);
         menu.addView(optionsMenuDivider());
         menu.addView(optionsMenuRow("ic_update", "检查更新", null, false, false,
-                new Runnable() { public void run() { checkAppUpdateDialog(); } }));
+                new Runnable() { public void run() { showTab(11); } }));
         menu.addView(optionsMenuDivider());
         menu.addView(optionsMenuRow("ic_user", "修改账户", null, false, false,
                 new Runnable() { public void run() { changePasswordDialog(); } }));
@@ -1723,17 +1723,169 @@ public class MainActivity extends Activity {
     }
     void checkAppUpdateDialog() {
         final android.app.AlertDialog dlg = dlg().setTitle("检查更新")
-                .setMessage("正在检查…").setNegativeButton("关闭", null).show();
+                .setMessage("正在向 GitHub 检查最新版本…")
+                .setNegativeButton("关闭", null).show();
         new Thread(new Runnable() {
             public void run() {
-                final String r = core.checkAppUpdate();
+                final org.json.JSONObject o = core.checkAppUpdateInfo();
                 handler.post(new Runnable() {
                     public void run() {
-                        try { dlg.setMessage(r); } catch (Exception ignored) {}
+                        try { dlg.dismiss(); } catch (Exception ignored) {}
+                        String state = o.optString("state", "error");
+                        if ("new".equals(state)) {
+                            String body = o.optString("body", "").trim();
+                            if (body.length() > 800)
+                                body = body.substring(0, 800) + "\n…（发布说明已截断）";
+                            String msg = o.optString("message", "")
+                                    + (body.length() > 0 ? "\n\n" + body : "");
+                            final String apk = o.optString("apkUrl", "");
+                            final String page = o.optString("htmlUrl", "");
+                            dlg().setTitle("有新版本 " + o.optString("tag", ""))
+                                    .setMessage(msg)
+                                    .setPositiveButton("手动下载安装包",
+                                            new DialogInterface.OnClickListener() {
+                                                public void onClick(DialogInterface d, int w) {
+                                                    openUrl(apk.length() > 0 ? apk : page);
+                                                }
+                                            })
+                                    .setNegativeButton("稍后再说", null).show();
+                        } else {
+                            dlg().setTitle("检查更新")
+                                    .setMessage(o.optString("message", "检查更新失败。"))
+                                    .setPositiveButton("知道了", null).show();
+                        }
                     }
                 });
             }
         }).start();
+    }
+
+    // ---------- 更新页（照 AstrBot：当前版本大字/新版横幅/更新日志/版本列表） ----------
+    void pageUpdate() {
+        bigTitle("更新");
+        pageDesc("数据来自 GitHub Releases（youran717/skybot），手动下载安装包覆盖安装，不自动安装。");
+        LinearLayout cur = card();
+        cur.addView(tv("当前版本", 13, MUTED, true));
+        TextView big = tv("v" + Core.APP_VERSION, 42, ACCENT_DARK, true);
+        big.setPadding(0, dp(6), 0, dp(2));
+        cur.addView(big);
+        cur.addView(tv("SkyBOT · 安卓版 · MIT 开源", 13, MUTED, false));
+        pageBox.addView(cur);
+        final LinearLayout banner = card();
+        banner.setBackground(round(ACCENT_SOFT, 16));
+        final TextView bannerText = tv("正在向 GitHub 检查最新版本…", 15, INK, true);
+        banner.addView(bannerText);
+        pageBox.addView(banner);
+        LinearLayout opt = card();
+        LinearLayout preRow = featureRow("包含预发布版本",
+                "打开后版本列表也显示 prerelease，默认关只看正式版");
+        final Switch preSw = sw(core.cfgB("updatePrerelease", false));
+        preRow.addView(preSw);
+        opt.addView(preRow);
+        Button refresh = btn("重新检查", false);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showTab(11); }
+        });
+        opt.addView(refresh);
+        pageBox.addView(opt);
+        pageBox.addView(section("更新日志"));
+        final LinearLayout logCard = card();
+        final TextView logText = tv("加载中…", 14, INK, false);
+        logText.setTextIsSelectable(true);
+        logCard.addView(logText);
+        pageBox.addView(logCard);
+        pageBox.addView(section("版本列表"));
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listBox.addView(tv("加载中…", 13, MUTED, false));
+        pageBox.addView(listBox);
+        final boolean includePre = core.cfgB("updatePrerelease", false);
+        preSw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                core.setCfgB("updatePrerelease", on);
+                showTab(11);
+            }
+        });
+        new Thread(new Runnable() {
+            public void run() {
+                final org.json.JSONObject o = core.fetchReleases(includePre);
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (tab != 11) return;
+                        listBox.removeAllViews();
+                        if (!"ok".equals(o.optString("state", ""))) {
+                            bannerText.setText(o.optString("message", "检查更新失败。"));
+                            logText.setText("暂时拿不到更新日志，检查网络后点重新检查。");
+                            listBox.addView(tv("版本列表加载失败。", 13, MUTED, false));
+                            return;
+                        }
+                        org.json.JSONArray list = o.optJSONArray("releases");
+                        if (list == null || list.length() == 0) {
+                            bannerText.setText("仓库还没有发布版本。");
+                            logText.setText("暂无更新日志。");
+                            listBox.addView(tv("暂无版本。", 13, MUTED, false));
+                            return;
+                        }
+                        if (o.optBoolean("hasNew", false))
+                            bannerText.setText("有新版本 " + o.optString("latestTag", "")
+                                    + " 可用，在下面版本列表点查看，手动下载安装包覆盖安装。");
+                        else
+                            bannerText.setText("已是最新版本（当前 v" + Core.APP_VERSION
+                                    + "，仓库最新 " + o.optString("latestTag", "") + "）。");
+                        org.json.JSONObject first = list.optJSONObject(0);
+                        String body = first == null ? "" : first.optString("body", "").trim();
+                        if (body.length() > 1200)
+                            body = body.substring(0, 1200) + "\n…（已截断，点查看看全文）";
+                        logText.setText((first == null ? "" : first.optString("tag", "") + "\n\n")
+                                + (body.length() > 0 ? body : "这个版本没有写发布说明。"));
+                        for (int i = 0; i < list.length(); i++) {
+                            final org.json.JSONObject r = list.optJSONObject(i);
+                            if (r == null) continue;
+                            LinearLayout c = card();
+                            String tag = r.optString("tag", "");
+                            String mark = r.optBoolean("isCurrent", false) ? "（当前版本）"
+                                    : r.optBoolean("isNew", false) ? "（新版本）" : "";
+                            c.addView(tv(tag + mark
+                                    + (r.optBoolean("prerelease", false) ? " · 预发布" : ""),
+                                    17, INK, true));
+                            String pub = r.optString("published", "");
+                            if (pub.length() >= 10) pub = pub.substring(0, 10);
+                            c.addView(tv("发布时间：" + (pub.length() > 0 ? pub : "未知")
+                                    + (r.optString("name", "").length() > 0
+                                            && !r.optString("name", "").equals(tag)
+                                            ? "\n" + r.optString("name", "") : ""),
+                                    13, MUTED, false));
+                            Button view = btn("查看", r.optBoolean("isNew", false));
+                            view.setOnClickListener(new View.OnClickListener() {
+                                public void onClick(View v) { releaseDetailDialog(r); }
+                            });
+                            c.addView(view);
+                            listBox.addView(c);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+    void releaseDetailDialog(final org.json.JSONObject r) {
+        String body = r.optString("body", "").trim();
+        if (body.length() > 4000) body = body.substring(0, 4000) + "\n…（发布说明已截断）";
+        String pub = r.optString("published", "");
+        if (pub.length() >= 10) pub = pub.substring(0, 10);
+        final String apk = r.optString("apkUrl", "");
+        final String page = r.optString("htmlUrl", "");
+        dlg().setTitle(r.optString("tag", "版本说明"))
+                .setMessage("发布时间：" + (pub.length() > 0 ? pub : "未知")
+                        + (r.optBoolean("prerelease", false) ? " · 预发布" : "")
+                        + "\n\n" + (body.length() > 0 ? body : "这个版本没有写发布说明。")
+                        + "\n\n手动下载安装包后覆盖安装，数据保留，不会自动安装。")
+                .setPositiveButton(apk.length() > 0 ? "手动下载安装包" : "打开下载页",
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) {
+                                openUrl(apk.length() > 0 ? apk : page);
+                            }
+                        })
+                .setNegativeButton("关闭", null).show();
     }
     void refreshHeader() {
         if (titleView != null) titleView.setText(core.botName());
@@ -1965,7 +2117,7 @@ public class MainActivity extends Activity {
         spacerV.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
         box.addView(spacerV);
         drawerItem(box, "ic_gear", "系统设置", "", 7, "settings", -1);
-        TextView ver = tv("v0.1.1", 12, MUTED, false);
+        TextView ver = tv("v0.1.2", 12, MUTED, false);
         ver.setPadding(dp(12), dp(8), 0, 0);
         box.addView(ver);
 
@@ -2031,9 +2183,9 @@ public class MainActivity extends Activity {
         showTab(page);
     }
     void showTab(int idx) {
-        if (idx < 0 || idx > 10) idx = 0;
+        if (idx < 0 || idx > 11) idx = 0;
         // 先记住当前页滚动位置，切回来/刷新后恢复，不回顶
-        if (pageBuilt && scroll != null && tab >= 0 && tab < 11)
+        if (pageBuilt && scroll != null && tab >= 0 && tab < 12)
             tabScrollY[tab] = scroll.getScrollY();
         final int fromTab = tab;
         tab = idx;
@@ -2054,7 +2206,8 @@ public class MainActivity extends Activity {
         else if (idx == 7) pageData(false);
         else if (idx == 8) pageProviders();
         else if (idx == 9) pageKnowledge();
-        else pageFutureTasks();
+        else if (idx == 10) pageFutureTasks();
+        else pageUpdate();
         pageBuilt = true;
         if (pluginFabView != null)
             pluginFabView.setVisibility(idx == 4 && extPane == 0
@@ -5871,7 +6024,7 @@ void pageProfiles() {
         backup.addView(tv(lastBackup.length() > 0 ? "上次备份：" + lastBackup : "还没备份过",
                 12, MUTED, false));
         backup.addView(label("App 更新检查 · GitHub 仓库（作者/仓库）"));
-        final EditText repo = input("例如 yourname/skybot", core.cfg("updateRepo", ""), false);
+        final EditText repo = input("默认 youran717/skybot", core.cfg("updateRepo", ""), false);
         backup.addView(repo);
         final TextView updateResult = tv("", 12, MUTED, false);
         updateResult.setTextIsSelectable(true);
@@ -6019,7 +6172,14 @@ void pageProfiles() {
         TextView aboutTitle = section("关于");
         anchor("about", aboutTitle);
         LinearLayout about = card();
-        about.addView(kvRow("Sky Bot", "0.1.1"));
+        about.addView(kvRow("Sky Bot", "0.1.2"));
+        LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，手动下载安装包");
+        Button updBtn = btn("检查更新", false);
+        updBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showTab(11); }
+        });
+        updRow.addView(updBtn);
+        about.addView(updRow);
         about.addView(kvRow("开源协议", "MIT"));
         LinearLayout introRow2 = featureRow("重新查看介绍", "再看一遍首次三页介绍图");
         Button viewIntro2 = btn("查看", false);
@@ -6062,12 +6222,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.1.1：修弹窗按钮被圆角裁切");
+        LinearLayout changeRow = featureRow("更新日志", "0.1.2：检查更新接 GitHub 最新版");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
@@ -6084,10 +6244,10 @@ void pageProfiles() {
         });
         changeRow.addView(changeBtn);
         about.addView(changeRow);
-        LinearLayout ghRow = featureRow("GitHub", "源码开源（MIT），仓库公开后这里直达");
+        LinearLayout ghRow = featureRow("GitHub", "源码开源（MIT）：youran717/skybot");
         Button ghBtn = btn("打开", false);
         ghBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { openUrl("https://github.com/"); }
+            public void onClick(View v) { openUrl("https://github.com/youran717/skybot"); }
         });
         ghRow.addView(ghBtn);
         about.addView(ghRow);
