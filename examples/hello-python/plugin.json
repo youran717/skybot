@@ -1,0 +1,11 @@
+{
+  "id": "hello",
+  "name": "你好示例",
+  "version": "1.0.0",
+  "author": "SkyBOT",
+  "description": "示例 Python 插件：发 /hello 或包含「你好」时回复",
+  "entry": "main.py",
+  "apiVersion": 1,
+  "permissions": ["message.receive", "message.reply", "log", "config"],
+  "repo": "https://github.com/youran717/skybot-plugin-hello"
+}
