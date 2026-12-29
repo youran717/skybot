@@ -592,19 +592,34 @@ def bridge_script(plugin_id, page_name):
   window.AstrBotPluginPage=bridge;
   window.AstrBotPluginView=bridge;
   window.skybot=bridge;
+  window.AstrBotBridge=bridge;
 })();
 </script>""" % (pid, page)
 
 
 def inject_bridge(html, plugin_id, page_name):
+    """bridge 必须注入到 <head> 最前面：插件页常在 head 里就有脚本，
+    一加载就调 window.AstrBotPluginPage.ready()，注入到 </head> 前
+    已经晚了（Linux 网页版 ready 未定义就是这个原因）。"""
     script = bridge_script(plugin_id, page_name)
     low = html.lower()
-    idx = low.find("</head>")
+    idx = low.find("<head")
     if idx >= 0:
-        return html[:idx] + script + html[idx:]
+        end = html.find(">", idx)
+        if end >= 0:
+            return html[:end + 1] + script + html[end + 1:]
+    idx = low.find("<html")
+    if idx >= 0:
+        end = html.find(">", idx)
+        if end >= 0:
+            return html[:end + 1] + "<head>" + script + "</head>" + html[end + 1:]
     idx = low.find("<body")
     if idx >= 0:
         end = html.find(">", idx)
         if end >= 0:
             return html[:end + 1] + script + html[end + 1:]
+    # 没有 html/head/body：跳过 doctype 再注入，避免触发怪异模式
+    m = re.match(r"\s*<!doctype[^>]*>", html, re.I)
+    if m:
+        return html[:m.end()] + script + html[m.end():]
     return script + html

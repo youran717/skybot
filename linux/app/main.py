@@ -40,7 +40,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.9"
+VERSION = "0.6.0"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -718,6 +718,8 @@ class Core:
         if not os.path.isdir(self.plugins_dir):
             return
         for name in sorted(os.listdir(self.plugins_dir)):
+            if name.startswith("."):
+                continue
             d = os.path.join(self.plugins_dir, name)
             if not os.path.isdir(d):
                 continue

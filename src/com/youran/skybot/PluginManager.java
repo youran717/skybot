@@ -555,7 +555,7 @@ public class PluginManager {
         File[] dirs = pluginDir.listFiles();
         if (dirs != null) {
             for (File d : dirs) {
-                if (!d.isDirectory()) continue;
+                if (!d.isDirectory() || d.getName().startsWith(".")) continue;
                 try {
                     PluginInfo p = readDirManifest(d);
                     p.file = d;
@@ -1472,6 +1472,47 @@ public class PluginManager {
 
     public synchronized PluginInfo installStaged(Staged s, final Progress progress)
             throws Exception {
+        // 取消回滚：旧插件先改名备份，记下依赖目录安装前名单；
+        // 取消/失败时删本次已装数据（插件目录+新装依赖），旧版恢复。
+        File dest = new File(pluginDir, s.info.id);
+        File backup = new File(pluginDir,
+                ".skybot-bak-" + s.info.id + "-" + System.currentTimeMillis());
+        boolean hadOld = dest.isDirectory();
+        PluginInfo oldInfo = findInstalled(s.info.id);
+        java.util.Set<String> pkgsBefore = new java.util.HashSet<String>();
+        File[] before = packagesDir().listFiles();
+        if (before != null) for (File f : before) pkgsBefore.add(f.getName());
+        if (hadOld) dest.renameTo(backup);
+        try {
+            PluginInfo p = installStagedInner(s, progress);
+            if (hadOld) deleteRecursive(backup);
+            return p;
+        } catch (Exception e) {
+            deleteRecursive(dest);
+            if (hadOld && backup.isDirectory()) backup.renameTo(dest);
+            int removed = 0;
+            File[] after = packagesDir().listFiles();
+            if (after != null) for (File f : after) {
+                if (!pkgsBefore.contains(f.getName())) {
+                    deleteRecursive(f);
+                    removed++;
+                }
+            }
+            PluginInfo cur = findInstalled(s.info.id);
+            if (cur != null) installed.remove(cur);
+            if (oldInfo != null && hadOld) installed.add(oldInfo);
+            discardStaged(s);
+            hostDirty = true;
+            reloadHostAsync();
+            core.log("插件安装已取消/失败：已删除本次已装数据"
+                    + (hadOld ? "，旧版已恢复" : "")
+                    + "，新装依赖删除 " + removed + " 项");
+            throw e;
+        }
+    }
+
+    synchronized PluginInfo installStagedInner(Staged s,
+            final Progress progress) throws Exception {
         prog(progress, "解压插件包", 58, "开始解压插件包…");
         File dest = new File(pluginDir, s.info.id);
         PluginInfo old = findInstalled(s.info.id);
@@ -1970,7 +2011,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.9");
+            c.setRequestProperty("User-Agent", "SkyBot/0.6.0");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

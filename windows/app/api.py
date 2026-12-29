@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """SkyBOT 本机控制台 HTTP 接口。仅本机默认；局域网模式要管理员密码。"""
 import base64
+import copy
 import hashlib
 import io
 import json
@@ -731,7 +732,9 @@ class Api:
                 if not job:
                     return 404, {"error": "安装任务不存在（可能已过期）"}
                 with self._install_lock:
-                    return 200, dict(job, logs=list(job["logs"]))
+                    out = {k: v for k, v in job.items()
+                           if not k.startswith("_")}
+                    return 200, dict(out, logs=list(job["logs"]))
             if path == "/api/plugins/market":
                 source = (query.get("source", ["skybot"])[0] or "skybot").lower()
                 q = (query.get("q", [""])[0] or "").strip()
@@ -1265,7 +1268,8 @@ class Api:
         job_id = uid("job_")
         job = {"id": job_id, "label": label, "status": "running",
                "stage": "准备中", "percent": 0, "logs": [],
-               "result": None, "error": "", "cancel": False}
+               "result": None, "error": "", "cancel": False,
+               "_cleanup": None}
         with self._install_lock:
             self._install_jobs[job_id] = job
             # 只留最近 20 个任务
@@ -1283,9 +1287,27 @@ class Api:
                     job["logs"].append(str(log))
                     del job["logs"][:-300]
 
+        def _set_cleanup(fn_cleanup):
+            job["_cleanup"] = fn_cleanup
+        prog.set_cleanup = _set_cleanup
+
+        def _run_cleanup():
+            fn_cleanup = job.get("_cleanup")
+            if not fn_cleanup:
+                return
+            job["_cleanup"] = None
+            try:
+                note = fn_cleanup()
+                with self._install_lock:
+                    job["logs"].append(note or "已删除本次安装已装的数据")
+            except Exception as e:
+                self.core.log("取消安装后清理已装数据失败：" + str(e), "WARN")
+
         def run():
             try:
                 result = fn(prog)
+                if job.get("cancel"):
+                    raise IOError("已取消安装")
                 with self._install_lock:
                     job["status"] = "done"
                     job["stage"] = "安装完成"
@@ -1293,22 +1315,41 @@ class Api:
                     job["result"] = result
                     job["logs"].append("安装完成")
             except Exception as e:
+                cancelled = job.get("cancel") or "已取消" in str(e)
                 with self._install_lock:
-                    if job.get("cancel") or "已取消" in str(e):
+                    if cancelled:
                         job["status"] = "cancelled"
                         job["stage"] = "已取消"
                         job["error"] = "已取消安装"
-                        job["logs"].append("安装已取消")
+                        job["logs"].append("安装已取消，正在删除本次已装的数据…")
                     else:
                         job["status"] = "error"
                         job["stage"] = "安装失败"
                         job["error"] = str(e)
                         job["logs"].append("安装失败：" + str(e))
+                if cancelled:
+                    _run_cleanup()
+                    with self._install_lock:
+                        job["logs"].append("安装已取消")
+                        job["stage"] = "已取消（已装数据已删除）"
 
         threading.Thread(target=run, daemon=True).start()
         return job_id
 
     def _install_plugin_zip(self, data, prog=None):
+        self._pending_cancel_cleanup = None
+        try:
+            return self._install_plugin_zip_inner(data, prog)
+        except Exception:
+            cleanup = getattr(self, "_pending_cancel_cleanup", None)
+            if cleanup:
+                try:
+                    cleanup()
+                except Exception:
+                    pass
+            raise
+
+    def _install_plugin_zip_inner(self, data, prog=None):
         core = self.core
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             names = [n.replace("\\", "/") for n in z.namelist()]
@@ -1337,8 +1378,64 @@ class Api:
             if prog:
                 prog("解压插件包", 58, "插件「%s」v%s，开始解压" % (display, version))
             dest = os.path.join(core.plugins_dir, pid)
-            if os.path.isdir(dest):
-                shutil.rmtree(dest)
+            # 取消回滚快照：旧插件先改名备份（不直接删），配置和 pylibs
+            # 记下安装前状态；取消时删本次已装数据、旧版恢复。
+            backup = os.path.join(core.plugins_dir, ".skybot-bak-" + pid + "-" + uid(""))
+            had_old = os.path.isdir(dest)
+            if had_old:
+                os.rename(dest, backup)
+            cfg_plugins = core.config.setdefault("plugins", {})
+            had_cfg = pid in cfg_plugins
+            old_cfg = copy.deepcopy(cfg_plugins.get(pid))
+            try:
+                pylibs_before = set(os.listdir(core.pylibs_dir))
+            except Exception:
+                pylibs_before = set()
+            cleaned = {"done": False}
+
+            def _cleanup_cancel():
+                if cleaned["done"]:
+                    return "本次已装数据已删除"
+                cleaned["done"] = True
+                shutil.rmtree(dest, ignore_errors=True)
+                if had_old and os.path.isdir(backup):
+                    os.rename(backup, dest)
+                if had_cfg:
+                    cfg_plugins[pid] = old_cfg
+                else:
+                    cfg_plugins.pop(pid, None)
+                try:
+                    core.save_config()
+                except Exception:
+                    pass
+                removed = 0
+                try:
+                    for name in os.listdir(core.pylibs_dir):
+                        if name not in pylibs_before:
+                            pth = os.path.join(core.pylibs_dir, name)
+                            if os.path.isdir(pth):
+                                shutil.rmtree(pth, ignore_errors=True)
+                            elif os.path.isfile(pth):
+                                os.remove(pth)
+                            removed += 1
+                except Exception:
+                    pass
+                try:
+                    core.scan_plugins()
+                    core.load_plugins()
+                except Exception:
+                    pass
+                core.log("插件安装已取消：已删除本次已装数据"
+                         "（插件目录%s、配置%s、新装依赖 %d 项）"
+                         % ("，旧版已恢复" if had_old else "",
+                            "已恢复" if had_cfg else "已删除", removed),
+                         "WARN")
+                return ("已删除本次已装的数据"
+                        + ("，旧版插件已恢复" if had_old else "")
+                        + "，新装依赖删除 %d 项" % removed)
+            if prog is not None and hasattr(prog, "set_cleanup"):
+                prog.set_cleanup(_cleanup_cancel)
+            self._pending_cancel_cleanup = _cleanup_cancel
             os.makedirs(dest)
             files = [n for n in names if n.startswith(prefix)
                      and not n.endswith("/")]
@@ -1369,6 +1466,11 @@ class Api:
             prog("加载插件", 96, "正在加载插件…")
         core.load_plugins()
         core.log("插件已安装：%s v%s（%s 格式）" % (display, version, fmt))
+        if had_old:
+            shutil.rmtree(backup, ignore_errors=True)
+        cleaned["done"] = True
+        if prog is not None and hasattr(prog, "set_cleanup"):
+            prog.set_cleanup(None)
         return {"ok": True, "id": pid, "name": display, "format": fmt,
                 "hasPages": bool(installed.get("pages")),
                 "hasSchema": bool(installed.get("conf_schema")),

@@ -424,14 +424,14 @@ function openPluginPanel(id){
       `<option value="${esc(pg.name)}">${esc(pg.title||pg.name)}</option>`).join('')}</select></div>`:'';
   openModal('扩展面板 · '+(p.displayName||p.name),
     sel+`<iframe id="plugPanelFrame" sandbox="allow-scripts allow-same-origin allow-forms"
-      src="/plugin-pages/${encodeURIComponent(id)}/${encodeURIComponent(pages[0].name)}/"
+      src="/plugin-pages/${encodeURIComponent(id)}/${encodeURIComponent(pages[0].name)}/?t=${Date.now()}"
       style="width:100%;height:520px;border:1px solid var(--border,#d7e6f5);border-radius:12px;background:#fff"></iframe>`,
     `<button class="btn ghost" onclick="closeModal()">关闭</button>`);
   const m=document.querySelector('.modal');if(m)m.style.width='880px';
 }
 function switchPluginPage(id,page){
   document.getElementById('plugPanelFrame').src=
-    '/plugin-pages/'+encodeURIComponent(id)+'/'+encodeURIComponent(page)+'/';
+    '/plugin-pages/'+encodeURIComponent(id)+'/'+encodeURIComponent(page)+'/?t='+Date.now();
 }
 let plugCfgId='';
 async function openPluginConfig(id){

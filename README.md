@@ -2,9 +2,11 @@
 
 Sky Bot 是一个开源 AI 机器人框架，有安卓版、Windows 版和 Linux/Termux 版。打开就能连接微信、QQ 和模型接口，不需要先装 Docker 或一整套服务器环境。
 
-当前版本：**0.5.9**（正式版，安卓 + Windows + Linux/Termux）
+当前版本：**0.6.0**（正式版，安卓 + Windows + Linux/Termux）
 
 官网：https://youran717.github.io/skybot/
+
+0.6.0 正式版：Linux/Windows 网页扩展面板 bridge 改为注入 <head> 最前面（页面 head 脚本运行前就绪），修 window.AstrBotPluginPage.ready 未定义报错，面板地址加防缓存参数；插件安装取消后自动删除本次已装数据（插件目录、配置、本次新装依赖），更新旧插件时取消恢复旧版。三端同步 0.6.0。
 
 0.5.9 正式版：安卓插件依赖 pydantic/pydantic-core/PyYAML/mcp 预置纯 Python 替身（装插件不再 pip 下载这几个），扩展面板 bridge 页面脚本运行前注入修 ready 报错；Linux/Windows 仅同步版本号。三端同步 0.5.9。
 
@@ -39,7 +41,7 @@ Sky Bot 是一个开源 AI 机器人框架，有安卓版、Windows 版和 Linux
 
 安装包在 [GitHub Releases](https://github.com/youran717/skybot/releases) 发布：
 
-- **安卓**：`skybot-0.5.9.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
+- **安卓**：`skybot-0.6.0.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
 - **Windows**：`skybot-windows-0.5.8.exe`，免安装，双击运行；数据在 exe 同目录 `skybot-data/`，更新 exe 不动里面的配置、插件和知识库。关窗口不退出，退出在系统设置危险区。
 - **Linux**：`curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh`，装到 `~/skybot` 并生成 `skybot` 命令。
 - **Termux**：`pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh`，启动后手机浏览器打开 `http://127.0.0.1:7493`。
