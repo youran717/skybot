@@ -7482,13 +7482,20 @@ void pageProfiles() {
         keep.addView(kvRow("唤醒锁", core.cfgB("wakeLock", true)
                 ? "开启（默认）" : "关闭"));
 
-        keep.addView(kvRow("启动方式", "手动启动（首页点启动）"));
-        LinearLayout bootRow = featureRow("开机自启", "重启手机后自动拉起（需厂商管家放行）");
+        keep.addView(kvRow("启动方式", core.cfgB("bootStart", false)
+                ? "开机自启动 + 手动启动" : "手动启动（首页点启动）"));
+        LinearLayout bootRow = featureRow("开机自启动",
+                "重启手机后自动拉起机器人并恢复连接（还需在系统设置允许自启动）");
         final Switch bootSw = sw(core.cfgB("bootStart", false));
         bootSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton b, boolean checked) {
                 core.setCfgB("bootStart", checked);
-                toast(checked ? "开机自启已开启" : "开机自启已关闭");
+                refreshCurrentPreservingScroll();
+                if (checked) {
+                    showBootStartGuide();
+                } else {
+                    toast("开机自启动已关闭，下次重启不会自动拉起");
+                }
             }
         });
         bootRow.addView(bootSw);
@@ -7551,7 +7558,7 @@ void pageProfiles() {
                         : "未忽略，锁屏后可能被系统冻结",
                 new Runnable() { public void run() { openBatterySettings(); } }));
         keep.addView(permissionRow("ic_restart", "自启动 / 后台运行",
-                false, "在厂商管家把本 App 设为允许自启动、允许后台运行（无统一状态可读）",
+                false, "vivo：设置 → 应用 → Sky Bot → 自启动打开，后台高耗电也打开（无统一状态可读）",
                 new Runnable() { public void run() { openAutostartSettings(); } }));
 
         keep.addView(tv("四项都开并在最近任务锁定本 App，后台最稳。", 12, MUTED, false));
@@ -7618,7 +7625,7 @@ void pageProfiles() {
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.5.1 正式版\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
@@ -7698,6 +7705,7 @@ void pageProfiles() {
         sb.append(core.running ? "前台服务运行中" : "服务已关闭");
         sb.append(" · 悬浮窗").append(core.cfgB("floatEnabled", false) ? "开" : "关");
         sb.append(" · 唤醒锁").append(core.cfgB("wakeLock", true) ? "开" : "关");
+        sb.append(" · 开机自启动").append(core.cfgB("bootStart", false) ? "开" : "关");
         return sb.toString();
     }
     void enableFloat(boolean showGuideIfFirst) {
@@ -7784,7 +7792,41 @@ void pageProfiles() {
             } catch (Exception e2) { toast("打不开电池设置：" + e2.getMessage()); }
         }
     }
-    /** 自启动没有统一入口：按厂商逐个试已知页面，跳不过去就给文字路径说明。 */
+    /** 打开开机自启动开关后的引导：光开 App 内开关不够，vivo 等厂商
+     *  还要在系统里放行自启动，否则开机广播会被拦、拉不起来。 */
+    void showBootStartGuide() {
+        dlg().setTitle("开机自启动已开启，还差一步")
+                .setMessage("App 内的开关已经打开并保存，重启手机后会自动拉起机器人"
+                        + "服务并恢复连接。\n\n"
+                        + "但 vivo / OriginOS 还要在系统里放行，不然开机时会被拦住：\n"
+                        + "设置 → 应用 → Sky Bot → 自启动，打开；"
+                        + "同一页有「后台高耗电 / 允许后台运行」也一并打开。\n"
+                        + "也可以走：i管家 → 应用管理 → 权限管理 → 自启动，"
+                        + "找到 Sky Bot 打开。\n\n"
+                        + "点「去设置」会先试着直达自启动页，跳不过去就打开"
+                        + " Sky Bot 的应用详情页，在里面找自启动打开。")
+                .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        openAutostartSettings();
+                    }
+                })
+                .setNegativeButton("知道了", null).show();
+    }
+    /** 打开本 App 的应用详情设置页（自启动页跳不过去时的退路）。 */
+    boolean openAppDetailsSettings() {
+        pendingPermissionRefresh = true;
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    /** 自启动没有统一入口：按厂商逐个试已知页面（含 vivo 自启动页），
+     *  都跳不过去就退到应用详情设置页，再不行给文字路径说明。 */
     void openAutostartSettings() {
         pendingPermissionRefresh = true;
         String[][] candidates = {
@@ -7810,24 +7852,40 @@ void pageProfiles() {
                         "com.asus.mobilemanager.autostart.AutoStartActivity"},
                 {"com.samsung.android.lool",
                         "com.samsung.android.sm.ui.battery.BatteryActivity"}};
-        for (String[] c : candidates) {
-            try {
-                Intent i = new Intent();
-                i.setComponent(new ComponentName(c[0], c[1]));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                if (getPackageManager().resolveActivity(i, 0) != null) {
-                    startActivity(i);
-                    toast("在列表里找到 Sky Bot，打开自启动 / 后台运行");
-                    return;
-                }
-            } catch (Exception ignored) {}
+        // vivo / iQOO 先试自家自启动页，免得被别家同名页面抢先
+        String maker = (Build.MANUFACTURER + " " + Build.BRAND).toLowerCase();
+        boolean vivoFirst = maker.contains("vivo") || maker.contains("iqoo");
+        for (int pass = 0; pass < 2; pass++) {
+            for (String[] c : candidates) {
+                boolean vivoPage = c[0].contains("vivo") || c[0].contains("iqoo");
+                if (vivoFirst && (pass == 0) != vivoPage) continue;
+                try {
+                    Intent i = new Intent();
+                    i.setComponent(new ComponentName(c[0], c[1]));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (getPackageManager().resolveActivity(i, 0) != null) {
+                        startActivity(i);
+                        toast("在列表里找到 Sky Bot，打开自启动 / 后台高耗电");
+                        return;
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (!vivoFirst) break;
+        }
+        // 直达自启动页试不通：退到应用详情页，vivo 在里面有自启动开关
+        if (openAppDetailsSettings()) {
+            toast("已打开 Sky Bot 应用详情，请找「自启动」打开，"
+                    + "「后台高耗电 / 允许后台运行」也一并打开");
+            return;
         }
         dlg().setTitle("自启动设置（手动）")
                 .setMessage("这台手机没有能直接跳过去的自启动页面，请手动设置：\n\n"
+                        + "vivo：设置 → 应用 → Sky Bot → 自启动，打开；"
+                        + "同一页「后台高耗电 / 允许后台运行」也打开。"
+                        + "或 i管家 → 应用管理 → 权限管理 → 自启动，打开 Sky Bot；\n"
                         + "小米：手机管家 - 应用管理 - 权限 - 自启动管理，打开 Sky Bot；\n"
                         + "华为/荣耀：手机管家 - 应用启动管理，Sky Bot 改为手动管理并全开；\n"
                         + "OPPO：手机管家 - 权限隐私 - 自启动管理，打开 Sky Bot；\n"
-                        + "vivo：i管家 - 应用管理 - 权限管理 - 自启动，打开 Sky Bot；\n"
                         + "三星：设置 - 电池和设备维护 - 电池 - 后台使用限制，"
                         + "把 Sky Bot 移出休眠应用；\n"
                         + "其他机型：系统设置里搜「自启动」，允许 Sky Bot 自启动和后台运行。")
