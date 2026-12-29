@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
     int providerTab = 0;      // 0对话 1识图 2生图 3语音转文字 4文字转语音 5重排
     LinearLayout pluginFabView;  // 插件页右下角悬浮按钮（刷新 + 加号导入）
     int pluginTab = 0;        // 0已安装 1插件市场
+    String marketSearchText = ""; // 市场搜索词（切页保留）
     int dataTab = 0;          // 0统计 1对话 2日志 3追踪
     int configTab = 0;        // 0 AI 1平台与消息 2访问控制 3插件
     FrameLayout pluginPanelOverlay; // 插件 pages 面板全屏层（WebView），null=没打开
@@ -876,7 +877,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.5.0 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot " + Core.APP_VERSION + " 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -1889,14 +1890,12 @@ public class MainActivity extends Activity {
                                 body = body.substring(0, 800) + "\n…（发布说明已截断）";
                             String msg = o.optString("message", "")
                                     + (body.length() > 0 ? "\n\n" + body : "");
-                            final String apk = o.optString("apkUrl", "");
-                            final String page = o.optString("htmlUrl", "");
                             dlg().setTitle("有新版本 " + o.optString("tag", ""))
                                     .setMessage(msg)
-                                    .setPositiveButton("手动下载安装包",
+                                    .setPositiveButton("应用内下载安装",
                                             new DialogInterface.OnClickListener() {
                                                 public void onClick(DialogInterface d, int w) {
-                                                    openUrl(apk.length() > 0 ? apk : page);
+                                                    downloadUpdateApk(o);
                                                 }
                                             })
                                     .setNegativeButton("稍后再说", null).show();
@@ -1914,7 +1913,7 @@ public class MainActivity extends Activity {
     // ---------- 更新页（照 AstrBot：当前版本大字/新版横幅/更新日志/版本列表） ----------
     void pageUpdate() {
         bigTitle("更新");
-        pageDesc("数据来自 GitHub Releases（youran717/skybot），手动下载安装包覆盖安装，不自动安装。");
+        pageDesc("数据来自 GitHub Releases（youran717/skybot），应用内下载安装包带进度，下载完弹系统安装，覆盖安装数据保留。");
         LinearLayout cur = card();
         cur.addView(tv("当前版本", 13, MUTED, true));
         TextView big = tv("v" + Core.APP_VERSION, 42, ACCENT_DARK, true);
@@ -1981,7 +1980,7 @@ public class MainActivity extends Activity {
                                 ? "\n" + o.optString("message", "") : "";
                         if (o.optBoolean("hasNew", false))
                             bannerText.setText("有新版本 " + o.optString("latestTag", "")
-                                    + " 可用，在下面版本列表点查看，手动下载安装包覆盖安装。" + cachedNote);
+                                    + " 可用，在下面版本列表点查看，应用内下载安装。" + cachedNote);
                         else
                             bannerText.setText("已是最新版本（当前 v" + Core.APP_VERSION
                                     + "，仓库最新 " + o.optString("latestTag", "") + "）。" + cachedNote);
@@ -2026,19 +2025,206 @@ public class MainActivity extends Activity {
         String pub = r.optString("published", "");
         if (pub.length() >= 10) pub = pub.substring(0, 10);
         final String apk = r.optString("apkUrl", "");
-        final String page = r.optString("htmlUrl", "");
         dlg().setTitle(r.optString("tag", "版本说明"))
                 .setMessage("发布时间：" + (pub.length() > 0 ? pub : "未知")
                         + (r.optBoolean("prerelease", false) ? " · 预发布" : "")
                         + "\n\n" + (body.length() > 0 ? body : "这个版本没有写发布说明。")
-                        + "\n\n手动下载安装包后覆盖安装，数据保留，不会自动安装。")
-                .setPositiveButton(apk.length() > 0 ? "手动下载安装包" : "打开下载页",
+                        + "\n\n点「应用内下载安装」直接在 App 里下载（带进度），"
+                        + "下载完弹系统安装，覆盖安装数据保留。")
+                .setPositiveButton(apk.length() > 0 ? "应用内下载安装" : "知道了",
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
-                                openUrl(apk.length() > 0 ? apk : page);
+                                if (apk.length() > 0) downloadUpdateApk(r);
                             }
                         })
                 .setNegativeButton("关闭", null).show();
+    }
+    /** 应用内下载更新包：下载到 App 私有目录 updates/，带进度（MB/速度），
+     *  Release 给了 sha256 digest 就校验，下载完弹系统安装（FileProvider）。
+     *  不跳外部浏览器。r 需含 tag/apkUrl，可选 apkName/apkSize/apkSha256。 */
+    void downloadUpdateApk(final org.json.JSONObject r) {
+        final String tag = r.optString("tag", "");
+        String name = r.optString("apkName", "");
+        if (name.length() == 0)
+            name = "skybot-" + tag.replaceFirst("^[vV]", "") + ".apk";
+        final String apkName = name;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(4));
+        final TextView status = tv("正在准备下载 " + apkName + "…", 14, INK, false);
+        final android.widget.ProgressBar bar =
+                new android.widget.ProgressBar(this, null,
+                        android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(0);
+        box.addView(status);
+        box.addView(bar);
+        final AlertDialog dlg = dlg().setTitle("下载更新 " + tag)
+                .setView(box).setCancelable(false).show();
+        new Thread(new Runnable() {
+            public void run() {
+                File part = null;
+                try {
+                    String url = r.optString("apkUrl", "");
+                    String sha = r.optString("apkSha256", "");
+                    long expectSize = r.optLong("apkSize", 0);
+                    if (sha.length() == 0 && tag.length() > 0) {
+                        // atom 订阅没有 digest，补查一次 Release 资产信息
+                        org.json.JSONObject info = core.fetchApkAssetInfo(tag);
+                        if (info.optString("apkSha256", "").length() > 0)
+                            sha = info.optString("apkSha256", "");
+                        if (expectSize == 0) expectSize = info.optLong("apkSize", 0);
+                        if (url.length() == 0) url = info.optString("apkUrl", "");
+                    }
+                    if (url.length() == 0)
+                        throw new java.io.IOException(
+                                "这个版本还没有安卓安装包（skybot-*.apk），等发布后再试");
+                    File dir = new File(getFilesDir(), "updates");
+                    if (!dir.exists()) dir.mkdirs();
+                    final File dest = new File(dir, apkName);
+                    part = new File(dir, apkName + ".part");
+                    java.security.MessageDigest md =
+                            java.security.MessageDigest.getInstance("SHA-256");
+                    long downloaded = 0;
+                    long started = System.currentTimeMillis();
+                    String current = url;
+                    java.io.InputStream in = null;
+                    long total = expectSize;
+                    for (int hop = 0; hop < 6 && in == null; hop++) {
+                        if (!current.startsWith("https://"))
+                            throw new java.io.IOException("下载链接不是 HTTPS，已拒绝");
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                                new java.net.URL(current).openConnection();
+                        c.setInstanceFollowRedirects(false);
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(60000);
+                        c.setRequestProperty("User-Agent", "SkyBot/" + Core.APP_VERSION);
+                        int code = c.getResponseCode();
+                        if (code >= 300 && code < 400) {
+                            String loc = c.getHeaderField("Location");
+                            c.disconnect();
+                            if (loc == null)
+                                throw new java.io.IOException("下载重定向缺少地址");
+                            current = new java.net.URL(
+                                    new java.net.URL(current), loc).toString();
+                            continue;
+                        }
+                        if (code >= 400) {
+                            c.disconnect();
+                            throw new java.io.IOException(
+                                    "下载失败 HTTP " + code + "，检查网络后重试");
+                        }
+                        if (total == 0) total = c.getContentLengthLong();
+                        in = c.getInputStream();
+                    }
+                    if (in == null)
+                        throw new java.io.IOException("下载重定向次数太多");
+                    FileOutputStream fos = new FileOutputStream(part);
+                    byte[] buf = new byte[65536];
+                    int n;
+                    long lastUi = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                        downloaded += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUi > 300) {
+                            lastUi = now;
+                            final long dl = downloaded, tt = total;
+                            final double secs = Math.max(0.001,
+                                    (now - started) / 1000.0);
+                            handler.post(new Runnable() {
+                                public void run() {
+                                    int pct = tt > 0
+                                            ? (int) (dl * 100 / tt) : 0;
+                                    bar.setProgress(pct);
+                                    status.setText("正在下载 " + apkName + "："
+                                            + String.format(Locale.US,
+                                                    "%.2f / %.2f MB（%d%% · %.2f MB/s）",
+                                                    dl / 1048576.0,
+                                                    tt / 1048576.0, pct,
+                                                    dl / secs / 1048576.0));
+                                }
+                            });
+                        }
+                    }
+                    fos.close();
+                    in.close();
+                    String actual = hexOf(md.digest());
+                    final boolean verified = sha.length() == 64;
+                    if (verified && !actual.equalsIgnoreCase(sha)) {
+                        part.delete();
+                        throw new java.io.IOException(
+                                "下载完成但 sha256 校验对不上，文件已删，请重新下载");
+                    }
+                    if (dest.exists()) dest.delete();
+                    if (!part.renameTo(dest))
+                        throw new java.io.IOException("保存安装包失败，检查存储空间");
+                    core.log("更新包已下载到 " + dest.getAbsolutePath()
+                            + (verified ? "（sha256 校验通过）"
+                                        : "（发布页没给校验值，未校验）"));
+                    handler.post(new Runnable() {
+                        public void run() {
+                            try { dlg.dismiss(); } catch (Exception ignored) {}
+                            toast("下载完成" + (verified ? "，sha256 校验通过" : "")
+                                    + "，正在打开系统安装");
+                            installDownloadedApk(dest);
+                        }
+                    });
+                } catch (final Exception e) {
+                    if (part != null && part.exists()) part.delete();
+                    handler.post(new Runnable() {
+                        public void run() {
+                            try { dlg.dismiss(); } catch (Exception ignored) {}
+                            dlg().setTitle("下载更新失败")
+                                    .setMessage(e.getMessage()
+                                            + "\n（中文提示：检查网络后重试，"
+                                            + "不用跳浏览器手动下）")
+                                    .setPositiveButton("知道了", null).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+    static String hexOf(byte[] d) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+    /** 弹系统安装界面安装已下载的更新包（覆盖安装，数据保留）。 */
+    void installDownloadedApk(final File apk) {
+        if (Build.VERSION.SDK_INT >= 26
+                && !getPackageManager().canRequestPackageInstalls()) {
+            dlg().setTitle("需要允许安装未知应用")
+                    .setMessage("应用内更新要先允许 SkyBOT 安装应用："
+                            + "点「去设置」打开开关，回来再点一次下载安装即可。"
+                            + "安装包已下载好，在 App 私有目录 updates 里。")
+                    .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName())));
+                            } catch (Exception e) {
+                                toast("打不开设置页：" + e.getMessage());
+                            }
+                        }
+                    })
+                    .setNegativeButton("稍后再说", null).show();
+            return;
+        }
+        try {
+            Uri uri = UpdateFileProvider.uriFor(apk);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("打开系统安装失败：" + e.getMessage()
+                    + "（安装包在 App 私有目录 updates 里）");
+        }
     }
     void refreshHeader() {
         if (titleView != null) titleView.setText(core.botName());
@@ -2675,15 +2861,15 @@ public class MainActivity extends Activity {
             android.app.ActivityManager.MemoryInfo mi =
                     new android.app.ActivityManager.MemoryInfo();
             am.getMemoryInfo(mi);
-            long usedMb = (mi.totalMem - mi.availMem) / 1048576L;
-            long totalMb = mi.totalMem / 1048576L;
-            sys.addView(kvRow("内存", usedMb + " / " + totalMb + " MB"));
+            sys.addView(kvRow("内存", Core.fmtGB(mi.totalMem - mi.availMem)
+                    + " / " + Core.fmtGB(mi.totalMem) + " GB"));
         } catch (Exception ignored) {}
         try {
             java.io.File dir = getFilesDir();
-            long freeMb = dir.getFreeSpace() / 1048576L;
-            long totalMb = dir.getTotalSpace() / 1048576L;
-            sys.addView(kvRow("存储", "可用 " + freeMb + " / " + totalMb + " MB"));
+            sys.addView(kvRow("存储", "已用 "
+                    + Core.fmtGB(dir.getTotalSpace() - dir.getFreeSpace())
+                    + " / " + Core.fmtGB(dir.getTotalSpace()) + " GB（可用 "
+                    + Core.fmtGB(dir.getFreeSpace()) + " GB）"));
         } catch (Exception ignored) {}
         sys.addView(kvRow("安卓保活", keepAliveSummary()));
         pageBox.addView(sys);
@@ -2712,7 +2898,7 @@ public class MainActivity extends Activity {
         LinearLayout res = card();
         res.addView(resourceRow("GitHub", "SkyBOT 源码与插件生态（已开源 MIT）",
                 "https://github.com/youran717/skybot"));
-        res.addView(resourceRow("插件市场", "在插件页从 GitHub 获取 skybot-plugin 插件", null));
+        res.addView(resourceRow("插件市场", "在插件页切换 SkyBOT / AstrBot 市场获取插件", null));
         res.addView(resourceRow("连接诊断", "检查各平台连接与配置", null));
         pageBox.addView(res);
     }
@@ -4847,62 +5033,160 @@ public class MainActivity extends Activity {
         pageBox.addView(create);
     }
 
-    // ---------- Java 外部插件 ----------
-    /** 插件市场：打开插件页时请求 GitHub 公开 API 搜索 topic:skybot-plugin。 */
+    // ---------- 插件市场（双切换：SkyBOT / AstrBot） ----------
+    /** 当前市场来源，切换状态记住（存配置 marketSource）。 */
+    String marketSource() {
+        return "astrbot".equals(core.cfg("marketSource", "skybot"))
+                ? "astrbot" : "skybot";
+    }
     void pageGithubMarket() {
-        section("插件市场（GitHub）");
+        final boolean astrbot = "astrbot".equals(marketSource());
+        section("插件市场");
         LinearLayout card = card();
-        card.addView(tv("市场只显示 SkyBOT 插件：列表来自 GitHub 公开搜索 "
-                + "topic:skybot-plugin 的仓库，不用登录。仓库名 "
-                + "skybot-plugin-xxxx 并加 Topic：skybot-plugin，就会出现在"
-                + "这里；点安装走该仓库 Release 里的 skybot-plugin-*.zip 资产。"
-                + "AstrBot 插件不在市场里（不抓 AstrBot 市场），想装自己在"
-                + "下面「导入 AstrBot 插件」填 GitHub 仓库或 zip 链接下载导入。",
+        // 双切换：SkyBOT 市场 / AstrBot 市场
+        LinearLayout seg = row();
+        Button segSky = btn("SkyBOT 市场", !astrbot);
+        if (astrbot) segSky.setBackground(cardBg());
+        Button segAstr = btn("AstrBot 市场", astrbot);
+        if (!astrbot) segAstr.setBackground(cardBg());
+        segSky.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                core.setCfg("marketSource", "skybot"); showTab(4);
+            }
+        });
+        segAstr.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                core.setCfg("marketSource", "astrbot"); showTab(4);
+            }
+        });
+        seg.addView(segSky, new LinearLayout.LayoutParams(0, -2, 1));
+        seg.addView(spacer(8));
+        seg.addView(segAstr, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(seg);
+        card.addView(tv(astrbot
+                ? "AstrBot 官方插件市场（索引 cloud.astrbot.app）：列表显示"
+                    + "名称、作者、简介和星标，点安装走 AstrBot 插件导入"
+                    + "（优先下市场给的 zip，没有就下仓库源码），走兼容层运行。"
+                    + "插件等于在本机运行代码，只装信任来源。"
+                : "SkyBOT 市场：列表来自 GitHub 公开搜索 topic:skybot-plugin "
+                    + "的仓库，不用登录。仓库名 skybot-plugin-xxxx 并加 "
+                    + "Topic：skybot-plugin，就会出现在这里；点安装走该仓库 "
+                    + "Release 里的 skybot-plugin-*.zip 资产。",
                 12, MUTED, false));
+        if (astrbot) {
+            card.addView(label("AstrBot 市场索引 URL（留空用官方源）"));
+            final EditText idx = input(
+                    "https://cloud.astrbot.app/api/v1/market/plugins.json",
+                    core.cfg("astrbotMarketUrl", ""), false);
+            card.addView(idx);
+            Button saveIdx = btn("保存索引并刷新", false);
+            saveIdx.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    core.setCfg("astrbotMarketUrl", idx.getText().toString().trim());
+                    core.pluginManager.astrbotMarketLoaded = false;
+                    core.pluginManager.astrbotMarketError = "";
+                    fetchMarketUi(true);
+                }
+            });
+            card.addView(saveIdx);
+        }
         final PluginManager pm = core.pluginManager;
-        Button refresh = btn(pm.githubMarketLoading ? "正在获取市场…"
-                : "刷新市场", false);
-        refresh.setEnabled(!pm.githubMarketLoading);
+        final boolean loading = astrbot ? pm.astrbotMarketLoading
+                : pm.githubMarketLoading;
+        final String error = astrbot ? pm.astrbotMarketError
+                : pm.githubMarketError;
+        final boolean loaded = astrbot ? pm.astrbotMarketLoaded
+                : pm.githubMarketLoaded;
+        final List<PluginManager.GithubPlugin> all = new ArrayList<PluginManager.GithubPlugin>(
+                astrbot ? pm.astrbotMarket : pm.githubMarket);
+        // 搜索（AstrBot 市场条目多，先显示前 60 个，可搜索缩小范围）
+        LinearLayout searchRow = row();
+        final EditText search = input("搜索插件名 / 作者 / 简介",
+                marketSearchText, false);
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        searchRow.addView(spacer(8));
+        Button doSearch = btn("搜索", false);
+        doSearch.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                marketSearchText = search.getText().toString().trim();
+                showTab(4);
+            }
+        });
+        searchRow.addView(doSearch);
+        card.addView(searchRow);
+        Button refresh = btn(loading ? "正在获取市场…" : "刷新市场", false);
+        refresh.setEnabled(!loading);
         refresh.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { fetchGithubMarketUi(); }
+            public void onClick(View v) { fetchMarketUi(true); }
         });
         card.addView(refresh);
-        if (pm.githubMarketLoading) {
-            card.addView(tv("正在从 GitHub 获取插件列表…", 13, MUTED, false));
-        } else if (pm.githubMarketError.length() > 0) {
-            card.addView(tv(pm.githubMarketError, 13, pal.danger, false));
+        String q = marketSearchText.toLowerCase();
+        List<PluginManager.GithubPlugin> shown =
+                new ArrayList<PluginManager.GithubPlugin>();
+        for (PluginManager.GithubPlugin g : all) {
+            if (q.length() == 0
+                    || (g.name + " " + g.displayName + " " + g.owner + " "
+                            + g.description).toLowerCase().contains(q))
+                shown.add(g);
+        }
+        if (loading) {
+            card.addView(tv(astrbot ? "正在从 AstrBot 官方市场获取插件列表…"
+                    : "正在从 GitHub 获取插件列表…", 13, MUTED, false));
+        } else if (error.length() > 0) {
+            card.addView(tv(error, 13, pal.danger, false));
             Button retry = btn("重试", true);
             retry.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { fetchGithubMarketUi(); }
+                public void onClick(View v) { fetchMarketUi(true); }
             });
             card.addView(retry);
-        } else if (pm.githubMarketLoaded && pm.githubMarket.isEmpty()) {
-            card.addView(emptyState("市场里还没有插件。把仓库命名为 "
-                    + "skybot-plugin-xxxx 并加上 Topic：skybot-plugin，"
-                    + "发布 Release 后就会出现在这里"));
+        } else if (loaded && all.isEmpty()) {
+            card.addView(emptyState(astrbot
+                    ? "AstrBot 市场暂时没有插件条目，点刷新重试"
+                    : "市场里还没有插件。把仓库命名为 skybot-plugin-xxxx "
+                            + "并加上 Topic：skybot-plugin，发布 Release 后"
+                            + "就会出现在这里"));
+        } else if (loaded) {
+            card.addView(tv("共 " + shown.size() + " 个"
+                    + (shown.size() > 60 ? "，先显示前 60 个，可搜索缩小范围。" : "。"),
+                    12, MUTED, false));
+            if (shown.isEmpty())
+                card.addView(tv("没搜到匹配的插件，换个关键词试试。",
+                        13, MUTED, false));
         }
-        for (final PluginManager.GithubPlugin g :
-                new ArrayList<PluginManager.GithubPlugin>(pm.githubMarket)) {
+        int limit = Math.min(60, shown.size());
+        for (int i = 0; i < limit; i++) {
+            final PluginManager.GithubPlugin g = shown.get(i);
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setPadding(0, dp(8), 0, dp(8));
-            item.addView(tv(g.name, 15, INK, true));
+            item.addView(tv(g.displayName.length() > 0 ? g.displayName : g.name,
+                    15, INK, true));
             String updated = g.updatedAt.length() >= 10
                     ? g.updatedAt.substring(0, 10) : g.updatedAt;
-            item.addView(tv("作者：" + g.owner + " · 星标 " + g.stars
-                    + (updated.length() > 0 ? " · 更新 " + updated : ""),
+            item.addView(tv("作者：" + (g.owner.length() > 0 ? g.owner : "未知作者")
+                    + (g.version.length() > 0 ? " · v" + g.version : "")
+                    + " · 星标 " + g.stars
+                    + (updated.length() > 0 ? " · 更新 " + updated : "")
+                    + " · " + (astrbot ? "AstrBot 插件" : "SkyBOT 插件"),
                     12, MUTED, false));
             if (g.description.length() > 0)
-                item.addView(tv(g.description, 12, MUTED, false));
+                item.addView(tv(g.description.length() > 220
+                        ? g.description.substring(0, 220) + "…"
+                        : g.description, 12, MUTED, false));
             Button install = btn("安装", true);
             install.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
+                    final String link = g.downloadUrl.length() > 0
+                            ? g.downloadUrl : g.htmlUrl;
+                    if (link.length() == 0) {
+                        toast("这个插件没给仓库或下载地址"); return;
+                    }
                     toast("正在下载 " + g.name + "…");
                     new Thread(new Runnable() {
                         public void run() {
                             try {
                                 final PluginManager.Staged staged =
-                                        core.pluginManager.stageFromUrl(g.htmlUrl);
+                                        core.pluginManager.stageFromUrl(link);
                                 handler.post(new Runnable() {
                                     public void run() { confirmInstall(staged); }
                                 });
@@ -4922,24 +5206,30 @@ public class MainActivity extends Activity {
         }
         pageBox.addView(card);
         // 打开时自动获取一次（之后点刷新手动更新，避免每次切页都请求限流）
-        if (!pm.githubMarketLoaded && !pm.githubMarketLoading
-                && pm.githubMarketError.length() == 0) {
-            // 正在建页面，不立刻重刷（会重复建卡），拉完再刷新
-            fetchGithubMarketUi(false);
+        if (!loaded && !loading && error.length() == 0) {
+            fetchMarketUi(false);
         }
     }
-    void fetchGithubMarketUi() { fetchGithubMarketUi(true); }
-    void fetchGithubMarketUi(boolean refreshNow) {
-        if (core.pluginManager.githubMarketLoading) return;
-        core.pluginManager.githubMarketLoading = true;
-        core.pluginManager.githubMarketError = "";
+    void fetchMarketUi() { fetchMarketUi(true); }
+    void fetchMarketUi(boolean refreshNow) {
+        final boolean astrbot = "astrbot".equals(marketSource());
+        if (astrbot ? core.pluginManager.astrbotMarketLoading
+                : core.pluginManager.githubMarketLoading) return;
+        if (astrbot) {
+            core.pluginManager.astrbotMarketLoading = true;
+            core.pluginManager.astrbotMarketError = "";
+        } else {
+            core.pluginManager.githubMarketLoading = true;
+            core.pluginManager.githubMarketError = "";
+        }
         if (refreshNow) refreshCurrentPreservingScroll();
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    core.pluginManager.fetchGithubMarket();
+                    if (astrbot) core.pluginManager.fetchAstrbotMarket();
+                    else core.pluginManager.fetchGithubMarket();
                 } catch (Exception ignored) {
-                    // 错误已存进 githubMarketError，界面显示并可重试
+                    // 错误已存进 marketError，界面显示并可重试
                 }
                 handler.post(new Runnable() {
                     public void run() { refreshCurrentPreservingScroll(); }
@@ -4947,6 +5237,9 @@ public class MainActivity extends Activity {
             }
         }).start();
     }
+    // 旧名字保留
+    void fetchGithubMarketUi() { fetchMarketUi(true); }
+    void fetchGithubMarketUi(boolean refreshNow) { fetchMarketUi(refreshNow); }
     void pagePythonPlugins() {
         if (pluginTab == 1) pageGithubMarket();
         section("Python 插件与 GitHub 安装");
@@ -5020,7 +5313,7 @@ public class MainActivity extends Activity {
         });
         card.addView(ghInstall);
         card.addView(label("导入 AstrBot 插件（填链接下载）"));
-        card.addView(tv("AstrBot 插件不进市场，自己填链接导入：填 GitHub 仓库链接"
+        card.addView(tv("也可以填链接导入 AstrBot 插件：填 GitHub 仓库链接"
                 + "（没有 Release 安装包会自动下源码包）或 zip 直链。装好后"
                 + "基础指令可运行；插件带 pages 面板或 _conf_schema 配置的，"
                 + "已安装列表里会出现「打开面板」「插件配置」入口，没带就不显示。",
@@ -7271,7 +7564,7 @@ void pageProfiles() {
         anchor("about", aboutTitle);
         LinearLayout about = card();
         about.addView(kvRow("Sky Bot", Core.APP_VERSION.replace("-test","") + (Core.APP_VERSION.contains("-test") ? " 测试版" : "")));
-        LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，手动下载安装包");
+        LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，应用内下载安装");
         Button updBtn = btn("检查更新", false);
         updBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showTab(11); }
@@ -7320,12 +7613,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.5.0 正式版");
+        LinearLayout changeRow = featureRow("更新日志", "0.5.1 正式版");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.5.1 正式版\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"

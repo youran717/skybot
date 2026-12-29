@@ -1,0 +1,26 @@
+#!/bin/sh
+# SkyBOT Linux / Termux 启动命令：找到自己所在的安装目录，拉起 app/main.py。
+# 用法：skybot [--no-browser] [--port 7493] [--data-dir 路径]
+set -e
+SELF="$0"
+# 跟随符号链接（install.sh 会把 skybot 链接到 ~/.local/bin 或 Termux 的 $PREFIX/bin）
+while [ -L "$SELF" ]; do
+  DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+  SELF=$(readlink "$SELF")
+  case "$SELF" in
+    /*) ;;
+    *) SELF="$DIR/$SELF" ;;
+  esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+if command -v python3 >/dev/null 2>&1; then
+  PY=python3
+elif command -v python >/dev/null 2>&1; then
+  PY=python
+else
+  echo "SkyBOT: Python 3 not found." >&2
+  echo "Termux: pkg install python" >&2
+  echo "Debian/Ubuntu: sudo apt install python3" >&2
+  exit 1
+fi
+exec "$PY" "$ROOT/app/main.py" "$@"

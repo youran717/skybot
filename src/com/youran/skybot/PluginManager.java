@@ -34,7 +34,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /**
- * Python 外部插件管理：安装（本地 zip 导入 / GitHub topic 市场 / 仓库链接 /
+ * Python 外部插件管理：安装（本地 zip 导入 / 双插件市场（SkyBOT GitHub
+ * topic + AstrBot 官方市场索引）/ 仓库链接 /
  * index.json 清单）、启停删除、异常隔离。
  *
  * 插件格式：zip 包内 plugin.json + main.py（entry 可改名）。
@@ -158,6 +159,8 @@ public class PluginManager {
     /** GitHub topic 市场条目（公开 API 搜索 topic:skybot-plugin，无需登录）。 */
     public static class GithubPlugin {
         public String owner = "", name = "", description = "", htmlUrl = "";
+        public String displayName = "", version = "", downloadUrl = "";
+        public String format = "skybot"; // skybot / astrbot（市场来源）
         public String updatedAt = "";
         public int stars = 0;
     }
@@ -183,6 +186,7 @@ public class PluginManager {
             if (!hasTopic) continue;
             GithubPlugin g = new GithubPlugin();
             g.name = name;
+            g.displayName = name;
             JSONObject owner = o.optJSONObject("owner");
             g.owner = owner == null ? "" : owner.optString("login", "");
             g.description = o.optString("description", "");
@@ -223,6 +227,131 @@ public class PluginManager {
             throw e;
         } finally {
             githubMarketLoading = false;
+        }
+    }
+
+    // ---------------- AstrBot 官方插件市场（与 Windows/Linux 口径一致） ----------------
+    /** AstrBot 官方市场索引：默认官方源，失败回退官方插件集合仓库与 jsDelivr 镜像。
+     *  设置里 astrbotMarketUrl 可改成自己的索引地址。 */
+    public static final String[] ASTRBOT_MARKET_URLS = {
+        "https://cloud.astrbot.app/api/v1/market/plugins.json",
+        "https://github.com/AstrBotDevs/AstrBot_Plugins_Collection"
+            + "/raw/refs/heads/main/plugin_cache_original.json",
+        "https://cdn.jsdelivr.net/gh/AstrBotDevs/AstrBot_Plugins_Collection"
+            + "@main/plugin_cache_original.json",
+    };
+    public volatile List<GithubPlugin> astrbotMarket = new ArrayList<GithubPlugin>();
+    public volatile String astrbotMarketError = "";
+    public volatile boolean astrbotMarketLoading = false;
+    public volatile boolean astrbotMarketLoaded = false;
+
+    /** 解析 AstrBot 市场索引，兼容官方 {$meta,"作者/插件名":{...}} 字典、
+     *  旧版列表、{plugins:[...]}/{data:[...]} 包裹；按星标降序。 */
+    public static List<GithubPlugin> parseAstrbotMarket(String json) throws Exception {
+        List<GithubPlugin> out = new ArrayList<GithubPlugin>();
+        String t = json.trim();
+        List<String[]> keys = new ArrayList<String[]>();
+        List<JSONObject> records = new ArrayList<JSONObject>();
+        if (t.startsWith("[")) {
+            JSONArray arr = new JSONArray(t);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) { keys.add(new String[]{o.optString("name", "")});
+                                 records.add(o); }
+            }
+        } else {
+            JSONObject root = new JSONObject(t);
+            JSONArray inner = root.optJSONArray("plugins");
+            if (inner == null) inner = root.optJSONArray("data");
+            if (inner == null) inner = root.optJSONArray("items");
+            if (inner != null) {
+                for (int i = 0; i < inner.length(); i++) {
+                    JSONObject o = inner.optJSONObject(i);
+                    if (o != null) { keys.add(new String[]{o.optString("name", "")});
+                                     records.add(o); }
+                }
+            } else {
+                Iterator<String> it = root.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if ("$meta".equals(k)) continue;
+                    JSONObject o = root.optJSONObject(k);
+                    if (o != null) { keys.add(new String[]{k}); records.add(o); }
+                }
+            }
+        }
+        for (int i = 0; i < records.size(); i++) {
+            JSONObject r = records.get(i);
+            String key = keys.get(i)[0];
+            String repo = r.optString("repo", r.optString("url",
+                    r.optString("repository", ""))).trim();
+            String download = r.optString("download_url",
+                    r.optString("downloadUrl", "")).trim();
+            String name = r.optString("name", "").trim();
+            if (name.length() == 0 && key.contains("/"))
+                name = key.substring(key.lastIndexOf('/') + 1);
+            if (name.length() == 0 || (repo.length() == 0 && download.length() == 0))
+                continue;
+            GithubPlugin g = new GithubPlugin();
+            g.format = "astrbot";
+            g.name = name;
+            g.displayName = r.optString("display_name",
+                    r.optString("displayName", name));
+            if (g.displayName.length() == 0) g.displayName = name;
+            g.owner = r.optString("author", "").trim();
+            if (g.owner.length() == 0 && key.contains("/"))
+                g.owner = key.substring(0, key.indexOf('/'));
+            g.description = r.optString("desc", r.optString("description",
+                    r.optString("short_desc", "")));
+            g.version = r.optString("version", "");
+            g.htmlUrl = repo;
+            g.downloadUrl = download;
+            g.stars = r.optInt("stars", r.optInt("stargazers_count", 0));
+            g.updatedAt = r.optString("updated_at", r.optString("updatedAt", ""));
+            out.add(g);
+        }
+        Collections.sort(out, new java.util.Comparator<GithubPlugin>() {
+            public int compare(GithubPlugin a, GithubPlugin b) {
+                if (a.stars != b.stars) return b.stars - a.stars;
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return out;
+    }
+
+    /** 拉取 AstrBot 官方市场列表（公开索引，无需登录）。 */
+    public List<GithubPlugin> fetchAstrbotMarket() throws Exception {
+        astrbotMarketLoading = true;
+        try {
+            String custom = core.cfg("astrbotMarketUrl", "").trim();
+            String[] urls = custom.length() > 0
+                    ? new String[]{custom} : ASTRBOT_MARKET_URLS;
+            Exception last = null;
+            for (String url : urls) {
+                try {
+                    String json = httpGetText(url, 30000);
+                    List<GithubPlugin> items = parseAstrbotMarket(json);
+                    if (!items.isEmpty()) {
+                        astrbotMarket = items;
+                        astrbotMarketError = "";
+                        astrbotMarketLoaded = true;
+                        core.log("AstrBot 插件市场已刷新，共 " + items.size()
+                                + " 个插件（索引 " + url + "）");
+                        return items;
+                    }
+                    last = new IOException("索引里没有插件条目");
+                } catch (Exception e) {
+                    last = e;
+                }
+            }
+            throw new IOException("AstrBot 市场加载失败（中文提示：检查网络；"
+                    + "官方索引打不开时可在市场页换索引 URL）："
+                    + (last == null ? "" : last.getMessage()));
+        } catch (Exception e) {
+            astrbotMarketError = e.getMessage();
+            throw e;
+        } finally {
+            astrbotMarketLoading = false;
         }
     }
 
@@ -979,8 +1108,8 @@ public class PluginManager {
      */
     /**
      * 填链接导入：GitHub 仓库链接 / Release 链接 / zip 直链都可。
-     * 市场只追踪 SkyBOT 插件（topic skybot-plugin）；AstrBot 插件不进市场，
-     * 由用户自己填仓库或 zip 链接走这里导入。仓库没有 Release 安装包时
+     * 双市场（SkyBOT topic / AstrBot 官方市场）安装和填链接导入都走这里。
+     * 仓库没有 Release 安装包时
      * 自动改下 GitHub 源码包（archive zip，AstrBot 插件多是这种）。
      */
     public Staged stageFromUrl(String url) throws Exception {
@@ -1062,7 +1191,7 @@ public class PluginManager {
         if (info != null && "astrbot".equals(info.format))
             return "这是 AstrBot 插件，走 SkyBOT 兼容层运行：基础指令/关键词/正则、"
                 + "_conf_schema 配置、pages 面板可用；用到 AstrBot 深度 API 的功能"
-                + "可能不完全支持。市场只显示 SkyBOT 插件，AstrBot 插件靠自己填链接导入。";
+                + "可能不完全支持。";
         return namingWarning(info, repoName, packageName);
     }
 
@@ -1424,7 +1553,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.0");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.1");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

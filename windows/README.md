@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.5.0.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.5.1.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -33,8 +33,12 @@
 - `test_plugin_compat.py` / `test_astrbot_io.py`：本地自动化测试。
 
 ## 插件（0.2.4-test 起）
-- 市场只显示 SkyBOT 插件：GitHub 搜索 `topic:skybot-plugin`，不抓 AstrBot 市场。
-- AstrBot 插件用户自己填链接导入：插件页「填链接导入」填 GitHub 仓库
+- 插件市场双切换（0.5.1）：SkyBOT 市场（GitHub 搜索 `topic:skybot-plugin`）
+  与 AstrBot 官方市场（索引 `https://cloud.astrbot.app/api/v1/market/plugins.json`，
+  失败回退官方插件集合仓库/jsDelivr；系统设置里 `marketUrl` 可换索引 URL）
+  可切换，切换状态记住；列表显示名称/作者/简介/星标，可搜索，安装走同一套
+  导入逻辑（AstrBot 优先下市场 zip，没有就下仓库源码）。
+- 也可填链接导入：插件页「填链接导入」填 GitHub 仓库
   （先下最新 Release 的 zip，没有就下仓库源码 zip）或直接 zip 链接；
   也可从文件安装。SkyBOT（plugin.json）与 AstrBot
   （metadata.yaml + main.py，根目录或一层目录）两种 zip 都认。
@@ -56,6 +60,14 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.5.1
+- 版本号 0.5.1；控制台端口统一 7493 不变，QQ 个人号从 7493 起分配
+  （避开控制台首个 7494）。
+- 内存/存储显示 GB 一位小数（系统状态/总览/数据页；MB 只留包大小与下载速度）。
+- 应用内下载更新：检查更新后在控制台内下载 exe 到
+  `skybot-data/updates/` 带进度（MB/速度），Release 有 sha256 digest 时校验，
+  下载完提示退出后覆盖旧 exe 重启，不跳外部浏览器。
 
 ## 已知未做
 - 语音回复开关只是配置项，未接 TTS/ASR；识图未做，生图走 media 提供商

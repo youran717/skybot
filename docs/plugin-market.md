@@ -1,13 +1,23 @@
 # Sky Bot 插件市场
 
-App 内插件市场有三种获取方式：
+插件市场双切换（0.5.1 起，安卓/Windows/Linux 同一口径，切换状态记住），
+另有填链接与清单两种获取方式：
 
-1. **GitHub topic 市场（默认）**：扩展页打开插件市场时，App 请求 GitHub 公开 API
-   搜索 `topic:skybot-plugin` 的仓库（无需登录），列表显示仓库名、作者、简介、
+1. **SkyBOT 市场（GitHub topic）**：请求 GitHub 公开 API 搜索
+   `topic:skybot-plugin` 的仓库（无需登录），列表显示名称、作者、简介、
    星标和更新时间；点安装走该仓库 Release 里的 `skybot-plugin-*.zip` 资产，
-   没有 Release 资产时中文提示该插件还没发布安装包。网络失败中文报错可重试。
-2. **手动填仓库链接**：填 `https://github.com/作者/skybot-plugin-xxxx` 安装。
-3. **index.json 市场清单**：填任意 HTTPS 的 `index.json` 地址刷新安装（见下）。
+   没有 Release 资产时下仓库源码。网络失败中文报错可重试。
+2. **AstrBot 市场（官方索引）**：默认拉 AstrBot 官方市场索引
+   `https://cloud.astrbot.app/api/v1/market/plugins.json`（失败回退官方
+   插件集合仓库 `AstrBotDevs/AstrBot_Plugins_Collection` 与 jsDelivr 镜像），
+   列表显示名称（display_name）、作者、简介、版本和星标，可搜索；
+   点安装走 AstrBot 插件导入（优先下市场给的 `download_url` zip，
+   没有就下仓库源码，metadata.yaml 兼容层运行）。
+   索引 URL 可配置：Windows/Linux 在系统设置「AstrBot 市场索引 URL」，
+   安卓在市场页 AstrBot 市场下填，留空用官方源。
+3. **手动填仓库链接**：填 `https://github.com/作者/仓库` 或 zip 直链安装，
+   SkyBOT 与 AstrBot 插件都认。
+4. **index.json 市场清单**（安卓）：填任意 HTTPS 的 `index.json` 地址刷新安装（见下）。
 
 ## 命名规范（市场检测靠这个）
 

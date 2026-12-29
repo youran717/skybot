@@ -35,7 +35,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -103,7 +103,8 @@ def default_config():
             "adminPassHash": "", "adminSalt": "",
             "autostart": False, "openBrowser": True, "proxy": "",
             "pipMirror": "https://pypi.tuna.tsinghua.edu.cn/simple",
-            "marketUrl": "", "autoCheckUpdate": True,
+            "marketUrl": "", "marketSource": "skybot",
+            "autoCheckUpdate": True,
         },
         "bots": bots,
         "providers": [
@@ -1315,7 +1316,11 @@ class Core:
                 "dataSizeMB": round(dir_size(self.data_dir) / 1024 / 1024, 1),
                 "logSizeMB": round((os.path.getsize(self.log_path)
                                     if os.path.exists(self.log_path) else 0) / 1024 / 1024, 2),
+                "dataSizeGB": _gb(dir_size(self.data_dir)),
+                "logSizeGB": _gb(os.path.getsize(self.log_path)
+                                 if os.path.exists(self.log_path) else 0),
                 "pythonVersion": sys.version.split()[0],
+                **system_usage(self.data_dir),
             },
         }
 
@@ -1329,6 +1334,63 @@ def dir_size(path):
             except Exception:
                 pass
     return total
+
+
+def _gb(num_bytes):
+    """内存/存储统一 GB 一位小数（与 Linux/安卓口径一致）。"""
+    return round(float(num_bytes) / 1024 / 1024 / 1024, 1)
+
+
+def system_usage(data_dir):
+    """内存 / 存储用量（GB 一位小数）。Windows 走 GlobalMemoryStatusEx，
+    其他平台读 /proc/meminfo（本机冒烟测试用），拿不到就给 0。"""
+    mem_total = mem_avail = 0
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            st = _MemStatus()
+            st.dwLength = ctypes.sizeof(st)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                mem_total = st.ullTotalPhys
+                mem_avail = st.ullAvailPhys
+        except Exception:
+            pass
+    else:
+        try:
+            info = {}
+            with open("/proc/meminfo", encoding="utf-8") as f:
+                for line in f:
+                    k, _, v = line.partition(":")
+                    info[k.strip()] = int(v.split()[0]) * 1024
+            mem_total = info.get("MemTotal", 0)
+            mem_avail = info.get("MemAvailable", info.get("MemFree", 0))
+        except Exception:
+            pass
+    try:
+        disk = shutil.disk_usage(data_dir)
+        disk_total, disk_used, disk_free = disk.total, disk.used, disk.free
+    except Exception:
+        disk_total = disk_used = disk_free = 0
+    return {
+        "memoryTotalGB": _gb(mem_total),
+        "memoryUsedGB": _gb(max(0, mem_total - mem_avail)),
+        "memoryFreeGB": _gb(mem_avail),
+        "diskTotalGB": _gb(disk_total),
+        "diskUsedGB": _gb(disk_used),
+        "diskFreeGB": _gb(disk_free),
+    }
 
 
 # ---------------- 控制台 HTTP 服务 + 启动 ----------------

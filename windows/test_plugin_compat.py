@@ -174,8 +174,8 @@ try:
         check("GitHub 仓库链接导入（源码 zip 兜底）",
               result["ok"] and result["format"] == "astrbot", result)
 
-        # 8. 市场只显示 SkyBOT topic 插件
-        api._market_cache = (0, None)
+        # 8. 插件市场双切换：SkyBOT 市场只显示 skybot-plugin topic
+        api._market_cache = {}
         platforms.http_json = lambda *a, **k: {"items": [
             {"name": "skybot-plugin-a", "description": "A",
              "owner": {"login": "me"}, "html_url": "https://github.com/me/a",
@@ -183,11 +183,66 @@ try:
             {"name": "astrbot_plugin_b", "description": "B",
              "owner": {"login": "other"}, "html_url": "https://github.com/o/b",
              "topics": ["astrbot"], "stargazers_count": 9}]}
-        code, data = api.handle(handler, "GET", "/api/plugins/market", {}, {})
-        check("市场只显示 skybot-plugin topic",
-              code == 200 and len(data["items"]) == 1
+        code, data = api.handle(handler, "GET", "/api/plugins/market",
+                                {"source": ["skybot"]}, {})
+        check("SkyBOT 市场只显示 skybot-plugin topic",
+              code == 200 and data["source"] == "skybot"
+              and len(data["items"]) == 1 and data["total"] == 1
               and data["items"][0]["name"] == "skybot-plugin-a"
-              and "AstrBot" in data["note"], data)
+              and data["items"][0]["format"] == "skybot", data)
+
+        # 9. AstrBot 市场：官方索引字典形态解析 + 搜索 + 星标排序
+        api._market_cache = {}
+        platforms.http_json = lambda *a, **k: {
+            "$meta": {"name": "AstrBot Official Plugin Market"},
+            "me/astrbot_plugin_low": {
+                "author": "me", "name": "astrbot_plugin_low",
+                "display_name": "低星插件", "desc": "简介一", "version": "1.0",
+                "repo": "https://github.com/me/astrbot_plugin_low",
+                "download_url": "https://example.com/low.zip", "stars": 2},
+            "you/astrbot_plugin_high": {
+                "author": "you", "name": "astrbot_plugin_high",
+                "display_name": "高星插件", "desc": "简介二", "version": "2.0",
+                "repo": "https://github.com/you/astrbot_plugin_high",
+                "download_url": "https://example.com/high.zip", "stars": 99}}
+        code, data = api.handle(handler, "GET", "/api/plugins/market",
+                                {"source": ["astrbot"]}, {})
+        check("AstrBot 市场解析/星标排序/字段齐全",
+              code == 200 and data["total"] == 2
+              and data["items"][0]["displayName"] == "高星插件"
+              and data["items"][0]["author"] == "you"
+              and data["items"][0]["stars"] == 99
+              and data["items"][0]["format"] == "astrbot"
+              and data["items"][0]["downloadUrl"].endswith(".zip"), data)
+        code, data = api.handle(handler, "GET", "/api/plugins/market",
+                                {"source": ["astrbot"], "q": ["低星"]}, {})
+        check("AstrBot 市场搜索过滤",
+              code == 200 and data["total"] == 1
+              and data["items"][0]["name"] == "astrbot_plugin_low", data)
+
+        # 10. 应用内更新：挑 Windows exe 资产 + digest 解析；GB 状态字段
+        from api import parse_astrbot_market, pick_windows_asset
+        asset = pick_windows_asset({"assets": [
+            {"name": "skybot-0.5.1.apk", "size": 10,
+             "browser_download_url": "https://example.com/a.apk"},
+            {"name": "skybot-windows-0.5.1.exe", "size": 2048,
+             "digest": "sha256:" + "a" * 64,
+             "browser_download_url": "https://example.com/w.exe"},
+            {"name": "skybot-linux-0.5.1.tar.gz", "size": 30,
+             "browser_download_url": "https://example.com/l.tgz"}]})
+        check("更新资产只挑 windows exe 且解析 sha256",
+              asset["name"] == "skybot-windows-0.5.1.exe"
+              and asset["sha256"] == "a" * 64 and asset["sizeMB"] > 0, asset)
+        check("AstrBot 索引列表形态也兼容",
+              len(parse_astrbot_market([{"name": "astrbot_plugin_x",
+                                          "repo": "https://github.com/a/x",
+                                          "stars": 1}])) == 1)
+        st = core.public_state()["stats"]
+        check("系统状态 GB 一位小数字段齐全",
+              all(k in st for k in ("dataSizeGB", "logSizeGB", "memoryTotalGB",
+                                    "memoryUsedGB", "diskTotalGB",
+                                    "diskUsedGB"))
+              and st["diskTotalGB"] > 0, st)
     finally:
         platforms.http_req, platforms.http_json = orig_req, orig_json
 finally:

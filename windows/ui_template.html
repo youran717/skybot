@@ -49,7 +49,7 @@
   <div class="main">
     <header class="topbar">
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.0</span>
+      <span class="tag" id="versionTag">v0.5.1</span>
       <div class="top-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
@@ -113,12 +113,23 @@
         <button class="btn ghost" onclick="document.getElementById('pluginFile').click()">从文件安装</button>
         <input type="file" id="pluginFile" accept=".zip" style="display:none" onchange="installPluginFile(this)">
         <button class="btn" onclick="openPluginModal()">＋ 填链接导入</button>
-        <p>市场只显示 SkyBOT 插件（GitHub topic：skybot-plugin）。AstrBot 插件不在市场里，自己填 GitHub 仓库或 zip 链接导入，也可从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
+        <p>插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场；也可填 GitHub 仓库或 zip 链接导入，或从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
       <div class="tabs" id="plugTabs" style="margin-bottom:16px">
-        <button class="active" data-t="installed">已安装</button><button data-t="market">SkyBOT 市场</button><button data-t="pip">pip 库管理</button>
+        <button class="active" data-t="installed">已安装</button><button data-t="market">插件市场</button><button data-t="pip">pip 库管理</button>
       </div>
       <div id="plug-installed"><div class="grid g3" id="plugGrid"></div></div>
-      <div id="plug-market" style="display:none"><div id="marketNote" class="muted small" style="margin-bottom:12px"></div><div class="grid g3" id="marketGrid"></div></div>
+      <div id="plug-market" style="display:none">
+        <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
+          <div class="tabs" id="marketSourceTabs">
+            <button class="active" data-src="skybot">SkyBOT 市场</button><button data-src="astrbot">AstrBot 市场</button>
+          </div>
+          <input id="marketSearch" placeholder="搜索插件名 / 作者 / 简介" style="flex:1;min-width:180px;max-width:320px"
+                 onkeydown="if(event.key==='Enter')loadMarket()">
+          <button class="btn ghost sm" onclick="loadMarket()">搜索</button>
+        </div>
+        <div id="marketNote" class="muted small" style="margin-bottom:12px"></div>
+        <div class="grid g3" id="marketGrid"></div>
+      </div>
       <div id="plug-pip" style="display:none">
         <div class="card"><h3>pip 库管理</h3>
           <p class="desc">插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。Windows 版可以装带编译的库（如 pillow）。</p>
@@ -254,8 +265,9 @@
               <div class="hint" id="adminPwHint">仅本机可不设；开局域网前请先设密码。</div></div>
             <div class="field"><label>网络代理（Telegram/Discord 连不上时填）</label>
               <input id="setProxy" placeholder="如 http://127.0.0.1:7890，留空直连"></div>
-            <div class="field"><label>插件市场</label>
-              <div class="hint">只显示 SkyBOT 插件（GitHub topic：skybot-plugin）；AstrBot 插件请到插件页「填链接导入」，不抓 AstrBot 市场。</div></div>
+            <div class="field"><label>AstrBot 市场索引 URL（留空用官方源）</label>
+              <input id="setMarketUrl" placeholder="https://cloud.astrbot.app/api/v1/market/plugins.json">
+              <div class="hint">插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场。官方索引打不开时，这里可换成镜像或自己的索引 JSON 地址。</div></div>
             <div class="kv"><span>开机自动启动</span><label class="switch"><input type="checkbox" id="setAutostart"><i></i></label></div>
             <div class="kv"><span>启动时自动打开控制台窗口</span><label class="switch"><input type="checkbox" id="setOpenBrowser"><i></i></label></div>
             <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="saveSettings()">保存设置</button></div>
@@ -273,9 +285,16 @@
             <div class="row" style="margin-top:14px"><button class="btn sm" onclick="go('data')">去导入 / 导出</button></div>
           </div>
           <div class="card"><h3>更新</h3>
-            <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本。</p>
+            <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本，有的话直接在这里下载 Windows 包，不用跳浏览器。</p>
             <div class="kv" style="margin-top:8px"><span>自动检查更新</span><label class="switch"><input type="checkbox" id="setAutoUpdate"><i></i></label></div>
-            <div class="row" style="margin-top:14px"><button class="btn sm" onclick="checkUpdate()">检查更新</button></div>
+            <div id="updateProgress" style="display:none;margin-top:14px">
+              <div class="progress"><i id="updateBar" style="width:0%"></i></div>
+              <p class="desc" id="updateProgressText" style="margin-top:8px"></p>
+            </div>
+            <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
+              <button class="btn sm" onclick="checkUpdate()">检查更新</button>
+              <button class="btn sm" id="downloadUpdateBtn" style="display:none" onclick="downloadUpdate()">应用内下载更新</button>
+            </div>
           </div>
           <div class="card"><h3 style="color:var(--red)">危险区</h3>
             <p class="desc">重置会清空全部配置与数据（会先自动备份一份到 backups 文件夹）。</p>

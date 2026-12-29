@@ -52,3 +52,8 @@ windows/vendor/*.whl
 windows/app/pip.whl
 windows/app/ui.html
 skybot-data/
+
+# Linux build artifacts
+*.tar.gz
+linux/app/ui.html
+linux/vendor/*.zip

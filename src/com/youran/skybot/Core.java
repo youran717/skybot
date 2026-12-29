@@ -2280,7 +2280,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.0");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.1");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2289,7 +2289,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.0");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.1");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2462,7 +2462,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.5.0");
+            root.put("app","skybot"); root.put("version",APP_VERSION);
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -2537,9 +2537,13 @@ public class Core {
         }catch(Exception e){ return "导入失败："+e.getMessage(); }
     }
 
-    // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.5.0";
+    // ---------- 更新检查（GitHub Release，应用内下载带进度，下载完弹系统安装） ----------
+    public static final String APP_VERSION="0.5.1";
     public static final String UPDATE_REPO="youran717/skybot";
+    /** 内存/存储统一 GB 一位小数（与 Windows/Linux 口径一致）。 */
+    public static String fmtGB(long bytes){
+        return String.format(java.util.Locale.US,"%.1f",bytes/1073741824.0);
+    }
     String updateRepo(){
         String repo=cfg("updateRepo","").trim();
         if(repo.length()==0) repo=UPDATE_REPO;
@@ -2592,6 +2596,8 @@ public class Core {
             r.put("prerelease",pre);
             r.put("htmlUrl","https://github.com/"+repo+"/releases/tag/"+tag);
             r.put("apkUrl",apkUrlFor(repo,tag));
+            r.put("apkName","skybot-"+tag.replaceFirst("^[vV]","")+".apk");
+            r.put("apkSize",0); r.put("apkSha256","");
             list.put(r);
         }
         if(list.length()==0) throw new IOException("empty");
@@ -2609,12 +2615,18 @@ public class Core {
             if(o==null||o.optBoolean("draft",false)) continue;
             String tag=o.optString("tag_name","");
             if(tag.length()==0) continue;
-            String apkUrl="";
+            String apkUrl="",apkName="",apkSha256=""; long apkSize=0;
             JSONArray assets=o.optJSONArray("assets");
             if(assets!=null) for(int j=0;j<assets.length();j++){
                 JSONObject a=assets.optJSONObject(j);
                 if(a!=null&&a.optString("name","").toLowerCase().endsWith(".apk")){
-                    apkUrl=a.optString("browser_download_url",""); break;
+                    apkUrl=a.optString("browser_download_url","");
+                    apkName=a.optString("name","");
+                    apkSize=a.optLong("size",0);
+                    String digest=a.optString("digest","");
+                    if(digest.toLowerCase().startsWith("sha256:"))
+                        apkSha256=digest.substring(7).toLowerCase();
+                    break;
                 }
             }
             String body=o.optString("body","");
@@ -2626,10 +2638,41 @@ public class Core {
             r.put("prerelease",o.optBoolean("prerelease",false));
             r.put("htmlUrl",o.optString("html_url",""));
             r.put("apkUrl",apkUrl.length()>0?githubMirrorUrl(apkUrl):apkUrlFor(repo,tag));
+            r.put("apkName",apkName.length()>0?apkName
+                :"skybot-"+tag.replaceFirst("^[vV]","")+".apk");
+            r.put("apkSize",apkSize); r.put("apkSha256",apkSha256);
             list.put(r);
         }
         if(list.length()==0) throw new IOException("empty");
         return list;
+    }
+    /** 应用内下载前补拿 Release 资产的 sha256/size（atom 订阅里没有）。
+     *  拿不到就返回空，下载后不校验但会如实提示。 */
+    public JSONObject fetchApkAssetInfo(String tag){
+        JSONObject out=new JSONObject();
+        try{
+            String repo=updateRepo();
+            Map<String,String> h=new HashMap<String,String>();
+            h.put("Accept","application/vnd.github+json");
+            String resp=httpGetH("https://api.github.com/repos/"+repo
+                +"/releases/tags/"+tag,h,15000);
+            JSONObject o=new JSONObject(resp);
+            JSONArray assets=o.optJSONArray("assets");
+            if(assets!=null) for(int j=0;j<assets.length();j++){
+                JSONObject a=assets.optJSONObject(j);
+                if(a!=null&&a.optString("name","").toLowerCase().endsWith(".apk")){
+                    out.put("apkUrl",githubMirrorUrl(
+                        a.optString("browser_download_url","")));
+                    out.put("apkName",a.optString("name",""));
+                    out.put("apkSize",a.optLong("size",0));
+                    String digest=a.optString("digest","");
+                    out.put("apkSha256",digest.toLowerCase().startsWith("sha256:")
+                        ?digest.substring(7).toLowerCase():"");
+                    break;
+                }
+            }
+        }catch(Exception ignored){}
+        return out;
     }
     static String friendlyUpdateError(Exception e){
         String m=e==null?"":String.valueOf(e.getMessage());
@@ -2712,12 +2755,15 @@ public class Core {
             out.put("body",r.optString("body",""));
             out.put("htmlUrl",r.optString("htmlUrl",""));
             out.put("apkUrl",r.optString("apkUrl",""));
+            out.put("apkName",r.optString("apkName",""));
+            out.put("apkSize",r.optLong("apkSize",0));
+            out.put("apkSha256",r.optString("apkSha256",""));
             int cmp=PluginManager.compareVersion(tag.replaceFirst("^[vV]",""),APP_VERSION);
             String note=o.optBoolean("cached",false)?"（网络失败，显示上次检查结果）":"";
             if(cmp>0){
                 out.put("state","new");
                 out.put("message","有新版本 "+tag+"（当前 "+APP_VERSION+"）"+note
-                    +"。手动下载安装包后覆盖安装，数据保留，不会自动安装。");
+                    +"。点「应用内下载安装」直接在 App 里下载，下载完弹系统安装，覆盖安装数据保留。");
             }else{
                 out.put("state","latest");
                 out.put("message","已是最新版本（当前 "+APP_VERSION+"，仓库最新 "+tag+"）"+note+"。");
@@ -2799,7 +2845,7 @@ public class Core {
             try{
                 File dir=ctx==null?null:ctx.getFilesDir();
                 if(dir!=null)
-                    sb.append("本机存储可用：").append(dir.getUsableSpace()/1024/1024).append(" MB\n");
+                    sb.append("本机存储可用：").append(fmtGB(dir.getUsableSpace())).append(" GB\n");
             }catch(Exception ignored){}
             sb.append("唤醒锁：").append(cfgB("wakeLock",true)?"开启":"关闭");
         }});

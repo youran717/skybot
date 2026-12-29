@@ -98,6 +98,7 @@ function render(){
   renderProfiles();renderPersonas();renderKbs();renderTasks();renderData();renderSettings();
 }
 function statCard(lab,num,delta){return `<div class="card stat"><div class="lab">${lab}</div><div class="num">${num}</div><div class="delta">${delta}</div></div>`;}
+function fmtGB(v){return (Number(v)||0).toFixed(1);} /* 内存/存储统一 GB 一位小数 */
 function renderOverview(){
   const st=S.stats,cfg=S.config;
   document.getElementById('ovStats').innerHTML=
@@ -121,9 +122,11 @@ function renderOverview(){
      <div class="txt">${esc(m.text)}</div></div><time>${esc(m.time)}</time></div>`).join('')
     :'<p class="muted small" style="padding:10px 0">还没有收到消息。启动服务并连上机器人后，这里会实时显示。</p>';
   document.getElementById('ovDirs').innerHTML=
-    `<div class="row small"><span class="muted">数据目录</span><span class="sp"></span><b>${st.dataSizeMB} MB</b></div>
+    `<div class="row small"><span class="muted">内存</span><span class="sp"></span><b>${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">存储</span><span class="sp"></span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">数据目录</span><span class="sp"></span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
      <div class="muted small" style="margin-top:6px;word-break:break-all">${esc(st.dataDir)}</div>
-     <div class="row small" style="margin-top:12px"><span class="muted">日志文件</span><span class="sp"></span><b>${st.logSizeMB} MB</b></div>`;
+     <div class="row small" style="margin-top:12px"><span class="muted">日志文件</span><span class="sp"></span><b>${fmtGB(st.logSizeGB)} GB</b></div>`;
 }
 async function simulate(){
   const input=document.getElementById('simInput'),out=document.getElementById('simOut');
@@ -395,7 +398,7 @@ function renderPlugins(){
         ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
-    :'<div class="card"><p class="muted">还没有插件：去 SkyBOT 市场装，或填链接导入 AstrBot / SkyBOT 插件。</p></div>';
+    :'<div class="card"><p class="muted">还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。</p></div>';
 }
 function openPluginPanel(id){
   const p=S.plugins.find(x=>x.id===id);if(!p||!p.hasPages)return;
@@ -516,7 +519,7 @@ function openPluginModal(){
   openModal('填链接导入插件',`
     <div class="field"><label>GitHub 仓库或 zip 链接</label>
     <input id="plugRepo" placeholder="https://github.com/作者/仓库 或 https://…/插件.zip">
-    <div class="hint">AstrBot 插件自己填链接导入：填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。市场只显示 SkyBOT 插件，不抓 AstrBot 市场。声明的依赖会自动 pip 装。</div></div>`,
+    <div class="hint">填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。插件市场里也能切换 SkyBOT / AstrBot 市场直接安装。声明的依赖会自动 pip 装。</div></div>`,
     `<button class="btn ghost" onclick="closeModal()">取消</button>
      <button class="btn" onclick="installPluginGithub()">下载并导入</button>`);
 }
@@ -528,27 +531,54 @@ async function installPluginGithub(){
   }catch(e){toast('导入失败：'+e.message);}
   refresh();
 }
+let marketSource='skybot';let marketSourceInit=false;
+document.getElementById('marketSourceTabs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  setMarketSource(b.dataset.src,true);
+  loadMarket();
+});
+function setMarketSource(src,save){
+  marketSource=src==='astrbot'?'astrbot':'skybot';
+  document.querySelectorAll('#marketSourceTabs button').forEach(x=>
+    x.classList.toggle('active',x.dataset.src===marketSource));
+  if(save){ /* 切换状态记住：存进设置，下次打开还是这个市场 */
+    if(S)S.config.settings.marketSource=marketSource;
+    api('/api/settings/save',{settings:{marketSource}}).catch(()=>{});
+  }
+}
 async function loadMarket(){
+  if(!marketSourceInit&&S){marketSourceInit=true;
+    setMarketSource(S.config.settings.marketSource||'skybot',false);}
   const note=document.getElementById('marketNote'),grid=document.getElementById('marketGrid');
-  note.textContent='正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
+  const q=(document.getElementById('marketSearch').value||'').trim();
+  note.textContent=marketSource==='astrbot'
+    ?'正在加载 AstrBot 官方插件市场…'
+    :'正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
+  grid.innerHTML='';
   try{
-    const r=await api('/api/plugins/market');
-    note.textContent=r.note||'';
+    const r=await api('/api/plugins/market?source='+marketSource
+      +'&q='+encodeURIComponent(q)+'&limit=60');
+    note.textContent=(r.note||'')+' 共 '+r.total+' 个'
+      +(r.total>(r.items||[]).length?'，先显示前 '+(r.items||[]).length+' 个，可搜索缩小范围。':'。');
     grid.innerHTML=(r.items||[]).map((p,i)=>`
       <div class="card bot-card"><div class="bot-head">
         <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
-        <div><h3>${esc(p.name||p.id)}</h3><div class="muted small">${esc(p.author||'')} · ★ ${esc(p.stars||0)}</div></div></div>
+        <div style="min-width:0"><h3>${esc(p.displayName||p.name||p.id)}</h3>
+        <div class="muted small">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
         <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
-        <div class="bot-foot"><span class="tag">SkyBOT 插件</span><span class="sp"></span>
-        <button class="btn sm" onclick="installMarket('${esc(p.repo||'')}')">安装</button></div></div>`).join('')
-      ||'<p class="muted">市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）</p>';
+        <div class="bot-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
+        <button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button></div></div>`).join('')
+      ||'<p class="muted">'+(q?'没搜到匹配的插件，换个关键词试试。'
+        :(marketSource==='astrbot'?'AstrBot 市场暂时没有插件条目。'
+          :'市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）'))+'</p>';
   }catch(e){note.textContent='市场加载失败：'+e.message;}
 }
-async function installMarket(repo){
-  if(!repo){toast('这个插件没给仓库地址');return;}
+async function installMarket(link){
+  if(!link){toast('这个插件没给仓库或下载地址');return;}
   toast('正在安装…');
-  try{const r=await api('/api/plugins/install-link',{repo});toast('插件「'+r.name+'」已安装');}
+  try{const r=await api('/api/plugins/install-link',{repo:link});
+    toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));}
   catch(e){toast('安装失败：'+e.message);}
   refresh();
 }
@@ -902,8 +932,8 @@ function renderData(){
   document.getElementById('dataStats').innerHTML=
     statCard('累计消息',st.totalMessages,'今日 '+st.todayMessages+' 条')+
     statCard('累计模型调用',st.aiCalls,'成功率 '+st.aiOkRate+'%')+
-    statCard('数据目录',st.dataSizeMB+'<small> MB</small>','含知识库与插件')+
-    statCard('日志文件',st.logSizeMB+'<small> MB</small>','超过 5MB 自动轮转');
+    statCard('数据目录',fmtGB(st.dataSizeGB)+'<small> GB</small>','含知识库与插件')+
+    statCard('日志文件',fmtGB(st.logSizeGB)+'<small> GB</small>','日志自动轮转');
   document.getElementById('usageDesc').textContent=
     '累计模型用量约 '+st.tokens.toLocaleString()+' tokens（各提供商价格不同，这里只统计量）。';
 }
@@ -980,7 +1010,7 @@ async function doAstrbotImport(){
 }
 async function cleanup(){
   const r=await api('/api/cleanup',{});
-  toast('已清理 '+r.freedMB+' MB 缓存');refresh();
+  toast('已清理 '+fmtGB(r.freedGB)+' GB 缓存');refresh();
 }
 
 /* ---------- 设置 ---------- */
@@ -993,6 +1023,7 @@ function renderSettings(){
   document.getElementById('setPort').value=s.port;
   document.getElementById('setLan').value=s.lan?'1':'0';
   document.getElementById('setProxy').value=s.proxy||'';
+  document.getElementById('setMarketUrl').value=s.marketUrl||'';
   document.getElementById('setAutostart').checked=!!s.autostart;
   document.getElementById('setOpenBrowser').checked=s.openBrowser!==false;
   document.getElementById('setAutoUpdate').checked=s.autoCheckUpdate!==false;
@@ -1003,6 +1034,10 @@ function renderSettings(){
   document.getElementById('envInfo').innerHTML=`
     <div class="kv"><span>SkyBOT 版本</span><b>电脑版 v${S.version}</b></div>
     <div class="kv"><span>Python 环境</span><b>内置 ${st.pythonVersion} · 已就绪</b></div>
+    <div class="kv"><span>内存</span><b>已用 ${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB（可用 ${fmtGB(st.memoryFreeGB)} GB）</b></div>
+    <div class="kv"><span>存储</span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB（剩余 ${fmtGB(st.diskFreeGB)} GB）</b></div>
+    <div class="kv"><span>数据目录大小</span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
+    <div class="kv"><span>日志文件大小</span><b>${fmtGB(st.logSizeGB)} GB</b></div>
     <div class="kv"><span>数据目录</span><code class="inline" style="word-break:break-all">${esc(st.dataDir)}</code></div>
     <div class="kv"><span>插件目录</span><code class="inline">skybot-data/plugins</code></div>
     <div class="kv"><span>pip 库目录</span><code class="inline">skybot-data/pylibs</code></div>`;
@@ -1015,6 +1050,8 @@ async function saveSettings(silent){
     port:parseInt(document.getElementById('setPort').value||'7493'),
     lan:document.getElementById('setLan').value==='1',
     proxy:document.getElementById('setProxy').value.trim(),
+    marketUrl:document.getElementById('setMarketUrl').value.trim(),
+    marketSource:marketSource,
     autostart:document.getElementById('setAutostart').checked,
     openBrowser:document.getElementById('setOpenBrowser').checked,
     autoCheckUpdate:document.getElementById('setAutoUpdate').checked};
@@ -1037,14 +1074,52 @@ async function selfCheck(){
       `<div class="kv"><span>${esc(c.name)}</span><b style="color:${c.ok?'var(--green)':'var(--red)'}">${c.ok?'正常':'异常'}</b></div>`).join('');
   }catch(e){out.innerHTML='<p class="small" style="color:var(--red)">'+esc(e.message)+'</p>';}
 }
+let updatePollTimer=null;
 async function checkUpdate(){
   const desc=document.getElementById('updateDesc');
-  desc.textContent='正在检查…';
+  const btn=document.getElementById('downloadUpdateBtn');
+  desc.textContent='正在检查…';btn.style.display='none';
   try{const r=await api('/api/settings/check-update');
-    desc.innerHTML=r.hasUpdate
-      ?'有新版本 '+esc(r.latest)+'，<a href="'+esc(r.url)+'" target="_blank">去 GitHub 下载</a>（覆盖 exe 即可，数据在 skybot-data 里不受影响）'
-      :'当前已是最新版本（v'+esc(r.current)+'）。';
+    if(!r.hasUpdate){desc.textContent='当前已是最新版本（v'+r.current+'）。';return;}
+    if(r.asset){
+      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+'（'+r.asset.sizeMB+' MB）。点下面按钮直接在应用内下载，不用跳浏览器。';
+      btn.style.display='';
+    }else{
+      desc.textContent='有新版本 '+r.latest+'，但发布页里还没有 Windows 包（skybot-windows-*.exe），等发布后再来下载。';
+    }
   }catch(e){desc.textContent=e.message;}
+}
+async function downloadUpdate(){
+  const btn=document.getElementById('downloadUpdateBtn');
+  btn.disabled=true;
+  try{await api('/api/settings/download-update',{});}
+  catch(e){document.getElementById('updateDesc').textContent=e.message;btn.disabled=false;return;}
+  document.getElementById('updateProgress').style.display='';
+  clearInterval(updatePollTimer);
+  updatePollTimer=setInterval(pollUpdateStatus,500);
+  pollUpdateStatus();
+}
+async function pollUpdateStatus(){
+  let u;
+  try{u=(await api('/api/settings/update-status')).update;}catch(e){return;}
+  const bar=document.getElementById('updateBar');
+  const txt=document.getElementById('updateProgressText');
+  document.getElementById('updateProgress').style.display='';
+  bar.style.width=(u.percent||0)+'%';
+  const mb=n=>(n/1024/1024).toFixed(2);
+  if(u.status==='downloading'){
+    txt.textContent='正在下载 '+u.file+'：'+mb(u.downloaded)+' / '+mb(u.total)+' MB（'+(u.percent||0)+'% · '+u.speedMBps+' MB/s）';
+  }else if(u.status==='done'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.innerHTML=esc(u.message)+'<br>文件在：<code class="inline" style="word-break:break-all">'+esc(u.path)+'</code>'
+      +'<br>退出 SkyBOT 后用它覆盖旧 exe，再双击启动即可（数据在 skybot-data 里不受影响）。';
+    toast('更新包下载完成');
+  }else if(u.status==='error'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.textContent=u.message||'下载失败，请重试。';
+  }
 }
 async function resetAll(){
   if(!confirm('重置会清空全部配置与数据（会先自动备份）。确定重置？'))return;

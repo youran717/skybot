@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import zipfile
 from datetime import datetime
 
@@ -65,11 +66,92 @@ def chunk_text(text, size=600, overlap=80):
     return [c for c in chunks if c.strip()]
 
 
+UPDATE_API_URL = os.environ.get(
+    "SKYBOT_UPDATE_API_URL",
+    "https://api.github.com/repos/youran717/skybot/releases/latest")
+
+
+def pick_windows_asset(release):
+    """从 GitHub Release 里挑 Windows 包（skybot-windows-*.exe）。"""
+    best = None
+    for a in release.get("assets") or []:
+        name = a.get("name") or ""
+        low = name.lower()
+        if "windows" in low and low.endswith(".exe"):
+            digest = a.get("digest") or ""
+            sha = digest.split(":", 1)[1].strip().lower() \
+                if digest.lower().startswith("sha256:") else ""
+            cand = {"name": name, "size": int(a.get("size") or 0),
+                    "sizeMB": round(int(a.get("size") or 0) / 1024 / 1024, 4),
+                    "sha256": sha,
+                    "url": a.get("browser_download_url") or ""}
+            if best is None or cand["size"] > best["size"]:
+                best = cand
+    return best
+
+
+def parse_astrbot_market(resp):
+    """解析 AstrBot 市场索引，兼容三种形态：
+    官方规范的 {$meta, "作者/插件名": {author,name,display_name,desc,
+    version,repo,stars,download_url,...}} 字典、旧版列表、
+    {plugins: [...]} / {data: [...]} 包裹。返回统一字段并按星标降序。
+    与 Linux/安卓口径一致。"""
+    records = []
+    if isinstance(resp, dict):
+        inner = resp.get("plugins") or resp.get("data") or resp.get("items")
+        if isinstance(inner, list):
+            records = [(str(r.get("name") or ""), r) for r in inner
+                       if isinstance(r, dict)]
+        elif isinstance(inner, dict):
+            records = list(inner.items())
+        else:
+            records = [(k, v) for k, v in resp.items()
+                       if k != "$meta" and isinstance(v, dict)]
+    elif isinstance(resp, list):
+        records = [(str(r.get("name") or ""), r) for r in resp
+                   if isinstance(r, dict)]
+    items = []
+    for key, r in records:
+        repo = (r.get("repo") or r.get("url") or r.get("repository")
+                or "").strip()
+        download = (r.get("download_url") or r.get("downloadUrl")
+                    or "").strip()
+        name = (r.get("name") or key.rsplit("/", 1)[-1]).strip()
+        if not name or not (repo or download):
+            continue
+        try:
+            stars = int(r.get("stars") or r.get("stargazers_count") or 0)
+        except Exception:
+            stars = 0
+        items.append({
+            "id": key or name, "name": name,
+            "displayName": r.get("display_name") or r.get("displayName")
+                           or name,
+            "format": "astrbot",
+            "description": r.get("desc") or r.get("description")
+                           or r.get("short_desc") or "",
+            "author": r.get("author") or (key.split("/")[0]
+                                          if "/" in key else ""),
+            "version": str(r.get("version") or ""),
+            "repo": repo, "downloadUrl": download,
+            "stars": stars,
+            "updatedAt": r.get("updated_at") or r.get("updatedAt") or "",
+            "tags": r.get("tags") or [],
+        })
+    items.sort(key=lambda it: (-it["stars"], it["name"].lower()))
+    return items
+
+
 class Api:
     def __init__(self, core, ui_html):
         self.core = core
         self.ui_html = ui_html
-        self._market_cache = (0, None)
+        self._market_cache = {}  # source -> (ts, result)
+        self._update_lock = threading.Lock()
+        self._update = {"status": "idle", "downloaded": 0, "total": 0,
+                        "percent": 0, "speedMBps": 0, "file": "",
+                        "path": "", "sha256": "", "expectedSha256": "",
+                        "verified": False, "version": "", "message": ""}
 
     # ---------- 鉴权 ----------
     def need_login(self, handler):
@@ -501,11 +583,17 @@ class Api:
                 return 200, self._install_plugin_zip(data)
             if path in ("/api/plugins/install-github", "/api/plugins/install-link") \
                     and method == "POST":
-                # AstrBot 插件不进市场，用户自己填 GitHub 仓库 / zip 链接导入
+                # 市场安装和填链接导入共用这条路：仓库地址或 zip 链接
                 return 200, self._install_plugin_link(
                     body.get("repo") or body.get("url") or body.get("link") or "")
             if path == "/api/plugins/market":
-                return 200, self._plugin_market()
+                source = (query.get("source", ["skybot"])[0] or "skybot").lower()
+                q = (query.get("q", [""])[0] or "").strip()
+                try:
+                    limit = max(1, min(200, int(query.get("limit", ["60"])[0])))
+                except Exception:
+                    limit = 60
+                return 200, self._plugin_market(source, q, limit)
             if path == "/api/plugins/config" and method == "GET":
                 pid = query.get("id", [""])[0]
                 meta = core.plugin_meta.get(pid)
@@ -613,7 +701,8 @@ class Api:
                     if os.path.exists(p):
                         freed += os.path.getsize(p)
                         os.remove(p)
-                return 200, {"ok": True, "freedMB": round(freed / 1024 / 1024, 2)}
+                return 200, {"ok": True, "freedMB": round(freed / 1024 / 1024, 2),
+                             "freedGB": round(freed / 1024 / 1024 / 1024, 1)}
             if path == "/api/reset" and method == "POST":
                 # 先备份再重置
                 backup = os.path.join(core.data_dir, "backups",
@@ -697,7 +786,7 @@ class Api:
                                           "（中文提示）" % _sp}
                 for k in ("theme", "accent", "fontSize", "lan", "autostart",
                           "openBrowser", "proxy", "pipMirror", "marketUrl",
-                          "autoCheckUpdate"):
+                          "marketSource", "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
                 s["port"] = _sp
@@ -736,15 +825,52 @@ class Api:
                 return 200, {"checks": [{"name": n, "ok": bool(o)} for n, o in checks]}
             if path == "/api/settings/check-update":
                 try:
-                    resp = platforms.http_json(
-                        "GET", "https://api.github.com/repos/youran717/skybot/releases/latest",
-                        None, {"Accept": "application/vnd.github+json"}, 15)
+                    resp = self._latest_release()
                     latest = resp.get("tag_name", "")
+                    asset = pick_windows_asset(resp)
                     return 200, {"current": VERSION, "latest": latest,
-                                 "url": resp.get("html_url", ""),
-                                 "hasUpdate": bool(latest) and VERSION not in latest}
+                                 "hasUpdate": bool(latest) and VERSION not in latest,
+                                 "asset": ({k: asset[k] for k in
+                                            ("name", "size", "sizeMB", "sha256")}
+                                           if asset else None)}
                 except Exception as e:
-                    return 400, {"error": "检查更新失败：" + platforms.cut(e, 100)}
+                    return 400, {"error": "检查更新失败（中文提示：检查网络，"
+                                          "GitHub 接口可能限流）："
+                                          + platforms.cut(e, 100)}
+            if path == "/api/settings/download-update" and method == "POST":
+                # 应用内下载：后端重新查最新 Release 并挑 Windows 包，
+                # 不接受前端传的任意下载地址，不跳外部浏览器
+                with self._update_lock:
+                    if self._update["status"] == "downloading":
+                        return 200, {"ok": True, "started": False,
+                                     "update": dict(self._update)}
+                try:
+                    resp = self._latest_release()
+                except Exception as e:
+                    return 400, {"error": "下载更新失败（中文提示：查不到"
+                                          "最新版本，检查网络）："
+                                          + platforms.cut(e, 100)}
+                asset = pick_windows_asset(resp)
+                if not asset or not asset["url"]:
+                    return 400, {"error": "最新版本还没有 Windows 包"
+                                          "（skybot-windows-*.exe），"
+                                          "先别更新，等发布后再试"}
+                with self._update_lock:
+                    self._update = {"status": "downloading", "downloaded": 0,
+                                    "total": asset["size"], "percent": 0,
+                                    "speedMBps": 0, "file": asset["name"],
+                                    "path": "", "sha256": "",
+                                    "expectedSha256": asset["sha256"],
+                                    "verified": False,
+                                    "version": resp.get("tag_name", ""),
+                                    "message": "正在下载…"}
+                threading.Thread(target=self._download_update,
+                                 args=(asset,), daemon=True).start()
+                return 200, {"ok": True, "started": True,
+                             "update": dict(self._update)}
+            if path == "/api/settings/update-status":
+                with self._update_lock:
+                    return 200, {"update": dict(self._update)}
 
             return 404, {"error": "接口不存在：" + path}
         except Exception as e:
@@ -771,11 +897,112 @@ class Api:
         except Exception as e:
             self.core.log("开机自启设置失败：" + platforms.cut(e), "WARN")
 
-    def _plugin_market(self):
-        """市场只显示 SkyBOT 插件：GitHub topic:skybot-plugin，不抓 AstrBot 市场。"""
-        ts, cached = self._market_cache
-        if cached is not None and time.time() - ts < 300:
-            return cached
+    def _latest_release(self):
+        return platforms.http_json(
+            "GET", UPDATE_API_URL, None,
+            {"Accept": "application/vnd.github+json"}, 15)
+
+    def _download_update(self, asset):
+        """流式下载 Windows 更新包到 <数据目录>/updates/，带进度与 sha256 校验。
+        下载完提示用户退出后覆盖旧 exe 再启动，不自动覆盖正在运行的 exe。"""
+        core = self.core
+        name = os.path.basename(asset["name"])
+        dest_dir = os.path.join(core.data_dir, "updates")
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, name)
+        part = dest + ".part"
+        started = time.time()
+        downloaded = 0
+        hasher = hashlib.sha256()
+        try:
+            req = urllib.request.Request(
+                asset["url"], headers={"User-Agent": platforms.UA})
+            with platforms._opener().open(req, timeout=60) as resp, \
+                    open(part, "wb") as out:
+                total = int(resp.headers.get("Content-Length")
+                            or asset["size"] or 0)
+                while True:
+                    chunk = resp.read(128 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    hasher.update(chunk)
+                    downloaded += len(chunk)
+                    elapsed = max(0.001, time.time() - started)
+                    with self._update_lock:
+                        self._update.update({
+                            "downloaded": downloaded, "total": total,
+                            "percent": round(100 * downloaded / total, 1)
+                            if total else 0,
+                            "speedMBps": round(downloaded / elapsed
+                                               / 1024 / 1024, 2)})
+            sha = hasher.hexdigest()
+            expected = (asset.get("sha256") or "").lower()
+            if expected and sha != expected:
+                os.remove(part)
+                with self._update_lock:
+                    self._update.update({
+                        "status": "error", "sha256": sha, "verified": False,
+                        "message": "下载完成但 sha256 校验对不上，文件已删，"
+                                   "请重新下载（中文提示）"})
+                core.log("更新包 sha256 校验失败，已删除 " + name, "ERROR")
+                return
+            os.replace(part, dest)
+            with self._update_lock:
+                self._update.update({
+                    "status": "done", "downloaded": downloaded,
+                    "total": downloaded, "percent": 100, "path": dest,
+                    "sha256": sha, "verified": bool(expected),
+                    "message": "下载完成" + ("，sha256 校验通过" if expected
+                                             else "（发布页没给校验值，"
+                                                  "未校验）")
+                    + "。退出 SkyBOT 后，用这个 exe 覆盖旧 exe 再双击启动，"
+                      "skybot-data 数据不受影响。"})
+            core.log("更新包已下载到 " + dest)
+        except Exception as e:
+            try:
+                if os.path.exists(part):
+                    os.remove(part)
+            except Exception:
+                pass
+            with self._update_lock:
+                self._update.update({
+                    "status": "error",
+                    "message": "下载失败（中文提示：检查网络后重试）："
+                               + platforms.cut(e, 120)})
+            core.log("更新包下载失败：" + platforms.cut(e, 160), "ERROR")
+
+    # AstrBot 官方插件市场索引（默认官方源，失败回退官方插件集合仓库与
+    # jsDelivr 镜像）。设置里 marketUrl 可改成自己的索引地址，
+    # 环境变量 SKYBOT_ASTRBOT_MARKET_URL 可覆盖（测试用）。
+    ASTRBOT_MARKET_URLS = (
+        "https://cloud.astrbot.app/api/v1/market/plugins.json",
+        "https://github.com/AstrBotDevs/AstrBot_Plugins_Collection"
+        "/raw/refs/heads/main/plugin_cache_original.json",
+        "https://cdn.jsdelivr.net/gh/AstrBotDevs/AstrBot_Plugins_Collection"
+        "@main/plugin_cache_original.json",
+    )
+
+    def _plugin_market(self, source="skybot", q="", limit=60):
+        """插件市场双切换：skybot = GitHub topic:skybot-plugin；
+        astrbot = AstrBot 官方市场索引。安装都走 _install_plugin_link。"""
+        if source not in ("skybot", "astrbot"):
+            raise IOError("市场来源不对：填 skybot 或 astrbot（中文提示）")
+        ts, cached = self._market_cache.get(source, (0, None))
+        if cached is None or time.time() - ts >= 300:
+            cached = (self._market_skybot() if source == "skybot"
+                      else self._market_astrbot())
+            self._market_cache[source] = (time.time(), cached)
+        items = cached["items"]
+        if q:
+            needle = q.lower()
+            items = [it for it in items if needle in " ".join(
+                str(it.get(k) or "") for k in
+                ("name", "displayName", "author", "description")).lower()]
+        return {"source": source, "items": items[:limit],
+                "total": len(items), "note": cached["note"]}
+
+    def _market_skybot(self):
         url = ("https://api.github.com/search/repositories"
                "?q=topic%3Askybot-plugin&sort=updated&per_page=50")
         try:
@@ -783,8 +1010,8 @@ class Api:
                 "GET", url, None,
                 {"Accept": "application/vnd.github+json"}, 20)
         except Exception as e:
-            raise IOError("插件市场加载失败（中文提示：检查网络，GitHub 接口可能限流）："
-                          + platforms.cut(e, 120))
+            raise IOError("SkyBOT 市场加载失败（中文提示：检查网络，"
+                          "GitHub 接口可能限流）：" + platforms.cut(e, 120))
         items = []
         for repo in resp.get("items") or []:
             topics = repo.get("topics") or []
@@ -792,17 +1019,40 @@ class Api:
                 continue
             items.append({
                 "id": repo.get("name", ""), "name": repo.get("name", ""),
+                "displayName": repo.get("name", ""), "format": "skybot",
                 "description": repo.get("description") or "",
                 "author": (repo.get("owner") or {}).get("login", ""),
                 "version": "", "repo": repo.get("html_url", ""),
+                "downloadUrl": "",
                 "stars": repo.get("stargazers_count", 0),
                 "updatedAt": repo.get("updated_at", ""),
             })
-        result = {"items": items,
-                  "note": "市场只显示 SkyBOT 插件（GitHub topic：skybot-plugin）。"
-                          "AstrBot 插件不在市场里，点「填链接导入」自己填仓库/zip 链接。"}
-        self._market_cache = (time.time(), result)
-        return result
+        return {"items": items,
+                "note": "SkyBOT 市场：GitHub 上带 skybot-plugin topic 的仓库。"
+                        "点安装会下载仓库插件包并导入。"}
+
+    def _market_astrbot(self):
+        custom = (os.environ.get("SKYBOT_ASTRBOT_MARKET_URL")
+                  or self.core.config["settings"].get("marketUrl")
+                  or "").strip()
+        urls = [custom] if custom else list(self.ASTRBOT_MARKET_URLS)
+        last_err = None
+        for url in urls:
+            try:
+                resp = platforms.http_json("GET", url, None, None, 30)
+                items = parse_astrbot_market(resp)
+                if items:
+                    return {"items": items,
+                            "note": "AstrBot 官方插件市场（索引：%s）。"
+                                    "点安装走 AstrBot 插件导入：优先下市场给的"
+                                    " zip，没有就下仓库源码。插件等于在本机"
+                                    "运行代码，只装信任来源。" % url}
+                last_err = IOError("索引里没有插件条目")
+            except Exception as e:
+                last_err = e
+        raise IOError("AstrBot 市场加载失败（中文提示：检查网络；官方索引"
+                      "打不开时可在系统设置里换市场索引 URL）："
+                      + platforms.cut(last_err, 120))
 
     def _serve_plugin_page(self, path):
         """托管插件 pages/ 静态面板，注入 bridge；路径穿越一律 404。"""

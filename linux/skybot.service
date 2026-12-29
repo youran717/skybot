@@ -1,0 +1,22 @@
+# SkyBOT 可选 systemd 用户服务（不装也能用，skybot 命令直接跑）。
+# 用法（普通 Linux，安装目录默认 ~/skybot）：
+#   mkdir -p ~/.config/systemd/user
+#   cp ~/skybot/skybot.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now skybot
+# 看日志：journalctl --user -u skybot -f
+# 停掉：  systemctl --user disable --now skybot
+# Termux 没有 systemd，不要用这个文件，见 README 的 Termux:Boot 说明。
+[Unit]
+Description=SkyBOT
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/skybot
+ExecStart=%h/skybot/skybot --no-browser
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
