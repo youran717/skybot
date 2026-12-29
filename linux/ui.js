@@ -412,6 +412,7 @@ function renderPlugins(){
         <span class="small muted">${p.enabled?'已启用':'已停用'}</span><span class="sp"></span>
         ${p.hasPages?`<button class="btn sm" onclick="openPluginPanel('${p.id}')">扩展面板</button>`:''}
         ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
+        <button class="btn ghost sm" onclick="reloadPlugin('${p.id}')">重载</button>
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
     :'<div class="card"><p class="muted">还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。</p></div>';
@@ -514,6 +515,10 @@ async function savePluginConfig(){
 async function togglePlugin(id,on){
   await api('/api/plugins/toggle',{id,enabled:on});
   toast(on?'插件已启用':'插件已停用');refresh();
+}
+async function reloadPlugin(id){
+  try{await api('/api/plugins/reload',{id});toast('插件已重载');refresh();}
+  catch(e){toast('重载失败：'+e.message);}
 }
 async function deletePlugin(id){
   if(!confirm('卸载插件 '+id+'？插件文件和它的配置会删掉。'))return;

@@ -400,7 +400,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.6.1</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v0.6.2</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -409,7 +409,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.6.1</span>
+      <span class="tag" id="versionTag">v0.6.2</span>
       <div class="opt-wrap">
         <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
         <div class="opt-menu" id="optionsMenu">
@@ -1129,6 +1129,7 @@ function renderPlugins(){
         <span class="small muted">${p.enabled?'已启用':'已停用'}</span><span class="sp"></span>
         ${p.hasPages?`<button class="btn sm" onclick="openPluginPanel('${p.id}')">扩展面板</button>`:''}
         ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
+        <button class="btn ghost sm" onclick="reloadPlugin('${p.id}')">重载</button>
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
     :'<div class="card"><p class="muted">还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。</p></div>';
@@ -1231,6 +1232,10 @@ async function savePluginConfig(){
 async function togglePlugin(id,on){
   await api('/api/plugins/toggle',{id,enabled:on});
   toast(on?'插件已启用':'插件已停用');refresh();
+}
+async function reloadPlugin(id){
+  try{await api('/api/plugins/reload',{id});toast('插件已重载');refresh();}
+  catch(e){toast('重载失败：'+e.message);}
 }
 async function deletePlugin(id){
   if(!confirm('卸载插件 '+id+'？插件文件和它的配置会删掉。'))return;

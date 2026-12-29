@@ -1467,6 +1467,23 @@ class Api:
         core.load_plugins()
         core.log("插件已安装：%s v%s（%s 格式）" % (display, version, fmt))
         if had_old:
+            # 更新/重装保留旧目录里的运行时数据（新包没有的文件合并回来）
+            try:
+                for _root, _dirs, _files in os.walk(backup):
+                    _dirs[:] = [d for d in _dirs if d not in
+                                ("pages", "__pycache__")]
+                    for _fn in _files:
+                        if _fn.endswith((".py", ".pyc")) or _fn in (
+                                "plugin.json", "metadata.yaml", "metadata.yml",
+                                "requirements.txt", "_conf_schema.json"):
+                            continue
+                        _src = os.path.join(_root, _fn)
+                        _dst = os.path.join(dest, os.path.relpath(_src, backup))
+                        if not os.path.exists(_dst):
+                            os.makedirs(os.path.dirname(_dst), exist_ok=True)
+                            shutil.copy2(_src, _dst)
+            except Exception:
+                pass
             shutil.rmtree(backup, ignore_errors=True)
         cleaned["done"] = True
         if prog is not None and hasattr(prog, "set_cleanup"):

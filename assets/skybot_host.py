@@ -593,6 +593,14 @@ class _Filter:
     def on_llm_tool_respond():
         return _decorator("hook", "llm_tool_respond")
 
+    def __getattr__(self, name):
+        # 未知装饰器降级为普通消息处理，不崩插件加载
+        def factory(*args, **kw):
+            if args and callable(args[0]) and len(args) == 1 and not kw:
+                return _decorator("message", "")(args[0])
+            return _decorator("message", "")
+        return factory
+
 
 def parse_llm_tool_schema(fn):
     """按 AstrBot 文档解析 docstring Args: 段生成 JSON Schema。"""
@@ -776,10 +784,38 @@ logger = _Logger()
 class StarTools:
     @staticmethod
     def get_data_dir(plugin_name=None):
-        base = os.path.join(os.environ.get("HOME", "."), "pyplugins")
-        if plugin_name:
-            return os.path.join(base, str(plugin_name))
-        return base
+        # 数据目录与插件安装目录分开（filesDir/plugin-data/<插件>）：
+        # 大退、更新插件、重装都不会删数据；旧版数据在 pyplugins/<插件>
+        # 里，首次调用把运行时数据文件迁过来（跳过代码/清单）。
+        home = os.environ.get("HOME", ".")
+        base = os.path.join(home, "plugin-data")
+        if not plugin_name:
+            os.makedirs(base, exist_ok=True)
+            return base
+        name = str(plugin_name).replace("/", "_").replace("\\", "_")
+        dest = os.path.join(base, name)
+        os.makedirs(dest, exist_ok=True)
+        old = os.path.join(home, "pyplugins", name)
+        if os.path.isdir(old) and os.path.abspath(old) != os.path.abspath(dest):
+            skip = {"pages", "__pycache__", "plugin.json", "metadata.yaml",
+                    "metadata.yml", "requirements.txt", "_conf_schema.json"}
+            for root, dirs, files in os.walk(old):
+                dirs[:] = [d for d in dirs if d not in skip]
+                rel = os.path.relpath(root, old)
+                for fn in files:
+                    if fn in skip or fn.endswith((".py", ".pyc")):
+                        continue
+                    src = os.path.join(root, fn)
+                    dst = os.path.join(dest, rel, fn) if rel != "." else os.path.join(dest, fn)
+                    if os.path.exists(dst):
+                        continue
+                    try:
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        import shutil as _sh
+                        _sh.copy2(src, dst)
+                    except Exception:
+                        pass
+        return dest
 
 
 # ---------------- astrbot.api.web（插件 Pages 后端） ----------------
@@ -1308,8 +1344,28 @@ def _install_compat_modules():
     star_mod.register = register
     star_mod.StarTools = StarTools
 
+    # astrbot.api.event.filter 在 AstrBot 里是真子模块（包），插件会写
+    # import astrbot.api.event.filter as filter / from ...filter import command，
+    # 只挂 _Filter 实例会报 "astrbot.api.event.filter is not a package"。
+    class _FilterModule(types.ModuleType):
+        def __getattr__(self, name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return getattr(filter, name)
+    _filter_names = [n for n in dir(filter) if not n.startswith("_")]
+    filter_mod = _FilterModule("astrbot.api.event.filter")
+    filter_mod.__path__ = []
+    filter_mod.__package__ = "astrbot.api.event"
+    for _n in _filter_names:
+        setattr(filter_mod, _n, getattr(filter, _n))
+    filter_mod.EventMessageType = EventMessageType
+    filter_mod.PermissionType = PermissionType
+    filter_mod.PlatformAdapterType = PlatformAdapterType
+    filter_mod.__all__ = _filter_names
+    api.filter = filter_mod
     event_mod = types.ModuleType("astrbot.api.event")
-    event_mod.filter = filter
+    event_mod.__path__ = []
+    event_mod.filter = filter_mod
     event_mod.AstrMessageEvent = AstrMessageEvent
     event_mod.MessageEventResult = MessageEventResult
     event_mod.EventMessageType = EventMessageType
@@ -1359,13 +1415,27 @@ def _install_compat_modules():
     core_mod.logger = logger
     core_star = types.ModuleType("astrbot.core.star")
     core_star.__path__ = []
-    core_filter = types.ModuleType("astrbot.core.star.filter")
+    core_filter = _FilterModule("astrbot.core.star.filter")
     core_filter.__path__ = []
-    for sub in ("command", "command_group", "regex", "event_message_type",
-                "permission_type", "platform_adapter_type"):
-        m = types.ModuleType("astrbot.core.star.filter." + sub)
-        m.filter = filter
-        sys.modules[m.__name__] = m
+    for _n in _filter_names:
+        setattr(core_filter, _n, getattr(filter, _n))
+    core_filter.EventMessageType = EventMessageType
+    core_filter.PermissionType = PermissionType
+    core_filter.PlatformAdapterType = PlatformAdapterType
+    for _prefix in ("astrbot.api.event.filter", "astrbot.core.star.filter"):
+        for sub in ("command", "command_group", "regex",
+                    "event_message_type", "permission_type",
+                    "platform_adapter_type", "custom_filter", "llm_tool",
+                    "on_llm_request", "on_llm_response",
+                    "on_decorating_result", "on_after_message_sent",
+                    "on_agent_begin", "on_agent_done",
+                    "on_waiting_llm_request", "on_using_llm_tool",
+                    "on_llm_tool_respond", "on_astrbot_loaded"):
+            m = _FilterModule(_prefix + "." + sub)
+            m.__path__ = []
+            setattr(m, sub, getattr(filter, sub, None))
+            m.filter = filter_mod
+            sys.modules[m.__name__] = m
 
     api.star = star_mod
     api.event = event_mod
@@ -1376,6 +1446,7 @@ def _install_compat_modules():
     sys.modules["astrbot.api"] = api
     sys.modules["astrbot.api.star"] = star_mod
     sys.modules["astrbot.api.event"] = event_mod
+    sys.modules["astrbot.api.event.filter"] = filter_mod
     sys.modules["astrbot.api.message_components"] = comp_mod
     sys.modules["astrbot.api.provider"] = provider_mod
     sys.modules["astrbot.core"] = core_mod
@@ -2484,13 +2555,13 @@ def _install_mcp_stub():
         "PromptMessage": {"role": "user"},
         "GetPromptResult": {"messages": []},
         "ListPromptsResult": {"prompts": []},
-        "Implementation": {"name": "skybot", "version": "0.6.1"},
+        "Implementation": {"name": "skybot", "version": "0.6.2"},
         "ServerCapabilities": {},
         "ClientCapabilities": {},
         "InitializeResult": {"protocolVersion": "2024-11-05",
                              "capabilities": {},
                              "serverInfo": {"name": "skybot",
-                                            "version": "0.6.1"}},
+                                            "version": "0.6.2"}},
         "EmptyResult": {},
         "Root": {},
         "ListRootsResult": {"roots": []},
@@ -2614,7 +2685,7 @@ def _install_mcp_stub():
                 return types_mod.InitializeResult()
             result = await self._transport.request("initialize", {
                 "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "SkyBOT", "version": "0.6.1"}})
+                "clientInfo": {"name": "SkyBOT", "version": "0.6.2"}})
             await self._transport.notify("notifications/initialized")
             return types_mod.InitializeResult(**result) \
                 if isinstance(result, dict) else result

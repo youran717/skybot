@@ -40,7 +40,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -154,9 +154,12 @@ class Core:
         self.kb_path = os.path.join(data_dir, "kb.json")
         self.log_path = os.path.join(data_dir, "logs", "skybot.log")
         self.plugins_dir = os.path.join(data_dir, "plugins")
+        self.plugin_data_dir = os.path.join(data_dir, "plugin-data")
+        os.environ["SKYBOT_PLUGIN_DATA_DIR"] = self.plugin_data_dir
         self.pylibs_dir = os.path.join(data_dir, "pylibs")
         for d in (data_dir, os.path.join(data_dir, "logs"), self.plugins_dir,
-                  self.pylibs_dir, os.path.join(data_dir, "backups")):
+                  self.pylibs_dir, self.plugin_data_dir,
+                  os.path.join(data_dir, "backups")):
             os.makedirs(d, exist_ok=True)
         if self.pylibs_dir not in sys.path:
             sys.path.insert(0, self.pylibs_dir)
@@ -714,6 +717,51 @@ class Core:
         self.save_config()
 
     def scan_plugins(self):
+        # 大退/杀进程恢复：安装中途被杀留下的 .skybot-bak-* 隐藏备份，
+        # 正式目录没了就改回来，完好就合并运行时数据后清理，绝不直接删。
+        try:
+            import shutil as _sh
+            for _name in sorted(os.listdir(self.plugins_dir)):
+                if not _name.startswith(".skybot-bak-"):
+                    continue
+                _backup = os.path.join(self.plugins_dir, _name)
+                if not os.path.isdir(_backup):
+                    continue
+                _rest = _name[len(".skybot-bak-"):]
+                _pid = _rest.rsplit("-", 1)[0] if "-" in _rest else _rest
+                if not _pid:
+                    continue
+                _dest = os.path.join(self.plugins_dir, _pid)
+                _ok = os.path.isfile(os.path.join(_dest, "main.py")) and (
+                    os.path.isfile(os.path.join(_dest, "plugin.json"))
+                    or os.path.isfile(os.path.join(_dest, "metadata.yaml"))
+                    or os.path.isfile(os.path.join(_dest, "metadata.yml")))
+                if not _ok:
+                    _sh.rmtree(_dest, ignore_errors=True)
+                    os.rename(_backup, _dest)
+                    self.log("已恢复安装中途退出留下的插件「%s」" % _pid, "WARN")
+                else:
+                    for _root, _dirs, _files in os.walk(_backup):
+                        _dirs[:] = [d for d in _dirs if d not in
+                                    ("pages", "__pycache__")]
+                        for _fn in _files:
+                            if _fn.endswith((".py", ".pyc")) or _fn in (
+                                    "plugin.json", "metadata.yaml",
+                                    "metadata.yml", "requirements.txt",
+                                    "_conf_schema.json"):
+                                continue
+                            _src = os.path.join(_root, _fn)
+                            _rel = os.path.relpath(_src, _backup)
+                            _dst = os.path.join(_dest, _rel)
+                            if not os.path.exists(_dst):
+                                os.makedirs(os.path.dirname(_dst), exist_ok=True)
+                                try:
+                                    _sh.copy2(_src, _dst)
+                                except Exception:
+                                    pass
+                    _sh.rmtree(_backup, ignore_errors=True)
+        except Exception:
+            pass
         self.plugin_meta = {}
         if not os.path.isdir(self.plugins_dir):
             return

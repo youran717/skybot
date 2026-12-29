@@ -56,7 +56,7 @@ public class PluginManager {
     };
     static final long MAX_PLUGIN_BYTES = 20L * 1024 * 1024;
     static final int API_VERSION = 1;
-    static final String RUNTIME_VERSION = "3.14.2-5"; // -5: quart/werkzeug/PIL 兼容宿主，触发重解压
+    static final String RUNTIME_VERSION = "3.14.2-6"; // -6: 插件数据目录独立+大退恢复，触发重解压
     static final long DISPATCH_TIMEOUT_MS = 10000;
     static final long LOAD_TIMEOUT_MS = 30000;
 
@@ -125,6 +125,9 @@ public class PluginManager {
         pluginDir = new File(core.ctx.getFilesDir(), "pyplugins");
         if (!pluginDir.exists()) pluginDir.mkdirs();
         legacyDir = new File(core.ctx.getFilesDir(), "plugins");
+        // 打开 App 就扫描已装插件：覆盖安装/大退后没启动服务，
+        // 已安装列表和市场「已安装」判定也不能是空的（看着像插件消失）。
+        try { loadAll(); } catch (Exception ignored) {}
     }
 
     // ---------------- 命名规范（纯逻辑，可单测） ----------------
@@ -550,7 +553,86 @@ public class PluginManager {
     }
 
     // ---------------- 已安装插件 ----------------
+
+    /** 复制 src 里 dest 没有的数据文件（跳过代码/清单，保留运行时数据）。 */
+    static int mergeMissingData(File src, File dest) {
+        int copied = 0;
+        File[] kids = src == null ? null : src.listFiles();
+        if (kids == null) return 0;
+        if (!dest.exists()) dest.mkdirs();
+        for (File k : kids) {
+            String n = k.getName();
+            if ("pages".equals(n) || "__pycache__".equals(n)
+                    || "plugin.json".equals(n) || "metadata.yaml".equals(n)
+                    || "metadata.yml".equals(n) || "requirements.txt".equals(n)
+                    || "_conf_schema.json".equals(n) || n.endsWith(".py")
+                    || n.endsWith(".pyc")) continue;
+            File out = new File(dest, n);
+            if (k.isDirectory()) { copied += mergeMissingData(k, out); continue; }
+            if (out.exists()) continue;
+            try {
+                InputStream in = new FileInputStream(k);
+                FileOutputStream fos = new FileOutputStream(out);
+                byte[] buf = new byte[16384]; int len;
+                while ((len = in.read(buf)) != -1) fos.write(buf, 0, len);
+                fos.close(); in.close(); copied++;
+            } catch (Exception ignored) {}
+        }
+        return copied;
+    }
+
+    /**
+     * 大退/杀进程恢复：安装中途被杀会留下 .skybot-bak-<id>-<时间> 隐藏备份，
+     * 原来 loadAll 跳过隐藏目录，插件像被删了一样。启动扫描前先恢复：
+     * 正式目录没了或损坏 -> 备份改回正式目录；正式目录完好 -> 把备份里的
+     * 运行时数据合并回来再删备份。绝不直接删备份里的数据。
+     */
+    void recoverInterruptedInstalls() {
+        File[] dirs = pluginDir.listFiles();
+        if (dirs == null) return;
+        java.util.List<File> backups = new java.util.ArrayList<File>();
+        for (File d : dirs)
+            if (d.isDirectory() && d.getName().startsWith(".skybot-bak-"))
+                backups.add(d);
+        java.util.Collections.sort(backups, new java.util.Comparator<File>() {
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        for (File backup : backups) {
+            if (!backup.isDirectory()) continue;
+            String rest = backup.getName().substring(".skybot-bak-".length());
+            int dash = rest.lastIndexOf('-');
+            String id = dash > 0 ? rest.substring(0, dash) : rest;
+            if (id.length() == 0) continue;
+            File dest = new File(pluginDir, id);
+            boolean destOk = false;
+            if (dest.isDirectory()) {
+                try { readDirManifest(dest); destOk = true; }
+                catch (Exception ignored) { destOk = false; }
+            }
+            if (!destOk) {
+                if (dest.exists()) deleteRecursive(dest);
+                if (backup.renameTo(dest))
+                    core.log("已恢复安装中途退出留下的插件「" + id
+                            + "」（大退不会删插件数据）");
+            } else {
+                int merged = mergeMissingData(backup, dest);
+                deleteRecursive(backup);
+                core.log("已清理插件「" + id + "」的安装备份，合并回运行时数据 "
+                        + merged + " 个文件");
+            }
+        }
+    }
+
     public synchronized void loadAll() {
+        recoverInterruptedInstalls();
+        java.util.Map<String, PluginInfo> prev =
+            new java.util.HashMap<String, PluginInfo>();
+        synchronized (installed) {
+            for (PluginInfo old : installed) prev.put(old.id, old);
+        }
+        java.util.Set<String> prevIds = new java.util.HashSet<String>(prev.keySet());
         installed.clear();
         File[] dirs = pluginDir.listFiles();
         if (dirs != null) {
@@ -561,6 +643,10 @@ public class PluginManager {
                     p.file = d;
                     p.enabled = core.cfgB("extplugin_" + p.id, true);
                     p.loaded = p.enabled && hostLoadedIds.contains(p.id);
+                    PluginInfo oldP = prev.get(p.id);
+                    if (oldP != null && p.loaded
+                            && oldP.error.startsWith("加载失败"))
+                        p.error = oldP.error;
                     installed.add(p);
                 } catch (Exception e) {
                     PluginInfo bad = new PluginInfo();
@@ -589,7 +675,11 @@ public class PluginManager {
                 installed.add(old);
             }
         }
-        hostDirty = true;
+        java.util.Set<String> nowIds = new java.util.HashSet<String>();
+        synchronized (installed) {
+            for (PluginInfo p : installed) nowIds.add(p.id);
+        }
+        if (!nowIds.equals(prevIds)) hostDirty = true;
     }
 
     /** 解析 AstrBot metadata.yaml（只取顶层简单键值，不引 YAML 库）。 */
@@ -789,12 +879,77 @@ public class PluginManager {
         reloadHostAsync();
     }
 
-    public synchronized void delete(PluginInfo p) {
+    public synchronized void delete(PluginInfo p) { delete(p, false); }
+
+    /** 删除插件；purge=true 时连配置和 plugin-data 数据一起清。 */
+    public synchronized void delete(PluginInfo p, boolean purge) {
         if (p.file != null) deleteRecursive(p.file);
         installed.remove(p);
+        if (purge) {
+            core.ctx.getSharedPreferences("plugin_" + p.id,
+                    Context.MODE_PRIVATE).edit().clear().commit();
+            core.sp.edit().remove("extplugin_" + p.id).commit();
+            File dataBase = new File(core.ctx.getFilesDir(), "plugin-data");
+            deleteRecursive(new File(dataBase, p.id));
+            String safeName = p.name.replace("/", "_").replace("\\", "_");
+            if (!safeName.equals(p.id))
+                deleteRecursive(new File(dataBase, safeName));
+        }
         hostDirty = true;
         reloadHostAsync();
-        core.log("Python插件已删除：" + p.name);
+        core.log("Python插件已删除：" + p.name
+                + (purge ? "（配置和数据已清）" : "（配置和数据保留）"));
+    }
+
+    /** 重载插件：重新扫描目录并重启 Python 宿主（单个/全部都走宿主重载）。 */
+    public void reloadPlugins(final Runnable done) {
+        new Thread(new Runnable() {
+            public void run() {
+                synchronized (PluginManager.this) {
+                    loadAll();
+                    hostDirty = true;
+                    if (core.running) {
+                        try { ensureHost(); }
+                        catch (Exception e) {
+                            core.log("插件重载失败：" + e.getMessage());
+                        }
+                    } else {
+                        stopHost();
+                    }
+                }
+                if (done != null) done.run();
+            }
+        }).start();
+    }
+
+    static String normPluginKey(String s) {
+        if (s == null) return "";
+        String v = s.trim().toLowerCase();
+        for (String pre : new String[]{"astrbot_plugin_", "astrbot-plugin-",
+                "skybot-plugin-", "astrbot_", "skybot_"})
+            if (v.startsWith(pre)) v = v.substring(pre.length());
+        return v.replaceAll("[^a-z0-9]", "");
+    }
+
+    /** 市场条目匹配已安装插件（id/仓库名/显示名归一化比对）。 */
+    public PluginInfo findInstalledForMarket(GithubPlugin g) {
+        if (g == null) return null;
+        java.util.Set<String> keys = new java.util.HashSet<String>();
+        keys.add(normPluginKey(g.name));
+        keys.add(normPluginKey(g.displayName));
+        String[] rp = parseGithubRepo(g.htmlUrl);
+        if (rp != null) keys.add(normPluginKey(rp[1]));
+        keys.remove("");
+        synchronized (installed) {
+            for (PluginInfo p : installed) {
+                if (keys.contains(normPluginKey(p.id))
+                        || keys.contains(normPluginKey(p.name))
+                        || (p.file != null
+                            && keys.contains(normPluginKey(p.file.getName()))))
+                    return p;
+            }
+        }
+        return null;
     }
 
     public PluginInfo findInstalled(String id) {
@@ -1034,7 +1189,7 @@ public class PluginManager {
                                 Context.MODE_PRIVATE).edit()
                                 .putString("__config_json", cfg.toString())
                                 .putString(msg.optString("key"),
-                                    msg.optString("value")).apply();
+                                    msg.optString("value")).commit();
                         } catch (Exception ignored) {}
                     }
                 } else if ("config_save".equals(type)) {
@@ -1045,7 +1200,7 @@ public class PluginManager {
                         // 宿主内 save_config：只落盘不重载，避免把正在跑的插件重启
                         core.ctx.getSharedPreferences("plugin_" + p.id,
                             Context.MODE_PRIVATE).edit()
-                            .putString("__config_json", cfg.toString()).apply();
+                            .putString("__config_json", cfg.toString()).commit();
                     }
                 } else if ("ai_request".equals(type)) {
                     handleAiRequest(msg);
@@ -1485,7 +1640,7 @@ public class PluginManager {
         if (hadOld) dest.renameTo(backup);
         try {
             PluginInfo p = installStagedInner(s, progress);
-            if (hadOld) deleteRecursive(backup);
+            if (hadOld) { mergeMissingData(backup, dest); deleteRecursive(backup); }
             return p;
         } catch (Exception e) {
             deleteRecursive(dest);
@@ -2012,7 +2167,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.6.1");
+            c.setRequestProperty("User-Agent", "SkyBot/0.6.2");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

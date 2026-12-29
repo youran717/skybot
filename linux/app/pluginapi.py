@@ -1090,7 +1090,7 @@ request = _RequestProxy()
 # send_file/make_response。SkyBOT 三端没有 Quart（安卓装不上），这里给
 # 兼容实现：request 转发到当前 Web API 请求，jsonify/make_response/
 # send_file 产出 _WebResponse，dispatch 统一解包。插件 import quart
-# 不再失败、register_web_api 能真正注册（0.6.1 修表情包管理器面板
+# 不再失败、register_web_api 能真正注册（0.6.2 修表情包管理器面板
 # community/packs 等接口报「没有注册」：根因是 import quart/PIL 失败
 # 导致整个插件加载失败）。
 class _QuartAbort(Exception):
@@ -1494,6 +1494,14 @@ class _CompatModule(types.ModuleType):
         return obj
 
 
+class _FilterModule(_CompatModule):
+    """astrbot.api.event.filter 是真子模块：未知装饰器走 _Filter 降级。"""
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return getattr(filter, name)
+
+
 def _mod(name, **attrs):
     m = _CompatModule(name)
     m.__package__ = name.rpartition(".")[0]
@@ -1582,12 +1590,35 @@ def get_astrbot_version():
 class StarTools:
     @staticmethod
     def get_data_dir(plugin_name=None):
+        # 数据目录在 skybot-data/plugin-data/<插件>（与安装目录分开，
+        # 大退/更新/重装不删）；旧版 ~/.skybot-plugin-data 首次迁过来。
         import os as _os
-        base = _os.path.join(_os.path.expanduser("~"), ".skybot-plugin-data")
-        if plugin_name:
-            base = _os.path.join(base, str(plugin_name))
-        _os.makedirs(base, exist_ok=True)
-        return base
+        base = _os.environ.get("SKYBOT_PLUGIN_DATA_DIR") or _os.path.join(
+            _os.path.expanduser("~"), ".skybot-plugin-data")
+        if not plugin_name:
+            _os.makedirs(base, exist_ok=True)
+            return base
+        name = str(plugin_name).replace("/", "_").replace("\\", "_")
+        dest = _os.path.join(base, name)
+        _os.makedirs(dest, exist_ok=True)
+        old = _os.path.join(_os.path.expanduser("~"),
+                            ".skybot-plugin-data", name)
+        if _os.path.isdir(old) and _os.path.abspath(old) != _os.path.abspath(dest):
+            import shutil as _sh
+            for root, dirs, files in _os.walk(old):
+                rel = _os.path.relpath(root, old)
+                for fn in files:
+                    src = _os.path.join(root, fn)
+                    dst = (_os.path.join(dest, rel, fn) if rel != "."
+                           else _os.path.join(dest, fn))
+                    if _os.path.exists(dst):
+                        continue
+                    try:
+                        _os.makedirs(_os.path.dirname(dst), exist_ok=True)
+                        _sh.copy2(src, dst)
+                    except Exception:
+                        pass
+        return dest
 
 
 def install_astrbot_modules():
@@ -1601,7 +1632,44 @@ def install_astrbot_modules():
         "Location", "MessageChain", "Component")}
     star = _mod("astrbot.api.star", Star=Star, register=register,
                 Context=Context, StarTools=StarTools)
-    event = _mod("astrbot.api.event", filter=filter, AstrMessageEvent=AstrMessageEvent,
+    # filter 必须是真子模块（包）：import astrbot.api.event.filter as filter /
+    # from astrbot.api.event.filter import command，只挂实例会报不是包。
+    _fnames = [n for n in dir(filter) if not n.startswith("_")]
+    filter_mod = _FilterModule("astrbot.api.event.filter")
+    filter_mod.__package__ = "astrbot.api.event"
+    filter_mod.__path__ = []
+    for _n in _fnames:
+        setattr(filter_mod, _n, getattr(filter, _n))
+    filter_mod.EventMessageType = EventMessageType
+    filter_mod.PermissionType = PermissionType
+    filter_mod.PlatformAdapterType = PlatformAdapterType
+    filter_mod.__all__ = _fnames
+    sys.modules["astrbot.api.event.filter"] = filter_mod
+    for _prefix in ("astrbot.api.event.filter", "astrbot.core.star.filter"):
+        for _sub in ("command", "command_group", "regex",
+                     "event_message_type", "permission_type",
+                     "platform_adapter_type", "custom_filter", "llm_tool",
+                     "on_llm_request", "on_llm_response",
+                     "on_decorating_result", "on_after_message_sent",
+                     "on_agent_begin", "on_agent_done",
+                     "on_waiting_llm_request", "on_using_llm_tool",
+                     "on_llm_tool_respond", "on_astrbot_loaded"):
+            _m = _FilterModule(_prefix + "." + _sub)
+            _m.__package__ = _prefix
+            _m.__path__ = []
+            setattr(_m, _sub, getattr(filter, _sub, None))
+            _m.filter = filter_mod
+            sys.modules[_m.__name__] = _m
+    _core_filter = _FilterModule("astrbot.core.star.filter")
+    _core_filter.__package__ = "astrbot.core.star"
+    _core_filter.__path__ = []
+    for _n in _fnames:
+        setattr(_core_filter, _n, getattr(filter, _n))
+    _core_filter.EventMessageType = EventMessageType
+    _core_filter.PermissionType = PermissionType
+    _core_filter.PlatformAdapterType = PlatformAdapterType
+    sys.modules["astrbot.core.star.filter"] = _core_filter
+    event = _mod("astrbot.api.event", filter=filter_mod, AstrMessageEvent=AstrMessageEvent,
                  MessageEventResult=MessageEventResult,
                  EventMessageType=EventMessageType, PermissionType=PermissionType,
                  PlatformAdapterType=PlatformAdapterType, GreedyStr=GreedyStr)
@@ -1615,13 +1683,13 @@ def install_astrbot_modules():
     _mod("astrbot.api.agents", FunctionTool=FunctionTool)
     _mod("astrbot.api.star.star_tools", StarTools=StarTools)
     api = _mod("astrbot.api", Star=Star, register=register, Context=Context,
-               filter=filter, AstrMessageEvent=AstrMessageEvent,
+               filter=filter_mod, AstrMessageEvent=AstrMessageEvent,
                llm_tool=filter.llm_tool,
                MessageChain=MessageChain, AstrBotConfig=AstrBotConfig,
                logger=logger, star=star, event=event, message_components=mc,
                provider=provider)
     _mod("astrbot.api.all", Star=Star, register=register, Context=Context,
-         filter=filter, AstrMessageEvent=AstrMessageEvent,
+         filter=filter_mod, AstrMessageEvent=AstrMessageEvent,
          AstrBotConfig=AstrBotConfig, logger=logger, **components)
     _mod("astrbot.api.platform")
     _mod("astrbot.core")

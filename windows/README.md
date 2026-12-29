@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.6.1.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.6.2.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -61,9 +61,9 @@ cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
 
-## 0.6.1
+## 0.6.2
 
-插件 Web API 未注册修复：补 Quart/Werkzeug 兼容层（jsonify/make_response/send_file/request/abort）与 PIL 替身，astrbot.api 补 llm_tool 等导出；此前表情包管理器等插件因 import quart/PIL 失败整个加载失败，community/packs 等接口报「没有注册」。路由多段前缀匹配、tuple 返回解包、注册去重、404 诊断提示一并补齐。三端同步 0.6.1。
+大退应用不删插件：插件、依赖与配置都在持久目录并同步落盘，划掉后台/强行停止都不清；安装中途被杀留下的隐藏备份启动自动恢复；插件数据目录与安装目录分开（plugin-data），更新/重装保留运行时数据。三端同步 0.6.2。
 
 ## 0.6.0
 
