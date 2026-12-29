@@ -2,11 +2,11 @@
 
 Sky Bot 是一个开源 AI 机器人框架，有安卓版、Windows 版和 Linux/Termux 版。打开就能连接微信、QQ 和模型接口，不需要先装 Docker 或一整套服务器环境。
 
-当前版本：**0.5.5**（正式版，安卓 + Windows + Linux/Termux）
+当前版本：**0.5.6**（正式版，安卓 + Windows + Linux/Termux）
 
 官网：https://youran717.github.io/skybot/
 
-0.5.5 正式版：修复 Linux/Termux 与 Windows 控制台运行时间每秒实时跳动、右上角选项菜单被内容面板挡住；安卓运行时长显示到秒。三端同步 0.5.5。
+0.5.6 正式版：插件安装实时进度（下载/解压/pip 依赖进度条 + 日志流，三端），装完市场显示已安装不可点；依赖逐个自动下载，无轮子/重编译库（如 faiss-cpu）跳过降级并给 faiss 纯 Python 替身，没声明的常用库扫 import 自动补（如 mcp）；补 AstrBot 插件兼容 API（@filter.llm_tool 真注册并接入 AI 工具调用、add_llm_tools、Context 主动发消息/llm_generate、更多事件钩子）；AstrBot 式登录页（固定用户名 skybot，随机初始密码看终端/日志，登录一次长会话 30 天，进去设置自己的密码）；带扩展面板且已启用的插件在抽屉扩展区显示插件名，点进面板。三端同步 0.5.6。
 
 0.5.1 正式版：安卓开机自启动（系统设置「运行与保活」开关，默认关，打开后重启自动拉起并引导放行系统自启动权限）；插件市场双切换（SkyBOT 市场 GitHub topic：skybot-plugin / AstrBot 官方市场，切换状态记住，AstrBot 索引 URL 可配置、默认官方源）；内存/存储显示 GB 一位小数；应用内下载更新带进度、sha256 有校验值时校验（安卓下载完弹系统安装，Windows/Linux 下载到 skybot-data/updates 后提示覆盖重启），不跳外部浏览器。QQ 个人号端口统一 7493 起分配不变（避开 6185/6199/7473/7474）。
 
@@ -28,15 +28,15 @@ Sky Bot 是一个开源 AI 机器人框架，有安卓版、Windows 版和 Linux
 - **首次设置**：启动页、功能介绍、本机管理员用户名/密码，以及隐私协议、使用协议、开源协议勾选。
 - **插件扩展面板 + AstrBot 插件适配**（0.2.4 新增）：插件带 `pages/<页>/index.html` 才显示面板入口；`_conf_schema.json` 渲染配置表单；AstrBot 插件（metadata.yaml+main.py）填链接导入运行基础指令。插件市场可切换 SkyBOT 市场（topic `skybot-plugin`）与 AstrBot 官方市场。
 - **AstrBot 配置导入 / 导出**（0.2.3 新增，三端同一口径）：可导入 AstrBot 的 `cmd_config.json`（提供商、人格、平台连接），也可导出成 AstrBot 能认的格式；导出默认脱敏不带密钥，导入的机器人一律先禁用，避免和正在跑的 AstrBot 抢同一账号。
-- **Windows 免安装版**：单文件 `skybot-windows-0.5.5.exe`（约 24MB），双击运行，首次在 exe 同目录生成 `skybot-data` 数据文件夹；控制台用 Edge 应用窗口打开（没有 Edge 用默认浏览器），控制台端口统一默认 7493（避开 AstrBot 的 6185/6199 和旧端口 7473/7474，旧配置自动迁移），被占自动顺延；QQ 个人号 WS 端口从 7493 起分配空位（安卓首个 7493，Windows 避开控制台首个 7494）。源码在 [`windows/`](windows/)。
-- **Linux/Termux 版**：`skybot-linux-0.5.5.tar.gz`（约 137KB，纯标准库 Python 3.9+），终端启动显示字符云朵 logo + SKYBOT 大字，控制台端口 7493，浏览器打开 `http://127.0.0.1:7493`；数据在程序同目录 `skybot-data/`。一条命令安装见下方。源码在 [`linux/`](linux/)。
+- **Windows 免安装版**：单文件 `skybot-windows-0.5.6.exe`（约 24MB），双击运行，首次在 exe 同目录生成 `skybot-data` 数据文件夹；控制台用 Edge 应用窗口打开（没有 Edge 用默认浏览器），控制台端口统一默认 7493（避开 AstrBot 的 6185/6199 和旧端口 7473/7474，旧配置自动迁移），被占自动顺延；QQ 个人号 WS 端口从 7493 起分配空位（安卓首个 7493，Windows 避开控制台首个 7494）。源码在 [`windows/`](windows/)。
+- **Linux/Termux 版**：`skybot-linux-0.5.6.tar.gz`（约 137KB，纯标准库 Python 3.9+），终端启动显示字符云朵 logo + SKYBOT 大字，控制台端口 7493，浏览器打开 `http://127.0.0.1:7493`；数据在程序同目录 `skybot-data/`。一条命令安装见下方。源码在 [`linux/`](linux/)。
 
 ## 安装
 
 安装包在 [GitHub Releases](https://github.com/youran717/skybot/releases) 发布：
 
-- **安卓**：`skybot-0.5.5.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
-- **Windows**：`skybot-windows-0.5.5.exe`，免安装，双击运行；数据在 exe 同目录 `skybot-data/`，更新 exe 不动里面的配置、插件和知识库。关窗口不退出，退出在系统设置危险区。
+- **安卓**：`skybot-0.5.6.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
+- **Windows**：`skybot-windows-0.5.6.exe`，免安装，双击运行；数据在 exe 同目录 `skybot-data/`，更新 exe 不动里面的配置、插件和知识库。关窗口不退出，退出在系统设置危险区。
 - **Linux**：`curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh`，装到 `~/skybot` 并生成 `skybot` 命令。
 - **Termux**：`pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh`，启动后手机浏览器打开 `http://127.0.0.1:7493`。
 
@@ -86,7 +86,7 @@ cd windows
 ZIG=/path/to/zig python3 build.py
 ```
 
-默认生成 `windows/skybot-windows-0.5.5.exe`（可用 `OUT_EXE` 改路径）。详见 [`windows/README.md`](windows/README.md)。
+默认生成 `windows/skybot-windows-0.5.6.exe`（可用 `OUT_EXE` 改路径）。详见 [`windows/README.md`](windows/README.md)。
 
 ### Linux / Termux
 
@@ -97,7 +97,7 @@ cd linux
 python3 build.py
 ```
 
-生成 `skybot-linux-0.5.5.tar.gz`。详见 [`linux/README.md`](linux/README.md)。
+生成 `skybot-linux-0.5.6.tar.gz`。详见 [`linux/README.md`](linux/README.md)。
 
 ## Python 插件开发
 

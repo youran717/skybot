@@ -386,6 +386,42 @@ class Context:
         self._host.pending_replies.append(_flatten_text(message_chain))
         return True
 
+    async def get_current_chat_provider_id(self, umo=None):
+        return ""
+
+    def get_all_providers(self):
+        return [self.get_using_provider()]
+
+    def add_llm_tools(self, *tools):
+        for tool in tools:
+            name = getattr(tool, "name", "") or type(tool).__name__
+            self._host.extra_llm_tools[name] = {
+                "plugin": self.plugin_id, "tool_obj": tool,
+                "description": getattr(tool, "description", ""),
+                "parameters": getattr(tool, "parameters", None)
+                or {"type": "object", "properties": {}}}
+
+    def register_llm_tool(self, name, func_args=None, desc="",
+                          handler=None, **kw):
+        props = {}
+        for a in func_args or []:
+            if isinstance(a, dict) and a.get("name"):
+                props[a["name"]] = {"type": a.get("type", "string"),
+                                    "description": a.get("description", "")}
+        self._host.extra_llm_tools[name] = {
+            "plugin": self.plugin_id, "fn": handler, "description": desc,
+            "parameters": {"type": "object", "properties": props}}
+
+    @property
+    def provider_manager(self):
+        host = self._host
+
+        class _ToolMgr:
+            @property
+            def func_list(self):
+                return list(host.extra_llm_tools.values())
+        return types.SimpleNamespace(llm_tools=_ToolMgr())
+
 
 class _ProviderStub:
     def __init__(self, ctx):
@@ -513,12 +549,107 @@ class _Filter:
         return _decorator("hook", "agent_done")
 
     @staticmethod
+    def llm_tool(name=None, **kw):
+        def deco(fn):
+            tool_name = name or kw.get("name") or fn.__name__
+            schema, desc = parse_llm_tool_schema(fn)
+            return _add_handler(fn, "llm_tool",
+                                {"name": str(tool_name),
+                                 "description": desc, "parameters": schema})
+        if callable(name):
+            fn, name = name, None
+            return deco(fn)
+        return deco
+
+    @staticmethod
+    def on_waiting_llm_request():
+        return _decorator("hook", "waiting_llm_request")
+
+    @staticmethod
+    def on_astrbot_loaded():
+        return _decorator("hook", "astrbot_loaded")
+
+    @staticmethod
+    def on_platform_loaded():
+        return _decorator("hook", "astrbot_loaded")
+
+    @staticmethod
+    def custom_filter(*args, **kw):
+        return _decorator("message", "")
+
+    @staticmethod
     def on_using_llm_tool():
         return _decorator("hook", "using_llm_tool")
 
     @staticmethod
     def on_llm_tool_respond():
         return _decorator("hook", "llm_tool_respond")
+
+
+def parse_llm_tool_schema(fn):
+    """按 AstrBot 文档解析 docstring Args: 段生成 JSON Schema。"""
+    doc = inspect.getdoc(fn) or ""
+    props, required = {}, []
+    in_args = False
+    for line in doc.splitlines():
+        if line.strip().lower().startswith("args:"):
+            in_args = True
+            continue
+        if not in_args:
+            continue
+        m = re.match(r"\s*(\w+)\s*\(\s*([\w\[\]]+)\s*\)\s*[:：]\s*(.*)",
+                     line)
+        if not m:
+            continue
+        name, typ, desc = m.group(1), m.group(2).lower(), m.group(3).strip()
+        schema = {"description": desc}
+        if typ.startswith("array"):
+            schema["type"] = "array"
+            inner = typ[6:-1] if typ.endswith("]") else "string"
+            schema["items"] = {"type": inner or "string"}
+        elif typ in ("string", "number", "object", "boolean", "integer"):
+            schema["type"] = typ
+        else:
+            schema["type"] = "string"
+        props[name] = schema
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        params = []
+    for par in params[1:]:
+        if par.name == "event" or par.kind in (par.VAR_POSITIONAL,
+                                               par.VAR_KEYWORD):
+            continue
+        if par.name not in props:
+            ann = getattr(par.annotation, "__name__", "")
+            props[par.name] = {
+                "type": {"int": "integer", "float": "number",
+                         "bool": "boolean"}.get(ann, "string"),
+                "description": ""}
+        if par.default is inspect.Parameter.empty:
+            required.append(par.name)
+    first = doc.split("\n\n")[0].strip().splitlines()
+    return ({"type": "object", "properties": props, "required": required},
+            first[0] if first else fn.__name__)
+
+
+class LLMResponse:
+    def __init__(self, completion_text="", **kw):
+        self.completion_text = completion_text
+        self.role = kw.get("role", "assistant")
+
+
+class FunctionTool:
+    name = ""
+    description = ""
+    parameters = {"type": "object", "properties": {}}
+
+    async def call(self, context=None, **kwargs):
+        return ""
+
+
+def get_astrbot_version():
+    return "4.30.0"  # 兼容层宣称的 AstrBot API 版本（非本体）
 
 
 filter = _Filter()
@@ -689,8 +820,26 @@ def _install_compat_modules():
     comp_mod.ComponentType = _EnumVal
 
     provider_mod = types.ModuleType("astrbot.api.provider")
-    provider_mod.ProviderRequest = object
-    provider_mod.LLMResponse = object
+
+    class ProviderRequest:
+        def __init__(self, prompt="", system_prompt="", **kw):
+            self.prompt = prompt
+            self.system_prompt = system_prompt
+            self.session_id = kw.get("session_id", "")
+            self.image_urls = kw.get("image_urls") or []
+            self.contexts = kw.get("contexts") or []
+            self.func_tool = kw.get("func_tool")
+            self.extra_user_content_parts = \
+                kw.get("extra_user_content_parts") or []
+
+    provider_mod.ProviderRequest = ProviderRequest
+    provider_mod.LLMResponse = LLMResponse
+    util_mod = types.ModuleType("astrbot.api.util")
+    util_mod.get_astrbot_version = get_astrbot_version
+    agents_mod = types.ModuleType("astrbot.api.agents")
+    agents_mod.FunctionTool = FunctionTool
+    sys.modules["astrbot.api.util"] = util_mod
+    sys.modules["astrbot.api.agents"] = agents_mod
 
     core_mod = types.ModuleType("astrbot.core")
     core_mod.__path__ = []
@@ -737,6 +886,7 @@ class Host:
         _host_ref = self
         self.plugins = []
         self.pending_replies = []
+        self.extra_llm_tools = {}
         self._ai_seq = 0
         self._inbox = []
 
@@ -786,6 +936,7 @@ class Host:
         _current_plugin[0] = ""
         self.send({"type": "ready",
                    "loaded": [p.id for p in self.plugins],
+                   "llm_tools": self.llm_tools_list(),
                    "errors": errors})
 
     def _load_one(self, spec):
@@ -860,6 +1011,75 @@ class Host:
                                "AstrBot 插件用 @filter.command 等）")
         return Plugin(pid, handlers, fmt)
 
+    def llm_tools_list(self):
+        out = []
+        for plugin in self.plugins:
+            for kind, arg, fn, ctx, fmt in plugin.handlers:
+                if kind == "llm_tool" and isinstance(arg, dict):
+                    out.append({"name": arg["name"],
+                                "description": arg.get("description", ""),
+                                "parameters": arg.get("parameters") or {}})
+        for name, t in self.extra_llm_tools.items():
+            out.append({"name": name,
+                        "description": t.get("description", ""),
+                        "parameters": t.get("parameters") or {}})
+        return out
+
+    def handle_llm_tool_call(self, msg):
+        name = msg.get("name", "")
+        args = msg.get("args") or {}
+        event = Event(msg.get("event") or {})
+        result = ""
+        try:
+            done = False
+            for plugin in self.plugins:
+                for kind, arg, fn, ctx, fmt in plugin.handlers:
+                    if kind == "llm_tool" and isinstance(arg, dict) \
+                            and arg.get("name") == name:
+                        _current_plugin[0] = plugin.id
+                        self.pending_replies = []
+                        try:
+                            params = list(inspect.signature(fn)
+                                          .parameters.values())
+                        except (TypeError, ValueError):
+                            params = []
+                        names = [p.name for p in params[1:]]
+                        out = fn(event, **{k: v for k, v in args.items()
+                                           if k in names})
+                        if inspect.isasyncgen(out):
+                            out = self._run_asyncgen(out)
+                        elif inspect.iscoroutine(out):
+                            out = asyncio.run(out)
+                        parts = self._flatten(out) if out is not None else []
+                        parts.extend(self.pending_replies)
+                        result = "\n".join(str(x) for x in parts if x)
+                        done = True
+                        break
+                if done:
+                    break
+            if not done and name in self.extra_llm_tools:
+                t = self.extra_llm_tools[name]
+                obj, fn = t.get("tool_obj"), t.get("fn")
+                if obj is not None:
+                    out = obj.call(None, **args)
+                elif fn is not None:
+                    out = fn(event, **args)
+                else:
+                    out = ""
+                if inspect.iscoroutine(out):
+                    out = asyncio.run(out)
+                result = "\n".join(str(x) for x in self._flatten(out)) \
+                    if out is not None else ""
+                done = True
+            if not done:
+                result = "没有这个工具：" + name
+        except BaseException:
+            err = traceback.format_exc(limit=3).strip().splitlines()[-1]
+            result = "工具调用失败：" + err
+        _current_plugin[0] = ""
+        self.send({"type": "llm_tool_result", "id": msg.get("id"),
+                   "text": result or "（工具无返回）"})
+
     # ---------------- 消息分发 ----------------
     def handle_message(self, msg):
         event = Event(msg.get("event") or {})
@@ -871,7 +1091,7 @@ class Host:
             self.pending_replies = []
             try:
                 for kind, arg, fn, ctx, fmt in plugin.handlers:
-                    if kind == "hook":
+                    if kind in ("hook", "llm_tool"):
                         continue
                     rest = None
                     if kind == "command":
@@ -1018,6 +1238,8 @@ class Host:
                 self.load_plugins(msg.get("plugins") or [])
             elif kind == "message":
                 self.handle_message(msg)
+            elif kind == "llm_tool_call":
+                self.handle_llm_tool_call(msg)
             elif kind == "ping":
                 self.send({"type": "pong"})
             elif kind == "shutdown":
@@ -1030,3 +1252,96 @@ if __name__ == "__main__":
     except BaseException:
         traceback.print_exc()
         sys.exit(1)
+
+def _install_faiss_stub():
+    """faiss-cpu 无轮子装不上时给纯 Python 替身（暴力搜索，慢但能跑）。"""
+    try:
+        import faiss  # noqa
+        return
+    except Exception:
+        pass
+    import math as _math
+    import pickle as _pickle
+    import types as _types
+
+    def _rows(x):
+        try:
+            return [[float(v) for v in row] for row in x]
+        except TypeError:
+            return [[float(v) for v in x]]
+
+    class _Index:
+        def __init__(self, d=0, metric="l2"):
+            self.d = d
+            self.metric = metric
+            self.vectors = []
+            self.ids = []
+
+        @property
+        def ntotal(self):
+            return len(self.vectors)
+
+        def add(self, x):
+            for row in _rows(x):
+                self.ids.append(len(self.vectors))
+                self.vectors.append(row)
+                self.d = len(row)
+
+        def add_with_ids(self, x, ids):
+            for row, i in zip(_rows(x), list(ids)):
+                self.ids.append(int(i))
+                self.vectors.append(row)
+                self.d = len(row)
+
+        def search(self, x, k):
+            queries = _rows(x)
+            all_d, all_i = [], []
+            for q in queries:
+                scored = []
+                for idx, v in enumerate(self.vectors):
+                    if self.metric == "ip":
+                        dist = -sum(a * b for a, b in zip(q, v))
+                    else:
+                        dist = sum((a - b) ** 2 for a, b in zip(q, v))
+                    scored.append((dist, self.ids[idx]))
+                scored.sort(key=lambda t: t[0])
+                top = scored[:k]
+                while len(top) < k:
+                    top.append((float("inf"), -1))
+                all_d.append([t[0] if self.metric == "l2" else -t[0]
+                              for t in top])
+                all_i.append([t[1] for t in top])
+            try:
+                import numpy as _np
+                return (_np.array(all_d, dtype="float32"),
+                        _np.array(all_i, dtype="int64"))
+            except Exception:
+                return all_d, all_i
+
+        def reset(self):
+            self.vectors, self.ids = [], []
+
+        def reconstruct(self, i):
+            return self.vectors[self.ids.index(i)]
+
+    mod = _types.ModuleType("faiss")
+    mod.IndexFlatL2 = lambda d=0: _Index(d, "l2")
+    mod.IndexFlatIP = lambda d=0: _Index(d, "ip")
+    mod.IndexFlat = lambda d=0, m=0: _Index(d, "l2")
+    mod.IndexIDMap = lambda index: index
+    mod.IndexIDMap2 = lambda index: index
+    mod.normalize_L2 = lambda x: x
+    mod.write_index = lambda index, path: _pickle.dump(
+        (index.d, index.metric, index.vectors, index.ids),
+        open(path, "wb"))
+    def _read_index(path):
+        d, metric, vectors, ids = _pickle.load(open(path, "rb"))
+        idx = _Index(d, metric)
+        idx.vectors, idx.ids = vectors, ids
+        return idx
+    mod.read_index = _read_index
+    mod.__skybot_stub__ = True
+    sys.modules.setdefault("faiss", mod)
+
+
+_install_faiss_stub()

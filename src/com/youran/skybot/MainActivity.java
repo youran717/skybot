@@ -38,6 +38,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -1816,18 +1817,22 @@ public class MainActivity extends Activity {
 
     // ---------- 首次流程：介绍页 -> 管理员账号 + 协议 -> 新手连接设置（可跳过） ----------
     void afterSplash() {
-        // 介绍只出现一次：看完/跳过立刻 commit 写 introSeen。
-        // 已建账号的老用户视为看过，升级后不重复弹。
+        // AstrBot 式登录：固定用户名 skybot，初始随机密码打日志，
+        // 登录一次长会话 30 天，首次登录后设置自己的密码。
+        String initial = AdminAccount.ensureInitial(core);
+        if (initial.length() > 0)
+            core.log("初始登录账号 skybot，初始密码：" + initial
+                    + "（首次登录后请改密码）");
         boolean introSeen = core.cfgB("introSeen", false)
-                || AdminAccount.firstFlowDone(core) || AdminAccount.hasAccount(core);
+                || AdminAccount.firstFlowDone(core);
         if (!introSeen) {
             introReplay = false;
             introPage = 0;
             showIntro();
-        } else if (!AdminAccount.firstFlowDone(core)) {
-            // 介绍看过但账号没建完：直接进设置账号，不再重播介绍
-            showAccountSetup();
-        } else if (AdminAccount.appLockOn(core)) {
+        } else if (!AdminAccount.sessionValid(core)
+                || AdminAccount.mustChangePassword(core)
+                || AdminAccount.appLockOn(core)
+                        && !AdminAccount.sessionValid(core)) {
             showUnlock();
         } else if (!core.cfgB("onboardDone", false)) {
             showOnboardChoice();
@@ -1876,7 +1881,11 @@ public class MainActivity extends Activity {
                 enterApp(introReturnTab, null);
             }
         } else {
-            showAccountSetup();
+            String initial = AdminAccount.ensureInitial(core);
+            if (initial.length() > 0)
+                core.log("初始登录账号 skybot，初始密码：" + initial
+                        + "（首次登录后请改密码）");
+            showUnlock();
         }
     }
 
@@ -2068,8 +2077,8 @@ public class MainActivity extends Activity {
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(12), 0, 0, 0);
-        titles.addView(tv("设置本机管理员账号", 21, INK, true));
-        titles.addView(tv("只存在这台手机上，不是云账号，不会上传", 12, MUTED, false));
+        titles.addView(tv("设置新密码", 21, INK, true));
+        titles.addView(tv("用户名固定 skybot，设置自己的密码后继续使用", 12, MUTED, false));
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         box.addView(head);
 
@@ -2078,7 +2087,8 @@ public class MainActivity extends Activity {
         formLp.setMargins(0, dp(16), 0, dp(5));
         form.setLayoutParams(formLp);
         form.addView(label("用户名"));
-        acctUserInput = input("例如 admin 或你的名字", "", false);
+        acctUserInput = input("skybot", "skybot", false);
+        acctUserInput.setEnabled(false);
         form.addView(acctUserInput);
         form.addView(label("密码（至少 8 位，只存加盐哈希，不存明文）"));
         EditText[] pwHolder = new EditText[1];
@@ -2150,7 +2160,7 @@ public class MainActivity extends Activity {
         accountErrorText = tv("", 12, pal.danger, false);
         accountErrorText.setPadding(dp(2), dp(8), 0, dp(4));
         box.addView(accountErrorText);
-        accountContinueBtn = btn("创建账号并进入", true);
+        accountContinueBtn = btn("保存新密码并进入", true);
         accountContinueBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { submitAccountSetup(); }
         });
@@ -2189,14 +2199,15 @@ public class MainActivity extends Activity {
             toast(err);
             return;
         }
-        if (!AdminAccount.create(core, user, pw)) {
-            accountErrorText.setText(tr("账号创建失败，请重试"));
+        if (!AdminAccount.changePassword(core, pw)) {
+            accountErrorText.setText(tr("密码保存失败，请重试"));
             return;
         }
+        AdminAccount.startSession(core);
         core.setCfg("agreementsVersion", Agreements.VERSION);
         core.setCfg("agreementsAt", new java.text.SimpleDateFormat(
                 "yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date()));
-        toast("管理员账号已创建");
+        toast("新密码已保存");
         if (!core.cfgB("onboardDone", false)) showOnboardChoice();
         else enterApp(0, null);
     }
@@ -2258,16 +2269,16 @@ public class MainActivity extends Activity {
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         logo.setLayoutParams(lp);
         box.addView(logo);
-        TextView title = tv(core.botName() + " 已锁定", 22, INK, true);
+        TextView title = tv("登录 SkyBOT", 22, INK, true);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(18), 0, dp(4));
         box.addView(title);
-        TextView desc = tv("管理员账号：" + AdminAccount.username(core)
-                + "，输入密码解锁", 13, MUTED, false);
+        TextView desc = tv("用户名固定 skybot；初始密码在日志里，"
+                + "登录后请设置自己的密码。登录一次保留 30 天。", 13, MUTED, false);
         desc.setGravity(Gravity.CENTER);
         box.addView(desc);
         EditText[] pwHolder = new EditText[1];
-        LinearLayout pwRow = passwordRow("输入管理员密码", pwHolder);
+        LinearLayout pwRow = passwordRow("输入密码", pwHolder);
         unlockPwInput = pwHolder[0];
         LinearLayout.LayoutParams pwLp = new LinearLayout.LayoutParams(-1, -2);
         pwLp.setMargins(0, dp(22), 0, dp(6));
@@ -2275,13 +2286,17 @@ public class MainActivity extends Activity {
         final TextView errText = tv("", 12, pal.danger, false);
         errText.setGravity(Gravity.CENTER);
         box.addView(errText);
-        final Button unlock = btn("解锁", true);
+        final Button unlock = btn("登录", true);
         unlock.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 String pw = unlockPwInput.getText().toString();
-                if (AdminAccount.verify(core, null, pw)) {
+                if (AdminAccount.verify(core, "skybot", pw)) {
                     unlockFails = 0;
-                    if (!core.cfgB("onboardDone", false)) showOnboardChoice();
+                    AdminAccount.startSession(core);
+                    if (AdminAccount.mustChangePassword(core))
+                        showAccountSetup();
+                    else if (!core.cfgB("onboardDone", false))
+                        showOnboardChoice();
                     else enterApp(0, null);
                 } else {
                     unlockFails++;
@@ -4378,6 +4393,36 @@ public class MainActivity extends Activity {
         drawerItem(box, "ic_book_search", "知识库", "", 9, "knowledge", -1);
         drawerItem(box, "ic_clock", "未来任务",
                 taskCount > 0 ? String.valueOf(taskCount) : "", 10, "tasks", -1);
+        // 带扩展面板且已启用的插件：抽屉扩展区直接显示插件名，点进面板
+        synchronized (core.pluginManager.installed) {
+            for (final PluginManager.PluginInfo pp
+                    : core.pluginManager.installed) {
+                if (!pp.enabled || pp.pages.isEmpty()) continue;
+                LinearLayout pr = row();
+                pr.setBackground(round(0x00000000, 14));
+                pr.setPadding(dp(10), dp(9), dp(12), dp(9));
+                pr.setMinimumHeight(dp(54));
+                LinearLayout.LayoutParams plp =
+                        new LinearLayout.LayoutParams(-1, -2);
+                plp.setMargins(0, dp(2), 0, dp(2));
+                pr.setLayoutParams(plp);
+                pr.addView(iconTile("ic_puzzle"));
+                LinearLayout pmid = new LinearLayout(this);
+                pmid.setOrientation(LinearLayout.VERTICAL);
+                pmid.setPadding(dp(12), 0, 0, 0);
+                pmid.addView(tv(pp.name, 15, INK, false));
+                pr.addView(pmid, new LinearLayout.LayoutParams(0, -2, 1));
+                pr.addView(iconView("ic_chevron_right", 18, MUTED));
+                pressFeedback(pr, 0.98f);
+                pr.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        closeDrawer();
+                        openPluginPanel(pp, pp.pages.get(0));
+                    }
+                });
+                box.addView(pr);
+            }
+        }
 
         View spacerV = new View(this);
         spacerV.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
@@ -7250,24 +7295,12 @@ public class MainActivity extends Activity {
                     if (link.length() == 0) {
                         toast("这个插件没给仓库或下载地址"); return;
                     }
-                    toast("正在下载 " + g.name + "…");
-                    new Thread(new Runnable() {
-                        public void run() {
-                            try {
-                                final PluginManager.Staged staged =
-                                        core.pluginManager.stageFromUrl(link);
-                                handler.post(new Runnable() {
-                                    public void run() { confirmInstall(staged); }
-                                });
-                            } catch (final Exception e) {
-                                handler.post(new Runnable() {
-                                    public void run() {
-                                        toast("安装失败：" + e.getMessage());
-                                    }
-                                });
-                            }
+                    downloadThenConfirm("下载插件 " + g.name, new StageTask() {
+                        public PluginManager.Staged run(
+                                PluginManager.Progress progress) throws Exception {
+                            return core.pluginManager.stageFromUrl(link, progress);
                         }
-                    }).start();
+                    });
                 }
             });
             item.addView(install);
@@ -7363,21 +7396,12 @@ public class MainActivity extends Activity {
                 final String url = ghUrl.getText().toString().trim();
                 if (url.length() == 0) { toast("先填 GitHub 链接"); return; }
                 core.setCfg("lastPluginUrl", url);
-                toast("正在下载插件…");
-                new Thread(new Runnable() {
-                    public void run() {
-                        try {
-                            final PluginManager.Staged staged = core.pluginManager.stageFromUrl(url);
-                            handler.post(new Runnable() {
-                                public void run() { confirmInstall(staged); }
-                            });
-                        } catch (final Exception e) {
-                            handler.post(new Runnable() {
-                                public void run() { toast("获取插件失败：" + e.getMessage()); }
-                            });
-                        }
+                downloadThenConfirm("下载插件", new StageTask() {
+                    public PluginManager.Staged run(
+                            PluginManager.Progress progress) throws Exception {
+                        return core.pluginManager.stageFromUrl(url, progress);
                     }
-                }).start();
+                });
             }
         });
         card.addView(ghInstall);
@@ -7397,24 +7421,12 @@ public class MainActivity extends Activity {
                 final String url = astrUrl.getText().toString().trim();
                 if (url.length() == 0) { toast("先填 AstrBot 插件链接"); return; }
                 core.setCfg("lastAstrBotPluginUrl", url);
-                toast("正在下载 AstrBot 插件…");
-                new Thread(new Runnable() {
-                    public void run() {
-                        try {
-                            final PluginManager.Staged staged =
-                                    core.pluginManager.stageFromUrl(url);
-                            handler.post(new Runnable() {
-                                public void run() { confirmInstall(staged); }
-                            });
-                        } catch (final Exception e) {
-                            handler.post(new Runnable() {
-                                public void run() {
-                                    toast("导入 AstrBot 插件失败：" + e.getMessage());
-                                }
-                            });
-                        }
+                downloadThenConfirm("下载 AstrBot 插件", new StageTask() {
+                    public PluginManager.Staged run(
+                            PluginManager.Progress progress) throws Exception {
+                        return core.pluginManager.stageFromUrl(url, progress);
                     }
-                }).start();
+                });
             }
         });
         card.addView(astrInstall);
@@ -7516,27 +7528,22 @@ public class MainActivity extends Activity {
                 if (m.error.length() > 0) {
                     item.addView(tv("这个条目有问题：" + m.error, 12, pal.danger, false));
                 } else {
-                    Button install = btn(hasUpdate ? "更新" : (local != null ? "重新安装" : "安装"), true);
+                    Button install = btn(hasUpdate ? "更新" : (local != null ? "已安装" : "安装"), true);
+                    if (local != null && !hasUpdate) {
+                        install.setEnabled(false);
+                        install.setAlpha(0.55f);
+                    }
                     install.setOnClickListener(new View.OnClickListener() {
                         public void onClick(View v) {
-                            toast("正在下载 " + m.name + "…");
-                            new Thread(new Runnable() {
-                                public void run() {
-                                    try {
-                                        final PluginManager.Staged staged =
-                                                core.pluginManager.stageFromMarket(m);
-                                        handler.post(new Runnable() {
-                                            public void run() { confirmInstall(staged); }
-                                        });
-                                    } catch (final Exception e) {
-                                        handler.post(new Runnable() {
-                                            public void run() {
-                                                toast("下载插件失败：" + e.getMessage());
-                                            }
-                                        });
-                                    }
+                            downloadThenConfirm("下载插件 " + m.name,
+                                    new StageTask() {
+                                public PluginManager.Staged run(
+                                        PluginManager.Progress progress)
+                                        throws Exception {
+                                    return core.pluginManager
+                                            .stageFromMarket(m, progress);
                                 }
-                            }).start();
+                            });
                         }
                     });
                     item.addView(install);
@@ -8012,6 +8019,101 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ---------- 插件安装实时进度弹窗 ----------
+    interface StageTask {
+        PluginManager.Staged run(PluginManager.Progress progress) throws Exception;
+    }
+
+    class InstallProgress implements PluginManager.Progress {
+        android.app.AlertDialog dialog;
+        TextView stageView;
+        ProgressBar bar;
+        TextView logView;
+        ScrollView logScroll;
+        int lastPercent = 0;
+
+        public void update(final String stage, final int percent,
+                           final String log) {
+            handler.post(new Runnable() {
+                public void run() {
+                    lastPercent = Math.max(lastPercent, Math.min(100, percent));
+                    if (stageView != null)
+                        stageView.setText(stage + "  " + lastPercent + "%");
+                    if (bar != null) bar.setProgress(lastPercent);
+                    if (log != null && logView != null) {
+                        logView.append(log + "\n");
+                        logScroll.post(new Runnable() {
+                            public void run() {
+                                logScroll.fullScroll(View.FOCUS_DOWN);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+
+        void finish(String stage) {
+            update(stage, 100, null);
+            handler.post(new Runnable() {
+                public void run() {
+                    if (dialog != null) dialog.dismiss();
+                }
+            });
+        }
+
+        void fail(final String message) {
+            handler.post(new Runnable() {
+                public void run() {
+                    if (stageView != null) stageView.setText("安装失败");
+                    if (logView != null) logView.append(message + "\n");
+                }
+            });
+        }
+    }
+
+    InstallProgress showInstallProgress(String title) {
+        final InstallProgress ip = new InstallProgress();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        ip.stageView = tv("准备中…  0%", 14, INK, true);
+        box.addView(ip.stageView);
+        ip.bar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        ip.bar.setMax(100);
+        LinearLayout.LayoutParams barLp =
+                new LinearLayout.LayoutParams(-1, dp(10));
+        barLp.setMargins(0, dp(10), 0, dp(10));
+        box.addView(ip.bar, barLp);
+        ip.logView = tvRaw("", 12, MUTED, false);
+        ip.logScroll = new ScrollView(this);
+        ip.logScroll.addView(ip.logView);
+        box.addView(ip.logScroll, new LinearLayout.LayoutParams(-1, dp(220)));
+        ip.dialog = dlg().setTitle(title).setView(box)
+                .setPositiveButton("关闭", null)
+                .setCancelable(false).show();
+        return ip;
+    }
+
+    /** 下载（带实时进度）后弹确认安装。 */
+    void downloadThenConfirm(String title, final StageTask task) {
+        final InstallProgress ip = showInstallProgress(title);
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final PluginManager.Staged staged = task.run(ip);
+                    ip.finish("下载完成");
+                    handler.post(new Runnable() {
+                        public void run() { confirmInstall(staged); }
+                    });
+                } catch (final Exception e) {
+                    ip.fail("下载插件失败：" + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
     void confirmInstall(final PluginManager.Staged staged) {
         PluginManager.PluginInfo p = staged.info;
         String msg = "插件：" + p.name + " v" + p.version + "\n"
@@ -8031,11 +8133,14 @@ public class MainActivity extends Activity {
                 .setMessage(msg)
                 .setPositiveButton("安装", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
+                        final InstallProgress ip =
+                                showInstallProgress("安装插件");
                         new Thread(new Runnable() {
                             public void run() {
                                 try {
                                     final PluginManager.PluginInfo installed =
-                                            core.pluginManager.installStaged(staged);
+                                            core.pluginManager.installStaged(staged, ip);
+                                    ip.finish("安装完成");
                                     handler.post(new Runnable() {
                                         public void run() {
                                             toast(installed.error.length() > 0
@@ -8045,9 +8150,7 @@ public class MainActivity extends Activity {
                                         }
                                     });
                                 } catch (final Exception e) {
-                                    handler.post(new Runnable() {
-                                        public void run() { toast("安装失败：" + e.getMessage()); }
-                                    });
+                                    ip.fail("安装失败：" + e.getMessage());
                                 }
                             }
                         }).start();
@@ -9760,12 +9863,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.5.5 正式版");
+        LinearLayout changeRow = featureRow("更新日志", "0.5.6 正式版");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.5.5 正式版\n· 修检查更新：Linux/Windows 改走 releases.atom 订阅，不吃 GitHub API 限流，报错只显示简洁中文\n· 手机浏览器控制台单列布局，设置页不再双列挤压\n· 应用内更新闭环：自动检查，点下载直接安装并自动重启（安卓装完自动拉起服务）\n· 右上角选项菜单补齐：检查更新/语言/主题/修改密码\n· 三端版本号同步 0.5.5\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.5.6 正式版\n· 插件安装实时进度（下载/解压/pip 依赖进度条 + 日志流，三端），装完市场显示已安装不可点\n· 依赖逐个自动下载，无轮子/重编译库（如 faiss-cpu）跳过降级并给 faiss 纯 Python 替身，没声明的常用库扫 import 自动补（如 mcp）\n· 补 AstrBot 插件兼容 API（@filter.llm_tool 真注册并接入 AI 工具调用、add_llm_tools、Context 主动发消息/llm_generate、更多事件钩子）\n· AstrBot 式登录页（固定用户名 skybot，随机初始密码看终端/日志，登录一次长会话 30 天，进去设置自己的密码）\n· 带扩展面板且已启用的插件在抽屉扩展区显示插件名，点进面板\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"

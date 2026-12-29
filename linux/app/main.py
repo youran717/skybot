@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import types
 import time
 import urllib.parse
 import webbrowser
@@ -39,7 +40,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -104,7 +105,8 @@ def default_config():
         "settings": {
             "theme": "light", "themeMode": "light", "language": "zh", "accent": "#2f8cff", "fontSize": "standard",
             "port": DEFAULT_PORT, "lan": False,
-            "adminPassHash": "", "adminSalt": "",
+            "adminUser": "skybot", "adminPassHash": "", "adminSalt": "",
+            "mustChangePassword": False,
             "autostart": False, "openBrowser": False, "proxy": "",
             "pipMirror": "https://pypi.tuna.tsinghua.edu.cn/simple",
             "marketUrl": "", "autoCheckUpdate": True,
@@ -197,11 +199,47 @@ class Core:
         self.plugin_handlers = []  # [{plugin_id, kind, arg, fn, ctx}]
         self.plugin_meta = {}      # id -> 插件元数据（plugin.json/metadata.yaml）+ dir
         self.plugin_instances = {}  # id -> [Star 实例]
-        self.sessions = set()
+        self.sessions = {}  # token -> 过期时间戳（长会话 30 天，落盘）
+        self._sessions_path = os.path.join(data_dir, "sessions.json")
+        try:
+            with open(self._sessions_path, encoding="utf-8") as _f:
+                _saved = json.load(_f)
+            _now = time.time()
+            self.sessions = {k: v for k, v in _saved.items()
+                             if isinstance(v, (int, float)) and v > _now}
+        except Exception:
+            self.sessions = {}
+        self.initial_password = self._ensure_admin_password()
         self._save_timer = None
         self._apply_proxy()
         self.scan_plugins()
         self.load_plugins()
+
+    def _ensure_admin_password(self):
+        """AstrBot 式：固定用户名 skybot；没设密码时生成随机初始密码，
+        终端/日志打印，登录后必须改密。已有密码的老用户不受影响。"""
+        import hashlib as _hl
+        import secrets as _sec
+        settings = self.config.setdefault("settings", {})
+        settings["adminUser"] = "skybot"
+        if settings.get("adminPassHash"):
+            return ""
+        password = _sec.token_urlsafe(9)
+        settings["adminSalt"] = _sec.token_hex(8)
+        settings["adminPassHash"] = _hl.sha256(
+            (settings["adminSalt"] + password).encode()).hexdigest()
+        settings["mustChangePassword"] = True
+        self.save_config()
+        return password
+
+    def save_sessions(self):
+        try:
+            tmp = self._sessions_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.sessions, f)
+            os.replace(tmp, self._sessions_path)
+        except Exception:
+            pass
 
     def _migrate_ports(self):
         """端口统一 7493：旧控制台 7473/6185/6199 -> 7493；
@@ -415,16 +453,138 @@ class Core:
             b += "/v1"
         return b
 
-    def ai_chat(self, provider, model, messages, temperature=0.7):
+    def plugin_tools_openai(self):
+        """插件 @filter.llm_tool / add_llm_tools 注册的工具 -> OpenAI tools。"""
+        tools = []
+        for h in getattr(self, "plugin_handlers", []):
+            if h["kind"] == "llm_tool":
+                tools.append({"type": "function", "function": {
+                    "name": h["arg"], "description": h.get("description", ""),
+                    "parameters": h.get("parameters")
+                    or {"type": "object", "properties": {}}}})
+        for name, t in getattr(self, "plugin_llm_tools", {}).items():
+            tools.append({"type": "function", "function": {
+                "name": name, "description": t.get("description", ""),
+                "parameters": t.get("parameters")
+                or {"type": "object", "properties": {}}}})
+        return tools
+
+    def call_plugin_llm_tool(self, name, args, event=None):
+        for h in getattr(self, "plugin_handlers", []):
+            if h["kind"] == "llm_tool" and h["arg"] == name:
+                replies = self._call_plugin_tool(h, args, event)
+                return "\n".join(replies) or "（工具无返回）"
+        t = getattr(self, "plugin_llm_tools", {}).get(name)
+        if t is not None:
+            fn = t.get("fn")
+            obj = t.get("tool_obj")
+            try:
+                if obj is not None:
+                    out = obj.call(None, **(args or {}))
+                elif fn is not None:
+                    out = fn(event, **(args or {})) if event is not None \
+                        else fn(**(args or {}))
+                else:
+                    return "工具没有可调用实现"
+                if inspect.iscoroutine(out):
+                    out = asyncio.run(out)
+                return "\n".join(pluginapi.result_to_texts(out)) or str(out or "")
+            except Exception as e:
+                return "工具调用失败：" + platforms.cut(repr(e), 200)
+        return "没有这个工具：" + name
+
+    def _call_plugin_tool(self, h, args, event):
+        result_box = {}
+
+        def run():
+            ev = event or pluginapi.Event(
+                {"text": "", "platform": "", "user_id": "", "chat_id": ""},
+                types.SimpleNamespace(id="", name=""))
+            pluginapi.set_current_event(ev, self)
+            try:
+                kwargs = dict(args or {})
+                try:
+                    params = list(inspect.signature(h["fn"]).parameters.values())
+                except (TypeError, ValueError):
+                    params = []
+                names = [p.name for p in params[1:]]
+                call_kwargs = {k: v for k, v in kwargs.items() if k in names}
+                out = h["fn"](ev, **call_kwargs)
+                replies = []
+                if inspect.isasyncgen(out):
+                    async def collect():
+                        async for item in out:
+                            replies.extend(pluginapi.result_to_texts(item))
+                    asyncio.run(collect())
+                elif inspect.iscoroutine(out):
+                    replies.extend(pluginapi.result_to_texts(asyncio.run(out)))
+                elif out is not None:
+                    replies.extend(pluginapi.result_to_texts(out))
+                replies.extend(ev._replies)
+                result_box["replies"] = [r for r in replies if r]
+            except Exception as e:
+                self.log("插件工具 %s 出错：%s"
+                         % (h["arg"], platforms.cut(repr(e), 200)), "ERROR")
+                result_box["replies"] = ["工具调用失败：" + platforms.cut(e, 120)]
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(30)
+        return result_box.get("replies") or ["工具调用超时"]
+
+    def send_to_umo(self, umo, text):
+        """AstrBot Context.send_message 主动消息：按 unified_msg_origin 找机器人。"""
+        parts = str(umo).split(":", 2)
+        if len(parts) != 3:
+            return False
+        platform, msg_type, chat_id = parts
+        for rt in list(self.runtimes.values()):
+            if rt.platform == platform and rt.connected:
+                return bool(rt.send_text(
+                    chat_id, text, {"group": msg_type == "GroupMessage"}))
+        return False
+
+    def ai_chat(self, provider, model, messages, temperature=0.7, event=None):
         base = self._api_base(provider.get("baseUrl"))
         if not base or not model:
             raise IOError("模型提供商没配好（缺接口地址或模型名）")
         headers = {}
         if provider.get("apiKey"):
             headers["Authorization"] = "Bearer " + provider["apiKey"]
-        resp = platforms.http_json("POST", base + "/chat/completions", {
-            "model": model, "messages": messages,
-            "temperature": temperature}, headers, timeout=120)
+        payload = {"model": model, "messages": messages,
+                   "temperature": temperature}
+        tools = self.plugin_tools_openai()
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        resp = platforms.http_json("POST", base + "/chat/completions",
+                                   payload, headers, timeout=120)
+        # 插件 LLM 工具调用循环（最多 3 轮）
+        for _round in range(3):
+            choice0 = (resp.get("choices") or [{}])[0]
+            msg0 = choice0.get("message") or {}
+            calls = msg0.get("tool_calls") or []
+            if not calls:
+                break
+            messages = list(messages) + [msg0]
+            for call in calls:
+                fn = call.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                self.log("插件 LLM 工具已调用：%s" % fn.get("name", ""))
+                result = self.call_plugin_llm_tool(
+                    fn.get("name", ""), args, event)
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id", ""),
+                                 "content": result})
+            payload = {"model": model, "messages": messages,
+                       "temperature": temperature}
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            resp = platforms.http_json("POST", base + "/chat/completions",
+                                       payload, headers, timeout=120)
         choice = (resp.get("choices") or [{}])[0]
         text = ((choice.get("message") or {}).get("content") or "").strip()
         usage = resp.get("usage") or {}
@@ -749,7 +909,9 @@ class Core:
         for h in self.plugin_handlers:
             kind, arg = h["kind"], h.get("arg", "")
             if kind in ("llm_request", "llm_response", "decorating_result",
-                        "astrbot_loaded"):
+                        "astrbot_loaded", "llm_tool", "waiting_llm_request",
+                        "agent_begin", "agent_done", "using_llm_tool",
+                        "llm_tool_respond", "after_message_sent"):
                 continue
             if not self._handler_scope_ok(h, event):
                 continue
@@ -1045,7 +1207,8 @@ class Core:
                 continue
             try:
                 answer = self.ai_chat(p, model, messages,
-                                      float(persona.get("temperature", 0.7)))
+                                      float(persona.get("temperature", 0.7)),
+                                      event=event)
                 break
             except Exception as e:
                 errors.append("%s：%s" % (p.get("name"), platforms.cut(e, 100)))
@@ -1151,28 +1314,41 @@ class Core:
             self.log("未来任务「%s」失败：%s" % (task.get("name"), platforms.cut(e)), "ERROR")
 
     # ---------------- pip ----------------
-    def pip_run(self, args, timeout=300):
+    def _pip_exec(self, cmd, env, timeout, on_line=None):
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True,
+                                env=env, bufsize=1)
+        lines = []
+        try:
+            for line in proc.stdout:
+                line = line.rstrip("\n")
+                lines.append(line)
+                if on_line:
+                    on_line(line)
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+        return proc.returncode, "\n".join(lines)
+
+    def pip_run(self, args, timeout=300, on_line=None):
         # Linux / Termux 用系统 Python 自带的 pip；缺 pip 时先 ensurepip 补一次
         env = dict(os.environ)
         env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
-        proc = subprocess.run([sys.executable, "-m", "pip"] + args,
-                              capture_output=True, text=True,
-                              timeout=timeout, env=env)
-        out = (proc.stdout or "") + (proc.stderr or "")
-        if proc.returncode != 0 and "No module named pip" in out:
+        code, out = self._pip_exec([sys.executable, "-m", "pip"] + args,
+                                   env, timeout, on_line)
+        if code != 0 and "No module named pip" in out:
             boot = subprocess.run([sys.executable, "-m", "ensurepip",
                                    "--upgrade"], capture_output=True,
                                   text=True, timeout=timeout, env=env)
             if boot.returncode == 0:
-                proc = subprocess.run([sys.executable, "-m", "pip"] + args,
-                                      capture_output=True, text=True,
-                                      timeout=timeout, env=env)
-                out = (proc.stdout or "") + (proc.stderr or "")
+                code, out = self._pip_exec(
+                    [sys.executable, "-m", "pip"] + args, env, timeout, on_line)
             else:
                 out += ("\n（中文提示：系统 Python 没有 pip。Termux 先运行 "
                         "pkg install python-pip；Debian/Ubuntu 先运行 "
                         "sudo apt install python3-pip，再重试）")
-        return proc.returncode, out
+        return code, out
 
     def pip_list(self):
         out = []
@@ -1545,13 +1721,13 @@ button{width:100%;margin-top:14px;padding:11px;border:none;border-radius:11px;co
 background:linear-gradient(90deg,#2f8cff,#57b6ff);font-weight:600;cursor:pointer}
 #err{color:#ef5b6b;font-size:13px;margin-top:10px}</style></head><body>
 <div class="card"><h1>SkyBOT 控制台</h1><p style="color:#6b87a3;font-size:13px">
-局域网访问需要管理员密码</p><input id="pw" type="password" placeholder="管理员密码"
+用户名固定 skybot，初始密码看终端日志，登录后请改密码</p><input id="user" placeholder="用户名" value="skybot" style="margin-bottom:10px"><input id="pw" type="password" placeholder="密码"
 onkeydown="if(event.key==='Enter')go()"><button onclick="go()">登录</button>
 <div id="err"></div></div><script>
 async function go(){const r=await fetch('/api/login',{method:'POST',
 headers:{'Content-Type':'application/json','X-Skybot':'1'},
-body:JSON.stringify({password:document.getElementById('pw').value})});
-if(r.ok)location.reload();else document.getElementById('err').textContent='密码不对';}
+body:JSON.stringify({username:document.getElementById('user').value,password:document.getElementById('pw').value})});
+if(r.ok)location.reload();else document.getElementById('err').textContent='用户名或密码不对';}
 </script></body></html>"""
 
 
@@ -1592,6 +1768,13 @@ def main():
     url = "http://127.0.0.1:%d/" % real_port
     print_banner(url, data_dir)
     core.log("SkyBOT %s console started: %s (data directory %s)" % (VERSION, url, data_dir))
+    if core.initial_password:
+        print("=" * 56, flush=True)
+        print("SkyBOT 初始登录账号（首次登录后请改密码）", flush=True)
+        print("  用户名: skybot", flush=True)
+        print("  初始密码: " + core.initial_password, flush=True)
+        print("=" * 56, flush=True)
+        core.log("初始登录账号 skybot，初始密码见终端（首次登录后请改密码）")
     threading.Thread(target=core.scheduler_loop, daemon=True).start()
     # 跟 AstrBot 一样：终端启动后全部启动，网页不再单独启停全局
     core.start_all()

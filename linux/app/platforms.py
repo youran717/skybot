@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-UA = "SkyBot/0.5.5 (Linux)"
+UA = "SkyBot/0.5.6 (Linux)"
 PROXY = ""  # 由主程序按设置写入，如 http://127.0.0.1:7890
 
 
@@ -54,6 +54,26 @@ def http_req(method, url, body=None, headers=None, timeout=20):
     try:
         with _opener().open(req, timeout=timeout) as r:
             return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read() if e.fp else b""
+
+
+def http_download(url, timeout=90, on_progress=None):
+    """流式下载，返回 (status, bytes)；on_progress(已下字节, 总字节或0) 实时回调。"""
+    req = urllib.request.Request(url, headers={"User-Agent": UA}, method="GET")
+    try:
+        with _opener().open(req, timeout=timeout) as r:
+            total = int(r.headers.get("Content-Length") or 0)
+            chunks, got = [], 0
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                got += len(chunk)
+                if on_progress:
+                    on_progress(got, total)
+            return r.status, b"".join(chunks)
     except urllib.error.HTTPError as e:
         return e.code, e.read() if e.fp else b""
 
@@ -993,7 +1013,7 @@ class DiscordBot(BaseBot):
     def _api(self, method, path, body=None):
         return http_json(method, "https://discord.com/api/v10" + path, body, {
             "Authorization": "Bot " + self.token,
-            "User-Agent": "DiscordBot (SkyBot, 0.5.5)"}, 15)
+            "User-Agent": "DiscordBot (SkyBot, 0.5.6)"}, 15)
 
     def invite_url(self):
         if not self.bot_id:

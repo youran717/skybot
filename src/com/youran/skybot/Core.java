@@ -2112,20 +2112,27 @@ public class Core {
             if(pp!=0) body.put("presence_penalty",pp);}catch(Exception ignored){}
         body.put("max_tokens",ji(ctx.config,"aiMaxTokens",1024));
         boolean useMcp=cfgB("mcpAiTools",false)&&mcp.configured();
+        JSONArray allTools=new JSONArray();
         if(useMcp){
             try{
                 JSONArray tools=mcp.openAiTools();
-                if(tools.length()>0){ body.put("tools",tools); body.put("tool_choice","auto"); }
-                else useMcp=false;
-            }catch(Exception e){ log("MCP 工具列表获取失败，本轮不用工具："+e.getMessage()); useMcp=false; }
+                for(int i=0;i<tools.length();i++) allTools.put(tools.opt(i));
+            }catch(Exception e){ log("MCP 工具列表获取失败，本轮不用 MCP 工具："+e.getMessage()); useMcp=false; }
         }
+        // AstrBot 插件 @filter.llm_tool 注册的工具默认可用
+        try{
+            JSONArray pluginTools=pluginManager.openAiLlmTools();
+            for(int i=0;i<pluginTools.length();i++) allTools.put(pluginTools.opt(i));
+        }catch(Exception ignored){}
+        boolean useTools=allTools.length()>0;
+        if(useTools){ body.put("tools",allTools); body.put("tool_choice","auto"); }
         Map<String,String> headers=new HashMap<String,String>();
         if(key.length()>0){ headers.put("Authorization","Bearer "+key); headers.put("x-api-key",key); }
         String resp=httpPostJson(url,body.toString(),headers,ji(ctx.config,"aiTimeout",60)*1000);
         JSONObject root=new JSONObject(resp);
         JSONObject firstMsg=root.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
         JSONArray toolCalls=firstMsg.optJSONArray("tool_calls");
-        if(useMcp&&toolCalls!=null&&toolCalls.length()>0){
+        if(useTools&&toolCalls!=null&&toolCalls.length()>0){
             msgs.put(firstMsg);
             for(int i=0;i<toolCalls.length();i++){
                 JSONObject tc=toolCalls.optJSONObject(i); if(tc==null) continue;
@@ -2135,7 +2142,27 @@ public class Core {
                 try{ String aj=fn==null?"":fn.optString("arguments","");
                     if(aj.trim().length()>0) args=new JSONObject(aj); }catch(Exception ignored){}
                 String result;
-                try{ result=mcp.callTool(name,args); log("MCP 工具已调用："+name); }
+                boolean isPluginTool=false;
+                for(int ti=0;ti<allTools.length();ti++){
+                    JSONObject tf=allTools.optJSONObject(ti);
+                    JSONObject tfn=tf==null?null:tf.optJSONObject("function");
+                    if(tfn!=null&&name.equals(tfn.optString("name"))
+                            &&!useMcp) isPluginTool=true;
+                }
+                // 插件工具与 MCP 同名时优先插件（AstrBot 插件预期）
+                try{
+                    JSONArray pt=pluginManager.openAiLlmTools();
+                    for(int ti=0;ti<pt.length();ti++){
+                        JSONObject tf=pt.optJSONObject(ti);
+                        JSONObject tfn=tf==null?null:tf.optJSONObject("function");
+                        if(tfn!=null&&name.equals(tfn.optString("name")))
+                            isPluginTool=true;
+                    }
+                }catch(Exception ignored){}
+                try{
+                    if(isPluginTool){ result=pluginManager.callLlmTool(name,args); log("插件 LLM 工具已调用："+name); }
+                    else { result=mcp.callTool(name,args); log("MCP 工具已调用："+name); }
+                }
                 catch(Exception e){ result="工具调用失败："+e.getMessage(); }
                 JSONObject tm=new JSONObject();
                 tm.put("role","tool"); tm.put("tool_call_id",tc.optString("id",""));
@@ -2280,7 +2307,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.5");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2289,7 +2316,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.5");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2538,7 +2565,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，应用内下载带进度，下载完弹系统安装） ----------
-    public static final String APP_VERSION="0.5.5";
+    public static final String APP_VERSION="0.5.6";
     public static final String UPDATE_REPO="youran717/skybot";
     /** 内存/存储统一 GB 一位小数（与 Windows/Linux 口径一致）。 */
     public static String fmtGB(long bytes){

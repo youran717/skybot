@@ -113,6 +113,7 @@ public class PluginManager {
     private OutputStreamWriter hostIn;
     private final LinkedBlockingQueue<JSONObject> hostResults =
         new LinkedBlockingQueue<JSONObject>();
+    volatile JSONArray hostLlmTools = new JSONArray();
     private volatile boolean hostDirty = true;
     private volatile String hostError = "";
     private final Set<String> hostLoadedIds =
@@ -974,6 +975,10 @@ public class PluginManager {
                 + "插件暂时不可用（日志里有 [Python] 开头的详情）");
         }
         hostLoadedIds.clear();
+        JSONArray tools = ready.optJSONArray("llm_tools");
+        hostLlmTools = tools == null ? new JSONArray() : tools;
+        if (hostLlmTools.length() > 0)
+            core.log("插件 LLM 工具已注册：" + hostLlmTools.length() + " 个");
         JSONArray loaded = ready.optJSONArray("loaded");
         if (loaded != null)
             for (int i = 0; i < loaded.length(); i++)
@@ -1154,6 +1159,60 @@ public class PluginManager {
      * 把消息交给 Python 插件。任一插件回复即视为已处理。
      * 插件报错在宿主内隔离；超时杀进程，下条消息自动重启。
      */
+    /** 插件 @filter.llm_tool 注册的工具（OpenAI tools 格式）。 */
+    public synchronized JSONArray openAiLlmTools() {
+        JSONArray out = new JSONArray();
+        if (enabledPlugins().isEmpty()) return out;
+        try {
+            ensureHost();
+        } catch (Exception e) {
+            return out;
+        }
+        for (int i = 0; i < hostLlmTools.length(); i++) {
+            JSONObject t = hostLlmTools.optJSONObject(i);
+            if (t == null) continue;
+            try {
+                JSONObject fn = new JSONObject();
+                fn.put("name", t.optString("name"));
+                fn.put("description", t.optString("description"));
+                JSONObject params = t.optJSONObject("parameters");
+                fn.put("parameters", params == null
+                        ? new JSONObject("{\"type\":\"object\",\"properties\":{}}")
+                        : params);
+                JSONObject tool = new JSONObject();
+                tool.put("type", "function");
+                tool.put("function", fn);
+                out.put(tool);
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public synchronized String callLlmTool(String name, JSONObject args) {
+        try {
+            ensureHost();
+            JSONObject msg = new JSONObject();
+            msg.put("type", "llm_tool_call");
+            msg.put("id", ++msgSeq);
+            msg.put("name", name);
+            msg.put("args", args == null ? new JSONObject() : args);
+            msg.put("event", new JSONObject());
+            sendHost(msg);
+            long deadline = System.currentTimeMillis() + 30000;
+            while (true) {
+                long wait = deadline - System.currentTimeMillis();
+                if (wait <= 0) break;
+                JSONObject r = hostResults.poll(wait, TimeUnit.MILLISECONDS);
+                if (r == null) break;
+                if ("llm_tool_result".equals(r.optString("type")))
+                    return r.optString("text", "");
+            }
+            return "工具调用超时";
+        } catch (Exception e) {
+            return "工具调用失败：" + e.getMessage();
+        }
+    }
+
     public synchronized String dispatch(MessageEvent event) {
         if (enabledPlugins().isEmpty()) return null;
         try {
@@ -1234,7 +1293,20 @@ public class PluginManager {
      * 仓库没有 Release 安装包时
      * 自动改下 GitHub 源码包（archive zip，AstrBot 插件多是这种）。
      */
+    /** 安装实时进度：阶段 + 百分比 + 日志行（下载/解压/pip 全程）。 */
+    public interface Progress {
+        void update(String stage, int percent, String log);
+    }
+
+    static void prog(Progress p, String stage, int percent, String log) {
+        if (p != null) p.update(stage, percent, log);
+    }
+
     public Staged stageFromUrl(String url) throws Exception {
+        return stageFromUrl(url, null);
+    }
+
+    public Staged stageFromUrl(String url, Progress progress) throws Exception {
         String u = url.trim();
         if (!u.startsWith("https://"))
             throw new IOException("只支持 HTTPS 链接，请检查链接是否以 https:// 开头");
@@ -1290,8 +1362,11 @@ public class PluginManager {
                     String archive = "https://github.com/" + repo[0] + "/" + repo[1]
                         + "/archive/refs/heads/" + b + ".zip";
                     try {
+                        prog(progress, "查找安装包", 3,
+                                "没有 Release 安装包，下载仓库源码包（" + b + "）…");
                         Staged staged = stageDownload(archive, "",
-                            "GitHub " + repo[0] + "/" + repo[1] + " 源码包（" + b + "）");
+                            "GitHub " + repo[0] + "/" + repo[1] + " 源码包（" + b + "）",
+                            progress);
                         staged.warning = stageWarning(staged.info, repoName, "");
                         return staged;
                     } catch (Exception e) {
@@ -1303,7 +1378,7 @@ public class PluginManager {
                     + "）。检查链接是不是插件仓库，或改填 zip 直链");
             }
         }
-        Staged staged = stageDownload(downloadUrl, sha, source);
+        Staged staged = stageDownload(downloadUrl, sha, source, progress);
         staged.warning = stageWarning(staged.info, repoName, packageName);
         return staged;
     }
@@ -1318,11 +1393,17 @@ public class PluginManager {
     }
 
     public Staged stageFromMarket(PluginInfo marketItem) throws Exception {
+        return stageFromMarket(marketItem, null);
+    }
+
+    public Staged stageFromMarket(PluginInfo marketItem, Progress progress)
+            throws Exception {
         if (!marketItem.downloadUrl.startsWith("https://"))
             throw new IOException("市场条目的下载链接不是 HTTPS，已拒绝");
         String source = "插件市场" + (marketItem.repo.length() > 0
             ? "（仓库 " + marketItem.repo + "）" : "");
-        Staged staged = stageDownload(marketItem.downloadUrl, marketItem.sha256, source);
+        Staged staged = stageDownload(marketItem.downloadUrl, marketItem.sha256,
+                source, progress);
         staged.warning = marketItem.warning.length() > 0 ? marketItem.warning
             : namingWarning(staged.info, "", "");
         return staged;
@@ -1363,8 +1444,15 @@ public class PluginManager {
         return installStaged(s);
     }
 
-    Staged stageDownload(String downloadUrl, String expectedSha, String source) throws Exception {
-        byte[] data = httpGetBytes(core.githubMirrorUrl(downloadUrl), 60000);
+    Staged stageDownload(String downloadUrl, String expectedSha, String source)
+            throws Exception {
+        return stageDownload(downloadUrl, expectedSha, source, null);
+    }
+
+    Staged stageDownload(String downloadUrl, String expectedSha, String source,
+                         Progress progress) throws Exception {
+        prog(progress, "下载插件包", 5, "开始下载插件包…");
+        byte[] data = httpGetBytes(core.githubMirrorUrl(downloadUrl), 60000, progress);
         if (data.length > MAX_PLUGIN_BYTES)
             throw new IOException("插件包太大（超过 20MB），已拒绝");
         if (expectedSha != null && expectedSha.length() == 64) {
@@ -1379,6 +1467,12 @@ public class PluginManager {
     }
 
     public synchronized PluginInfo installStaged(Staged s) throws Exception {
+        return installStaged(s, null);
+    }
+
+    public synchronized PluginInfo installStaged(Staged s, final Progress progress)
+            throws Exception {
+        prog(progress, "解压插件包", 58, "开始解压插件包…");
         File dest = new File(pluginDir, s.info.id);
         PluginInfo old = findInstalled(s.info.id);
         deleteRecursive(dest);
@@ -1387,6 +1481,8 @@ public class PluginManager {
         ZipFile zip = new ZipFile(s.tempFile);
         try {
             java.util.Enumeration<? extends ZipEntry> en = zip.entries();
+            int totalEntries = Math.max(1, zip.size());
+            int doneEntries = 0;
             byte[] buf = new byte[16384];
             String prefix = s.info.rootPrefix == null ? "" : s.info.rootPrefix;
             while (en.hasMoreElements()) {
@@ -1415,6 +1511,10 @@ public class PluginManager {
                     fos.write(buf, 0, n);
                 }
                 fos.close();
+                doneEntries++;
+                prog(progress, "解压插件包",
+                        58 + 17 * doneEntries / totalEntries,
+                        "解压 " + doneEntries + "/" + totalEntries + " " + rel);
             }
         } finally {
             zip.close();
@@ -1430,21 +1530,135 @@ public class PluginManager {
         reloadHostAsync();
         core.log("Python插件已安装：" + p.name + " v" + p.version
             + "（来源 " + s.source + "）");
-        if (!p.dependencies.isEmpty()) {
-            final PluginInfo fp = p;
-            new Thread(new Runnable() { public void run() {
-                try {
-                    core.log("正在为插件「" + fp.name + "」安装依赖："
-                        + fp.dependencies);
-                    pipInstall(fp.dependencies, pipIndexUrl(), null);
-                    core.log("插件「" + fp.name + "」依赖安装完成");
-                } catch (Exception e) {
-                    core.log("插件「" + fp.name + "」依赖安装失败：" + e.getMessage()
-                        + "（可在插件页 pip 库里手动装）");
-                }
-            }}).start();
+        // 依赖逐个自动下载：无轮子/重编译库跳过降级，没声明的常用库扫 import 补
+        java.util.List<String> allDeps = new ArrayList<String>(p.dependencies);
+        for (String extra : scanMissingImports(dest, allDeps)) {
+            allDeps.add(extra);
+            prog(progress, "依赖检查", 79,
+                    "扫到插件用到但没声明的库，自动补装：" + extra);
         }
+        if (!allDeps.isEmpty() && progress != null) {
+            installDepsDegrade(p, allDeps, progress);
+        } else if (!allDeps.isEmpty()) {
+            final PluginInfo fp = p;
+            final java.util.List<String> fdeps = allDeps;
+            new Thread(new Runnable() { public void run() {
+                installDepsDegrade(fp, fdeps, null);
+            }}).start();
+        } else {
+            prog(progress, "依赖检查", 92, "没有需要 pip 安装的依赖");
+        }
+        prog(progress, "加载插件", 100, "安装完成");
         return p;
+    }
+
+
+    static final java.util.Set<String> HEAVY_DEPS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("faiss-cpu", "faiss", "faiss-gpu", "torch",
+                    "tensorflow", "jax", "cupy", "paddle", "onnxruntime-gpu",
+                    "numpy", "pandas", "pillow", "lxml", "opencv-python",
+                    "opencv-python-headless"));
+    static final java.util.Map<String, String> IMPORT_PKG =
+            new java.util.HashMap<String, String>();
+    static {
+        IMPORT_PKG.put("mcp", "mcp");
+        IMPORT_PKG.put("yaml", "pyyaml");
+        IMPORT_PKG.put("bs4", "beautifulsoup4");
+        IMPORT_PKG.put("Crypto", "pycryptodome");
+        IMPORT_PKG.put("httpx", "httpx");
+        IMPORT_PKG.put("aiohttp", "aiohttp");
+        IMPORT_PKG.put("requests", "requests");
+        IMPORT_PKG.put("openai", "openai");
+        IMPORT_PKG.put("pydantic", "pydantic");
+        IMPORT_PKG.put("fastapi", "fastapi");
+        IMPORT_PKG.put("websockets", "websockets");
+        IMPORT_PKG.put("dotenv", "python-dotenv");
+        IMPORT_PKG.put("schedule", "schedule");
+        IMPORT_PKG.put("dateutil", "python-dateutil");
+        IMPORT_PKG.put("qrcode", "qrcode");
+        IMPORT_PKG.put("jieba", "jieba");
+    }
+
+    /** 扫插件源码 import，常用库没声明也自动补装。 */
+    java.util.List<String> scanMissingImports(File dir,
+            java.util.List<String> declared) {
+        java.util.Set<String> found = new java.util.TreeSet<String>();
+        scanPyImports(dir, found);
+        java.util.Set<String> declaredNames = new java.util.HashSet<String>();
+        for (String d : declared)
+            declaredNames.add(d.split("[<>=!~\\[ ]")[0].trim().toLowerCase());
+        java.util.List<String> out = new ArrayList<String>();
+        for (String pkg : found)
+            if (!declaredNames.contains(pkg.toLowerCase())) out.add(pkg);
+        return out;
+    }
+
+    void scanPyImports(File dir, java.util.Set<String> found) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                if (!"pages".equals(f.getName())) scanPyImports(f, found);
+                continue;
+            }
+            if (!f.getName().endsWith(".py")) continue;
+            try {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                java.io.FileInputStream fis = new java.io.FileInputStream(f);
+                byte[] buf = new byte[8192]; int n;
+                while ((n = fis.read(buf)) != -1) bos.write(buf, 0, n);
+                fis.close();
+                String text = new String(bos.toByteArray(), "UTF-8");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                        "(?m)^\\s*(?:from|import)\\s+([A-Za-z_][A-Za-z0-9_]*)")
+                        .matcher(text);
+                while (m.find()) {
+                    String pkg = IMPORT_PKG.get(m.group(1));
+                    if (pkg != null) found.add(pkg);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    /** 逐个装依赖：重编译/无轮子跳过降级，失败不拦插件启用。 */
+    void installDepsDegrade(PluginInfo p, java.util.List<String> deps,
+            final Progress progress) {
+        int installed = 0, skipped = 0;
+        for (int i = 0; i < deps.size(); i++) {
+            String dep = deps.get(i);
+            int pct = 78 + 16 * i / Math.max(deps.size(), 1);
+            String name = dep.split("[<>=!~\\[ ]")[0].trim().toLowerCase();
+            if (HEAVY_DEPS.contains(name)) {
+                skipped++;
+                String msg = "跳过 " + dep + "：安卓上没有可用轮子/需本地编译，"
+                        + "已降级（faiss 等有内置纯 Python 替身）";
+                prog(progress, "pip 安装依赖", pct, msg);
+                core.log("插件「" + p.name + "」" + msg);
+                continue;
+            }
+            prog(progress, "pip 安装依赖", pct,
+                    "下载依赖 " + (i + 1) + "/" + deps.size() + "：" + dep);
+            try {
+                final int fpct = pct;
+                pipInstall(java.util.Collections.singletonList(dep),
+                        pipIndexUrl(), new PipLog() {
+                    public void line(String s) {
+                        prog(progress, "pip 安装依赖", fpct, s);
+                    }
+                });
+                installed++;
+            } catch (Exception e) {
+                skipped++;
+                String msg = "依赖 " + dep + " 没装上，已跳过降级（插件照常启用）："
+                        + e.getMessage();
+                prog(progress, "pip 安装依赖", pct, msg);
+                core.log("插件「" + p.name + "」" + msg);
+            }
+        }
+        prog(progress, "pip 安装依赖", 94,
+                "依赖处理完：装上 " + installed + " 个，跳过 " + skipped + " 个");
+        core.log("插件「" + p.name + "」依赖处理完：装上 " + installed
+                + " 个，跳过 " + skipped + " 个");
     }
 
     public void discardStaged(Staged s) {
@@ -1667,6 +1881,11 @@ public class PluginManager {
 
     // ---------------- HTTP（只走 HTTPS，手动跟随重定向） ----------------
     byte[] httpGetBytes(String url, int timeoutMs) throws Exception {
+        return httpGetBytes(url, timeoutMs, null);
+    }
+
+    byte[] httpGetBytes(String url, int timeoutMs, Progress progress)
+            throws Exception {
         String current = url;
         for (int hop = 0; hop < 6; hop++) {
             if (!current.startsWith("https://"))
@@ -1675,7 +1894,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.5");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.6");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {
@@ -1690,10 +1909,28 @@ public class PluginManager {
                 throw new IOException("下载失败 HTTP " + code + "，请检查链接");
             }
             InputStream in = c.getInputStream();
+            long totalBytes = c.getContentLength();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[16384]; int n;
+            int lastPct = -1;
             while ((n = in.read(buf)) != -1) {
                 bos.write(buf, 0, n);
+                if (progress != null) {
+                    int pct = totalBytes > 0
+                            ? 5 + (int) (50 * bos.size() / totalBytes) : 20;
+                    if (pct != lastPct) {
+                        lastPct = pct;
+                        prog(progress, "下载插件包", pct,
+                                totalBytes > 0
+                                ? String.format(java.util.Locale.US,
+                                        "下载 %.1f / %.1f MB",
+                                        bos.size() / 1048576.0,
+                                        totalBytes / 1048576.0)
+                                : String.format(java.util.Locale.US,
+                                        "已下载 %.1f MB",
+                                        bos.size() / 1048576.0));
+                    }
+                }
                 if (bos.size() > MAX_PLUGIN_BYTES + 1024 * 1024) {
                     c.disconnect();
                     throw new IOException("下载文件太大，已停止");

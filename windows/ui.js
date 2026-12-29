@@ -73,7 +73,7 @@ function fmtUptime(sec){
   if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分 '+(sec%60)+' 秒';
   return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分 '+(sec%60)+' 秒';
 }
-/* 0.5.5 运行时间每秒跳：以服务端 uptimeSec 为基准本地递增，不等 5 秒刷新 */
+/* 0.5.6 运行时间每秒跳：以服务端 uptimeSec 为基准本地递增，不等 5 秒刷新 */
 let uptimeBase=null,uptimeBaseAt=0;
 function tickUptime(){
   const el=document.getElementById('runSub');if(!el||!S)return;
@@ -389,7 +389,14 @@ document.getElementById('plugTabs').addEventListener('click',e=>{
   if(plugTab==='market')loadMarket();
 });
 const PLUG_COLORS=['#2f8cff','#f5a623','#7c6cf0','#17b8a6','#ef5b6b','#22b573'];
+function renderDrawerPanels(){
+  const box=document.getElementById('drawerPanels');
+  if(!box||!S)return;
+  const panels=(S.plugins||[]).filter(p=>p.enabled&&p.hasPages);
+  box.innerHTML=panels.map(p=>`<button class="nav-item" onclick="closeDrawer();openPluginPanel('${p.id}')"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg><span>${esc(p.displayName||p.name)}</span></button>`).join('');
+}
 function renderPlugins(){
+  renderDrawerPanels();
   document.getElementById('plugGrid').innerHTML=S.plugins.length?S.plugins.map((p,i)=>`
     <div class="card bot-card"><div class="bot-head">
       <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
@@ -516,10 +523,45 @@ function fileToBase64(file){return new Promise((res,rej)=>{
   const r=new FileReader();
   r.onload=()=>res(r.result.split(',')[1]);
   r.onerror=rej;r.readAsDataURL(file);});}
+
+/* 插件安装实时进度：下载/解压/pip 依赖全程进度条 + 日志流 */
+async function runInstallJob(path,body,title){
+  openModal(title,`
+    <div id="instStage" style="font-weight:600;margin-bottom:8px">准备中…</div>
+    <div class="progress"><i id="instBar" style="width:0%"></i></div>
+    <div id="instPct" class="hint" style="margin:6px 0">0%</div>
+    <pre id="instLog" style="max-height:240px;overflow:auto;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all;margin:0"></pre>`,
+    `<button class="btn ghost" id="instClose" onclick="closeModal()" disabled>安装中…</button>`);
+  const r=await api(path,Object.assign({},body,{async:true}));
+  let seen=0;
+  while(true){
+    await new Promise(res=>setTimeout(res,400));
+    const j=await api('/api/plugins/install-progress?id='+encodeURIComponent(r.jobId));
+    const bar=document.getElementById('instBar');if(!bar)throw new Error('已关闭进度窗口，安装仍在后台进行');
+    bar.style.width=j.percent+'%';
+    document.getElementById('instStage').textContent=j.stage;
+    document.getElementById('instPct').textContent=j.percent+'%';
+    const logEl=document.getElementById('instLog');
+    if(j.logs.length>seen){
+      logEl.textContent+=j.logs.slice(seen).join('\n')+'\n';
+      seen=j.logs.length;logEl.scrollTop=logEl.scrollHeight;
+    }
+    if(j.status==='done'){
+      const c=document.getElementById('instClose');
+      c.disabled=false;c.textContent='完成';
+      return j.result;
+    }
+    if(j.status==='error'){
+      const c=document.getElementById('instClose');
+      c.disabled=false;c.textContent='关闭';
+      throw new Error(j.error||'安装失败');
+    }
+  }
+}
 async function installPluginFile(input){
   const f=input.files[0];if(!f)return;
-  toast('正在安装插件…');
-  try{const r=await api('/api/plugins/install-zip',{dataBase64:await fileToBase64(f)});
+  try{const r=await runInstallJob('/api/plugins/install-zip',
+      {dataBase64:await fileToBase64(f)},'安装插件');
     toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));
   }catch(e){toast('安装失败：'+e.message);}
   input.value='';refresh();
@@ -534,9 +576,8 @@ function openPluginModal(){
 }
 async function installPluginGithub(){
   const repo=document.getElementById('plugRepo').value.trim();if(!repo)return;
-  toast('正在下载插件…');
-  try{const r=await api('/api/plugins/install-link',{repo});
-    closeModal();toast('插件「'+r.name+'」已导入'+(r.note?'（'+r.note+'）':''));
+  try{const r=await runInstallJob('/api/plugins/install-link',{repo},'下载并导入插件');
+    toast('插件「'+r.name+'」已导入'+(r.note?'（'+r.note+'）':''));
   }catch(e){toast('导入失败：'+e.message);}
   refresh();
 }
@@ -603,19 +644,29 @@ async function loadMarket(){
         <div class="market-meta">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
         <p class="market-desc">${esc(p.description||'')}</p>
         <div class="market-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
-        <button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button></div></div>`).join('')
+        ${isMarketInstalled(p)?'<button class="btn sm" disabled style="opacity:.55;cursor:not-allowed">已安装</button>':`<button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button>`}</div></div>`).join('')
       ||'<p class="muted">'+(q?'没搜到匹配的插件，换个关键词试试。'
         :(marketSource==='astrbot'?'AstrBot 市场暂时没有插件条目。'
           :'市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）'))+'</p>';
   }catch(e){note.textContent='市场加载失败：'+e.message;}
 }
+function isMarketInstalled(p){
+  if(!S||!S.plugins)return false;
+  const pid=String(p.id||p.name||'').toLowerCase();
+  const repo=String(p.repo||p.downloadUrl||'').toLowerCase();
+  return S.plugins.some(x=>{
+    const xid=String(x.id||'').toLowerCase();
+    const xname=String(x.name||'').toLowerCase();
+    return (pid&&(xid===pid||xname===pid||xid.endsWith(pid)||pid.endsWith(xid)))
+      ||(repo&&xid&&repo.includes(xid));
+  });
+}
 async function installMarket(link){
   if(!link){toast('这个插件没给仓库或下载地址');return;}
-  toast('正在安装…');
-  try{const r=await api('/api/plugins/install-link',{repo:link});
+  try{const r=await runInstallJob('/api/plugins/install-link',{repo:link},'安装插件');
     toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));}
   catch(e){toast('安装失败：'+e.message);}
-  refresh();
+  await refresh();loadMarket();
 }
 async function loadPips(){
   try{const r=await api('/api/pip/list');renderPips(r.packages);}catch(e){}
@@ -1553,6 +1604,14 @@ async function doChangePassword(){
 /* ---------- 启动 ---------- */
 (async function init(){
   await refresh();
+  if(S&&S.config.settings.mustChangePassword){
+    openModal('请设置新密码',
+      '<p class="muted small">你用的是终端日志里的初始密码（用户名 skybot）。'
+      +'设置自己的密码后才能继续使用，登录会话保留 30 天。</p>'
+      +'<input id="optPw1" type="password" placeholder="新密码（至少 8 位）" style="width:100%;margin-top:10px">'
+      +'<input id="optPw2" type="password" placeholder="再输一次" style="width:100%;margin-top:10px">',
+      '<button class="btn" onclick="doChangePassword()">保存新密码</button>');
+  }
   if(S&&S.config.settings.theme)setTheme(S.config.settings.theme,false);
   if(S)applyLanguage(S.config.settings.language||'zh');
   if(S&&S.config.settings.pipMirror)

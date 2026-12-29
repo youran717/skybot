@@ -146,7 +146,7 @@ check("横幅 SKYBOT 大字", len(sky_main.WORD_ASCII) == 5
       and "____" in sky_main.WORD_ASCII[0])
 banner_text = "\n".join(sky_main.CLOUD_ASCII + sky_main.WORD_ASCII)
 check("横幅无中文", not any("一" <= c <= "鿿" for c in banner_text))
-check("版本 0.5.5", sky_main.VERSION == "0.5.5")
+check("版本 0.5.6", sky_main.VERSION == "0.5.6")
 check("默认端口 7493", sky_main.DEFAULT_PORT == 7493)
 
 # ---------- GB 字段 ----------
@@ -189,6 +189,14 @@ api = Api(core, "<html></html>")
 class FakeHandler:
     client_address = ("127.0.0.1", 12345)
     headers = {"X-Skybot": "1"}
+
+
+# 0.5.6 AstrBot 式登录：固定 skybot + 初始密码，长会话
+_token = api.login("skybot", core.initial_password)
+check("初始密码登录", bool(_token))
+check("错用户名拒绝", api.login("admin", core.initial_password) is None)
+FakeHandler.headers = {"X-Skybot": "1",
+                       "Cookie": "skybot_session=" + _token}
 
 
 handler = FakeHandler()

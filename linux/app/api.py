@@ -230,6 +230,8 @@ class Api:
         self.core = core
         self.ui_html = ui_html
         self._market_cache = {}  # source -> (ts, result)
+        self._install_jobs = {}
+        self._install_lock = threading.Lock()
         self._update_lock = threading.Lock()
         self._update = {"status": "idle", "downloaded": 0, "total": 0,
                         "percent": 0, "speedMBps": 0, "file": "",
@@ -238,22 +240,26 @@ class Api:
 
     # ---------- 鉴权 ----------
     def need_login(self, handler):
+        # AstrBot 式：控制台一律先登录（固定用户名 skybot），长会话 30 天
         s = self.core.config["settings"]
-        if not s.get("lan") or not s.get("adminPassHash"):
-            return False
-        ip = handler.client_address[0]
-        if ip in ("127.0.0.1", "::1"):
+        if not s.get("adminPassHash"):
             return False
         cookie = handler.headers.get("Cookie", "")
         m = re.search(r"skybot_session=([A-Za-z0-9_-]+)", cookie)
-        return not (m and m.group(1) in self.core.sessions)
+        if not m:
+            return True
+        expiry = self.core.sessions.get(m.group(1), 0)
+        return not (isinstance(expiry, (int, float)) and expiry > time.time())
 
-    def login(self, password):
+    def login(self, username, password):
         s = self.core.config["settings"]
+        if (username or "").strip() != "skybot":
+            return None
         h = hashlib.sha256((s.get("adminSalt", "") + password).encode()).hexdigest()
         if s.get("adminPassHash") and secrets.compare_digest(h, s["adminPassHash"]):
-            token = secrets.token_urlsafe(24)
-            self.core.sessions.add(token)
+            token = secrets.token_urlsafe(32)
+            self.core.sessions[token] = time.time() + 30 * 24 * 3600
+            self.core.save_sessions()
             return token
         return None
 
@@ -263,11 +269,25 @@ class Api:
         if path == "/api/ping":
             return 200, {"app": "skybot", "version": VERSION}
         if path == "/api/login" and method == "POST":
-            token = self.login(body.get("password", ""))
+            token = self.login(body.get("username", "skybot"),
+                               body.get("password", ""))
             if token:
-                return 200, {"ok": True}, {"Set-Cookie":
-                                           "skybot_session=%s; Path=/; HttpOnly" % token}
-            return 401, {"error": "密码不对"}
+                return 200, {"ok": True,
+                             "mustChangePassword": bool(
+                                 core.config["settings"].get(
+                                     "mustChangePassword"))}, {
+                    "Set-Cookie": "skybot_session=%s; Path=/; HttpOnly; "
+                                  "Max-Age=2592000; SameSite=Lax" % token}
+            return 401, {"error": "用户名或密码不对（用户名固定 skybot，"
+                                  "初始密码看终端日志）"}
+        if path == "/api/logout" and method == "POST":
+            cookie = handler.headers.get("Cookie", "")
+            m = re.search(r"skybot_session=([A-Za-z0-9_-]+)", cookie)
+            if m:
+                core.sessions.pop(m.group(1), None)
+                core.save_sessions()
+            return 200, {"ok": True}, {
+                "Set-Cookie": "skybot_session=; Path=/; HttpOnly; Max-Age=0"}
         if self.need_login(handler):
             return 401, {"error": "需要管理员密码登录", "needLogin": True}
         if method == "POST" and handler.headers.get("X-Skybot") != "1":
@@ -662,12 +682,28 @@ class Api:
                 return 200, {"ok": True}
             if path == "/api/plugins/install-zip" and method == "POST":
                 data = base64.b64decode(body.get("dataBase64", ""))
+                if body.get("async"):
+                    job_id = self._job_start(
+                        "本地插件包",
+                        lambda prog: self._install_plugin_zip(data, prog))
+                    return 200, {"ok": True, "jobId": job_id}
                 return 200, self._install_plugin_zip(data)
             if path in ("/api/plugins/install-github", "/api/plugins/install-link") \
                     and method == "POST":
                 # 市场安装和填链接导入共用这条路：仓库地址或 zip 链接
-                return 200, self._install_plugin_link(
-                    body.get("repo") or body.get("url") or body.get("link") or "")
+                link = body.get("repo") or body.get("url") or body.get("link") or ""
+                if body.get("async"):
+                    job_id = self._job_start(
+                        "插件下载安装",
+                        lambda prog: self._install_plugin_link(link, prog))
+                    return 200, {"ok": True, "jobId": job_id}
+                return 200, self._install_plugin_link(link)
+            if path == "/api/plugins/install-progress":
+                job = self._install_jobs.get(query.get("id", [""])[0])
+                if not job:
+                    return 404, {"error": "安装任务不存在（可能已过期）"}
+                with self._install_lock:
+                    return 200, dict(job, logs=list(job["logs"]))
             if path == "/api/plugins/market":
                 source = (query.get("source", ["skybot"])[0] or "skybot").lower()
                 q = (query.get("q", [""])[0] or "").strip()
@@ -877,9 +913,8 @@ class Api:
                     s["adminSalt"] = secrets.token_hex(8)
                     s["adminPassHash"] = hashlib.sha256(
                         (s["adminSalt"] + incoming["adminPassword"]).encode()).hexdigest()
-                if incoming.get("clearAdminPassword"):
-                    s["adminPassHash"] = ""
-                    s["adminSalt"] = ""
+                    s["mustChangePassword"] = False
+                # 不再允许清空密码（AstrBot 式固定登录）；clearAdminPassword 忽略
                 core.save_config()
                 core._apply_proxy()
                 self._apply_autostart(bool(s.get("autostart")))
@@ -1310,7 +1345,48 @@ class Api:
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff"}
 
-    def _install_plugin_zip(self, data):
+
+    # ---------- 插件安装实时进度 ----------
+    def _job_start(self, label, fn):
+        job_id = uid("job_")
+        job = {"id": job_id, "label": label, "status": "running",
+               "stage": "准备中", "percent": 0, "logs": [],
+               "result": None, "error": ""}
+        with self._install_lock:
+            self._install_jobs[job_id] = job
+            # 只留最近 20 个任务
+            while len(self._install_jobs) > 20:
+                self._install_jobs.pop(next(iter(self._install_jobs)))
+
+        def prog(stage, percent, log=None):
+            with self._install_lock:
+                job["stage"] = stage
+                job["percent"] = max(job["percent"],
+                                     min(100, int(percent)))
+                if log:
+                    job["logs"].append(str(log))
+                    del job["logs"][:-300]
+
+        def run():
+            try:
+                result = fn(prog)
+                with self._install_lock:
+                    job["status"] = "done"
+                    job["stage"] = "安装完成"
+                    job["percent"] = 100
+                    job["result"] = result
+                    job["logs"].append("安装完成")
+            except Exception as e:
+                with self._install_lock:
+                    job["status"] = "error"
+                    job["stage"] = "安装失败"
+                    job["error"] = str(e)
+                    job["logs"].append("安装失败：" + str(e))
+
+        threading.Thread(target=run, daemon=True).start()
+        return job_id
+
+    def _install_plugin_zip(self, data, prog=None):
         core = self.core
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             names = [n.replace("\\", "/") for n in z.namelist()]
@@ -1336,10 +1412,15 @@ class Api:
                                                  fallback)
                 display = metadata.get("display_name") or metadata.get("name") or pid
                 version = str(metadata.get("version") or "")
+            if prog:
+                prog("解压插件包", 58, "插件「%s」v%s，开始解压" % (display, version))
             dest = os.path.join(core.plugins_dir, pid)
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
             os.makedirs(dest)
+            files = [n for n in names if n.startswith(prefix)
+                     and not n.endswith("/")]
+            done_files = 0
             for n in names:
                 if not n.startswith(prefix) or n.endswith("/"):
                     continue
@@ -1350,13 +1431,20 @@ class Api:
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, "wb") as f:
                     f.write(z.read(n))
+                done_files += 1
+                if prog and files:
+                    prog("解压插件包",
+                         58 + 17 * done_files // len(files),
+                         "解压 %d/%d %s" % (done_files, len(files), rel))
         core.config["plugins"].setdefault(pid, {"enabled": True, "config": {}})
         core.config["plugins"][pid]["enabled"] = True
         core.save_config()
         core.scan_plugins()
         installed = core.plugin_meta.get(pid) or {}
         deps = list(installed.get("dependencies") or [])
-        dep_note = self._install_plugin_deps(pid, deps)
+        dep_note = self._install_plugin_deps(pid, deps, prog)
+        if prog:
+            prog("加载插件", 96, "正在加载插件…")
         core.load_plugins()
         core.log("插件已安装：%s v%s（%s 格式）" % (display, version, fmt))
         return {"ok": True, "id": pid, "name": display, "format": fmt,
@@ -1365,29 +1453,145 @@ class Api:
                 "requirements": installed.get("requirements") or [],
                 "note": dep_note}
 
-    def _install_plugin_deps(self, pid, deps):
-        """requirements.txt / dependencies 依赖：pip 装到 pylibs，失败只提示不拦安装。"""
+    # 无轮子/重编译库：跳过并降级（faiss 用内置纯 Python 替身）
+    _HEAVY_DEPS = {"faiss-cpu", "faiss", "faiss-gpu", "torch", "tensorflow",
+                   "jax", "cupy", "paddle", "onnxruntime-gpu"}
+    # 插件没写进 requirements 的常用库：扫 import 自动补
+    _IMPORT_PKG = {"mcp": "mcp", "yaml": "pyyaml", "PIL": "pillow",
+                   "bs4": "beautifulsoup4", "Crypto": "pycryptodome",
+                   "httpx": "httpx", "aiohttp": "aiohttp",
+                   "requests": "requests", "openai": "openai",
+                   "pydantic": "pydantic", "fastapi": "fastapi",
+                   "uvicorn": "uvicorn", "websockets": "websockets",
+                   "dotenv": "python-dotenv", "schedule": "schedule",
+                   "dateutil": "python-dateutil", "lxml": "lxml",
+                   "qrcode": "qrcode", "numpy": "numpy",
+                   "pandas": "pandas", "jieba": "jieba",
+                   "playwright": "playwright", "selenium": "selenium"}
+
+    def _scan_missing_imports(self, pid, declared):
+        """扫插件源码 import，常用库没声明也自动补装。"""
+        import ast as _ast
+        core = self.core
+        pdir = os.path.join(core.plugins_dir, pid)
+        found = set()
+        for base, _dirs, files in os.walk(pdir):
+            if "pages" in base:
+                continue
+            for fn in files:
+                if not fn.endswith(".py"):
+                    continue
+                try:
+                    tree = _ast.parse(open(os.path.join(base, fn),
+                                           encoding="utf-8",
+                                           errors="ignore").read())
+                except Exception:
+                    continue
+                for node in _ast.walk(tree):
+                    names = []
+                    if isinstance(node, _ast.Import):
+                        names = [a.name.split(".")[0] for a in node.names]
+                    elif isinstance(node, _ast.ImportFrom) and node.module:
+                        names = [node.module.split(".")[0]]
+                    for n in names:
+                        if n in self._IMPORT_PKG:
+                            found.add(self._IMPORT_PKG[n])
+        declared_names = {re.split(r"[<>=!~\[ ]", d)[0].strip().lower()
+                          for d in declared}
+        return sorted(p for p in found if p.lower() not in declared_names)
+
+    def _install_plugin_deps(self, pid, deps, prog=None):
+        """依赖逐个自动下载：先只下轮子，无轮子重编译库跳过降级，
+        其余失败也跳过不拦插件安装；没声明的常用库扫 import 补。"""
         core = self.core
         deps = [d for d in deps if d and not d.startswith("-")]
+        extra = self._scan_missing_imports(pid, deps)
+        if extra:
+            if prog:
+                prog("依赖检查", 79,
+                     "扫到插件用到但没声明的库，自动补装：" + "、".join(extra))
+            deps = deps + extra
         if not deps:
+            if prog:
+                prog("依赖检查", 92, "没有需要 pip 安装的依赖")
             return ""
-        core.log("插件 %s 有依赖 %s，正在 pip 安装（纯 Python 库可直接装，"
-                 "带编译的库看平台轮子）…" % (pid, "、".join(deps)))
-        args = ["install", "--target", core.pylibs_dir] + deps
-        if core.config["settings"].get("pipMirror"):
-            args += ["-i", core.config["settings"]["pipMirror"]]
-        try:
-            code, out = core.pip_run(args)
-        except Exception as e:
-            return "依赖安装失败（%s），去 pip 页手动装：%s" % (
-                platforms.cut(e, 80), "、".join(deps))
-        if code != 0:
-            core.log("插件 %s 依赖安装失败：%s"
-                     % (pid, platforms.cut(out[-400:], 400)), "WARN")
-            return "依赖 %s 没装上，去 pip 页手动装" % "、".join(deps)
-        return "依赖已安装：%s" % "、".join(deps)
+        mirror = core.config["settings"].get("pipMirror")
+        installed, skipped = [], []
+        total = len(deps)
+        for i, dep in enumerate(deps):
+            pct = 78 + int(16 * i / max(total, 1))
+            name = re.split(r"[<>=!~\[ ]", dep)[0].strip().lower()
+            if name in self._HEAVY_DEPS:
+                skipped.append(dep)
+                msg = ("跳过 %s：没有可用轮子/需本地编译，已降级"
+                       "（faiss 等有内置纯 Python 替身）" % dep)
+                core.log("插件 %s %s" % (pid, msg), "WARN")
+                if prog:
+                    prog("pip 安装依赖", pct, msg)
+                continue
+            if prog:
+                prog("pip 安装依赖", pct,
+                     "下载依赖 %d/%d：%s" % (i + 1, total, dep))
+            ok = False
+            for only_binary in (True, False):
+                args = ["install", "--target", core.pylibs_dir,
+                        "--disable-pip-version-check"]
+                if only_binary:
+                    args.append("--only-binary=:all:")
+                if mirror:
+                    args += ["-i", mirror]
+                args.append(dep)
+                try:
+                    code, out = core.pip_run(
+                        args, timeout=300,
+                        on_line=(lambda line: prog("pip 安装依赖", pct, line))
+                        if prog else None)
+                except Exception as e:
+                    code, out = 1, str(e)
+                if code == 0:
+                    ok = True
+                    break
+                if only_binary and ("No matching distribution" in out
+                                    or "Could not find a version" in out):
+                    if prog:
+                        prog("pip 安装依赖", pct,
+                             "%s 没有现成轮子，试源码安装…" % dep)
+                    continue
+                break
+            if ok:
+                installed.append(dep)
+            else:
+                skipped.append(dep)
+                msg = "依赖 %s 没装上，已跳过降级（插件照常启用）" % dep
+                core.log("插件 %s %s" % (pid, msg), "WARN")
+                if prog:
+                    prog("pip 安装依赖", pct, msg)
+        if prog:
+            prog("pip 安装依赖", 94,
+                 "依赖处理完：装上 %d 个，跳过 %d 个"
+                 % (len(installed), len(skipped)))
+        notes = []
+        if installed:
+            notes.append("依赖已安装：" + "、".join(installed))
+        if skipped:
+            notes.append("已跳过无轮子/失败依赖（降级运行）："
+                         + "、".join(skipped))
+        return "；".join(notes)
 
-    def _install_plugin_link(self, link):
+    def _download_plugin(self, url, prog=None):
+        def on_dl(got, total):
+            if not prog:
+                return
+            if total:
+                prog("下载插件包", 5 + 50 * got // total,
+                     "下载 %.1f / %.1f MB" % (got / 1048576, total / 1048576))
+            else:
+                prog("下载插件包", 20, "已下载 %.1f MB" % (got / 1048576))
+        if prog:
+            prog("下载插件包", 5, "开始下载插件包…")
+        return platforms.http_download(url, timeout=120, on_progress=on_dl)
+
+    def _install_plugin_link(self, link, prog=None):
         """填链接导入：GitHub 仓库（SkyBOT/AstrBot 都可）或直接 zip 链接。"""
         link = (link or "").strip()
         if not link:
@@ -1395,10 +1599,10 @@ class Api:
         # 直接 zip 链接
         if re.match(r"https?://", link) and \
                 urllib.parse.urlparse(link).path.lower().endswith(".zip"):
-            code, raw = platforms.http_req("GET", link, timeout=90)
+            code, raw = self._download_plugin(link, prog)
             if code >= 400:
                 raise IOError("下载插件 zip 失败 HTTP %d" % code)
-            return self._install_plugin_zip(raw)
+            return self._install_plugin_zip(raw, prog)
         m = re.search(r"github\.com/([\w.\-]+)/([\w.\-]+)", link)
         if m:
             owner, name = m.group(1), m.group(2)
@@ -1422,19 +1626,21 @@ class Api:
         except Exception:
             asset = None
         if asset:
-            code, raw = platforms.http_req(
-                "GET", asset["browser_download_url"], timeout=90)
+            if prog:
+                prog("查找安装包", 3, "找到 Release 安装包 " + asset["name"])
+            code, raw = self._download_plugin(asset["browser_download_url"], prog)
             if code >= 400:
                 raise IOError("下载插件包失败 HTTP %d" % code)
-            return self._install_plugin_zip(raw)
+            return self._install_plugin_zip(raw, prog)
         # 2) 没有 Release 就下仓库源码 zip（AstrBot 插件常见：一层目录含 metadata.yaml）
-        code, raw = platforms.http_req(
-            "GET", "https://api.github.com/repos/%s/%s/zipball" % (owner, name),
-            headers={"Accept": "application/vnd.github+json"}, timeout=90)
+        if prog:
+            prog("查找安装包", 3, "没有 Release 安装包，下载仓库源码包…")
+        code, raw = self._download_plugin(
+            "https://api.github.com/repos/%s/%s/zipball" % (owner, name), prog)
         if code >= 400 or not raw[:2] == b"PK":
             raise IOError("这个仓库下不到插件包（HTTP %d）：确认仓库存在且公开，"
                           "或改填 zip 下载链接" % code)
-        return self._install_plugin_zip(raw)
+        return self._install_plugin_zip(raw, prog)
 
     # 旧名字保留，避免外部调用断
     _install_plugin_github = _install_plugin_link

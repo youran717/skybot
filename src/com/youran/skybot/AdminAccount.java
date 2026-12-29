@@ -47,8 +47,50 @@ public class AdminAccount {
         return true;
     }
 
+    /** AstrBot 式：固定用户名 skybot；没账号时生成随机初始密码，
+     * 返回明文给调用方打日志，登录后必须改密。已有账号返回空串，
+     * 用户名统一迁到 skybot（密码不变）。 */
+    public static String ensureInitial(Core core) {
+        if (hasAccount(core)) {
+            if (!"skybot".equals(username(core)))
+                core.setCfgCommit("adminUser", "skybot");
+            return "";
+        }
+        String chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder pw = new StringBuilder();
+        for (int i = 0; i < 12; i++)
+            pw.append(chars.charAt(rnd.nextInt(chars.length())));
+        if (!storePassword(core, pw.toString())) return "";
+        core.setCfgCommit("adminUser", "skybot");
+        core.setCfgBCommit("mustChangePassword", true);
+        core.setCfgBCommit("firstFlowDone", true);
+        return pw.toString();
+    }
+
+    public static boolean mustChangePassword(Core core) {
+        return core.cfgB("mustChangePassword", false);
+    }
+
+    /** 长会话：登录一次 30 天内冷启动免登录。 */
+    public static void startSession(Core core) {
+        core.setCfgCommit("sessionUntil",
+                String.valueOf(System.currentTimeMillis() + 30L * 24 * 3600 * 1000));
+    }
+
+    public static boolean sessionValid(Core core) {
+        try {
+            return Long.parseLong(core.cfg("sessionUntil", "0"))
+                    > System.currentTimeMillis();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean changePassword(Core core, String newPassword) {
-        return storePassword(core, newPassword);
+        boolean ok = storePassword(core, newPassword);
+        if (ok) core.setCfgBCommit("mustChangePassword", false);
+        return ok;
     }
 
     static boolean storePassword(Core core, String password) {

@@ -404,6 +404,28 @@ class Event:
         for t in result_to_texts(chain):
             self._replies.append(t)
 
+    def is_admin(self):
+        return self.role in ("admin", "owner", "administrator")
+
+    def get_messages(self):
+        return list(self.message_obj.message)
+
+    @property
+    def message_chain(self):
+        return list(self.message_obj.message)
+
+    def make_result(self):
+        return MessageEventResult()
+
+    def get_sender(self):
+        return self.message_obj.sender
+
+    async def request_llm(self, prompt="", **kwargs):
+        core = getattr(_local, "core", None)
+        if core is None:
+            return LLMResponse("")
+        return LLMResponse(core.ai_oneshot(str(prompt or self.message_str)))
+
 
 AstrMessageEvent = Event
 
@@ -471,29 +493,127 @@ class Context:
             ev._replies.append(str(text))
 
     async def send_message(self, session, chain):
+        # 主动消息：session 是 event.unified_msg_origin
+        texts = result_to_texts(chain)
         ev = getattr(_local, "event", None)
+        if ev is not None and str(session) == ev.unified_msg_origin:
+            ev._replies.extend(texts)
+            return True
+        sender = getattr(self._core, "send_to_umo", None)
+        if sender is not None:
+            ok = False
+            for t in texts:
+                ok = sender(str(session), t) or ok
+            return ok
         if ev is not None:
-            for t in result_to_texts(chain):
-                ev._replies.append(t)
+            ev._replies.extend(texts)
             return True
         return False
 
-    async def llm_generate(self, chat_provider_id=None, prompt="", **kwargs):
-        text = self.ai(prompt) if prompt else ""
-        return types.SimpleNamespace(completion_text=text, role="assistant",
-                                     result_chain=MessageChain().message(text))
+    async def llm_generate(self, chat_provider_id=None, prompt="",
+                           system_prompt="", contexts=None, **kwargs):
+        parts = []
+        if system_prompt:
+            parts.append(str(system_prompt))
+        for c in contexts or []:
+            if isinstance(c, dict):
+                parts.append(str(c.get("content") or ""))
+            else:
+                parts.append(str(getattr(c, "content", c)))
+        if prompt:
+            parts.append(str(prompt))
+        text = self.ai("\n".join(x for x in parts if x)) if parts else ""
+        return LLMResponse(text)
+
+    async def get_current_chat_provider_id(self, umo=None):
+        prof = (self._core.config.get("profiles") or [{}])[0]
+        return prof.get("providerId") or ""
 
     def get_using_provider(self, umo=None):
-        return None
+        ctx = self
+
+        class _Provider:
+            async def text_chat(self, prompt="", system_prompt="", **kw):
+                return await ctx.llm_generate(
+                    prompt=prompt, system_prompt=system_prompt, **kw)
+        return _Provider()
 
     def get_all_providers(self):
-        return []
+        return list(self._core.config.get("providers") or [])
 
     def get_platform(self, platform_id=None):
+        for rt in getattr(self._core, "runtimes", {}).values():
+            if platform_id is None or rt.platform == platform_id \
+                    or rt.id == platform_id:
+                return rt
         return None
 
     def get_all_platforms(self):
-        return []
+        return list(getattr(self._core, "runtimes", {}).values())
+
+    def get_all_stars(self):
+        return list(getattr(self._core, "plugin_instances", {}).keys())
+
+    def get_registered_star(self, name):
+        insts = getattr(self._core, "plugin_instances", {}).get(name) or []
+        return insts[0] if insts else None
+
+    def add_llm_tools(self, *tools):
+        registry = getattr(self._core, "plugin_llm_tools", None)
+        if registry is None:
+            registry = self._core.plugin_llm_tools = {}
+        for tool in tools:
+            name = getattr(tool, "name", "") or type(tool).__name__
+            registry[name] = {"plugin_id": self.plugin_id, "tool_obj": tool,
+                              "description": getattr(tool, "description", ""),
+                              "parameters": getattr(tool, "parameters", None)
+                              or {"type": "object", "properties": {}}}
+
+    def register_llm_tool(self, name, func_args=None, desc="", handler=None,
+                          **kwargs):
+        # 旧版 AstrBot API（已废弃但存量插件还在用）
+        props = {}
+        for a in func_args or []:
+            if isinstance(a, dict) and a.get("name"):
+                props[a["name"]] = {"type": a.get("type", "string"),
+                                    "description": a.get("description", "")}
+        registry = getattr(self._core, "plugin_llm_tools", None)
+        if registry is None:
+            registry = self._core.plugin_llm_tools = {}
+        registry[name] = {"plugin_id": self.plugin_id, "fn": handler,
+                          "description": desc,
+                          "parameters": {"type": "object", "properties": props}}
+
+    @property
+    def conversations(self):
+        core = self._core
+
+        class _Conversations:
+            async def get_curr_conversation_id(self, umo):
+                return umo
+
+            async def get_conversation(self, umo, cid=None):
+                hist = getattr(core, "history", {}).get(umo) or []
+                return types.SimpleNamespace(
+                    cid=cid or umo,
+                    history=[{"role": r, "content": c} for r, c in hist])
+
+            async def new_conversation(self, umo, **kw):
+                return umo
+
+            async def delete_conversation(self, umo, cid=None):
+                return True
+        return _Conversations()
+
+    @property
+    def provider_manager(self):
+        ctx = self
+
+        class _ToolMgr:
+            @property
+            def func_list(self):
+                return list(getattr(ctx._core, "plugin_llm_tools", {}).values())
+        return types.SimpleNamespace(llm_tools=_ToolMgr())
 
 
 class Star:
@@ -687,6 +807,49 @@ class _Filter:
             return _mark(fn, "decorating_result", "")
         return deco
 
+    def llm_tool(self, name=None, **kwargs):
+        def deco(fn):
+            tool_name = name or kwargs.get("name") or fn.__name__
+            schema, desc = parse_llm_tool_schema(fn)
+            return _mark(fn, "llm_tool", str(tool_name),
+                         description=desc, parameters=schema)
+        if callable(name):
+            fn, name = name, None
+            return deco(fn)
+        return deco
+
+    def on_waiting_llm_request(self, **kwargs):
+        def deco(fn):
+            return _mark(fn, "waiting_llm_request", "")
+        return deco
+
+    def on_agent_begin(self, **kwargs):
+        def deco(fn):
+            return _mark(fn, "agent_begin", "")
+        return deco
+
+    def on_agent_done(self, **kwargs):
+        def deco(fn):
+            return _mark(fn, "agent_done", "")
+        return deco
+
+    def on_using_llm_tool(self, tool_name=None, **kwargs):
+        def deco(fn):
+            return _mark(fn, "using_llm_tool", str(tool_name or ""))
+        return deco
+
+    def on_llm_tool_respond(self, tool_name=None, **kwargs):
+        def deco(fn):
+            return _mark(fn, "llm_tool_respond", str(tool_name or ""))
+        return deco
+
+    def after_message_sent(self, **kwargs):
+        def deco(fn):
+            return _mark(fn, "after_message_sent", "")
+        return deco
+
+    on_after_message_sent = after_message_sent
+
     def on_astrbot_loaded(self, fn=None, **kwargs):
         def deco(f):
             return _mark(f, "astrbot_loaded", "")
@@ -758,6 +921,9 @@ class ProviderRequest:
         self.image_urls = kwargs.get("image_urls") or []
         self.contexts = kwargs.get("contexts") or []
         self.func_tool = kwargs.get("func_tool")
+        self.extra_user_content_parts = kwargs.get(
+            "extra_user_content_parts") or []
+        self.model = kwargs.get("model", "")
 
 
 def set_current_event(ev, core=None):
@@ -830,6 +996,92 @@ def _mod(name, **attrs):
     return m
 
 
+
+# ---------------- AstrBot LLM 工具 / Provider ----------------
+def parse_llm_tool_schema(fn):
+    """按 AstrBot 文档解析 docstring 的 Args: 段生成 JSON Schema。"""
+    import re as _re
+    doc = inspect.getdoc(fn) or ""
+    props, required = {}, []
+    in_args = False
+    for line in doc.splitlines():
+        if line.strip().lower().startswith("args:"):
+            in_args = True
+            continue
+        if not in_args:
+            continue
+        m = _re.match(r"\s*(\w+)\s*\(\s*([\w\[\]]+)\s*\)\s*[:：]\s*(.*)",
+                      line)
+        if not m:
+            continue
+        name, typ, desc = m.group(1), m.group(2).lower(), m.group(3).strip()
+        schema = {"description": desc}
+        if typ.startswith("array"):
+            schema["type"] = "array"
+            inner = typ[6:-1] if typ.endswith("]") else "string"
+            schema["items"] = {"type": inner or "string"}
+        elif typ in ("string", "number", "object", "boolean", "integer"):
+            schema["type"] = typ
+        else:
+            schema["type"] = "string"
+        props[name] = schema
+    # 无 Args 段时按签名兜底（AstrBot 本体只认 docstring，这里宽容一点）
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        params = []
+    for p in params[1:]:
+        if p.name in ("event", "self") or p.kind in (
+                p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            continue
+        if p.name not in props:
+            ann = getattr(p.annotation, "__name__", "")
+            typ = {"int": "integer", "float": "number",
+                   "bool": "boolean"}.get(ann, "string")
+            props[p.name] = {"type": typ, "description": ""}
+        if p.default is inspect.Parameter.empty:
+            required.append(p.name)
+    desc = doc.split("\n\n")[0].strip().splitlines()
+    return {"type": "object", "properties": props, "required": required}, \
+        (desc[0] if desc else fn.__name__)
+
+
+class LLMResponse:
+    def __init__(self, completion_text="", **kwargs):
+        self.completion_text = completion_text
+        self.role = kwargs.get("role", "assistant")
+        self.result_chain = MessageChain().message(completion_text) \
+            if completion_text else MessageChain()
+        self.raw_completion = kwargs.get("raw_completion")
+        self.usage = kwargs.get("usage")
+
+
+class FunctionTool:
+    """AstrBot @dataclass FunctionTool 的宽容版：子类定义 name/description/
+    parameters 并实现 async call(context, **kwargs)。"""
+    name = ""
+    description = ""
+    parameters = {"type": "object", "properties": {}}
+
+    async def call(self, context=None, **kwargs):
+        return ""
+
+
+def get_astrbot_version():
+    return "4.30.0"  # 兼容层宣称的 AstrBot API 版本（非本体）
+
+
+class StarTools:
+    @staticmethod
+    def get_data_dir(plugin_name=None):
+        import os as _os
+        base = _os.path.join(_os.path.expanduser("~"), ".skybot-plugin-data")
+        if plugin_name:
+            base = _os.path.join(base, str(plugin_name))
+        _os.makedirs(base, exist_ok=True)
+        return base
+
+
 def install_astrbot_modules():
     """把 astrbot.api.* 常用模块注入 sys.modules（幂等）。"""
     if getattr(install_astrbot_modules, "_done", False):
@@ -839,13 +1091,18 @@ def install_astrbot_modules():
         "Plain", "At", "AtAll", "Image", "Record", "Video", "File", "Face",
         "Reply", "Poke", "Node", "Nodes", "Json", "Xml", "Share", "Music",
         "Location", "MessageChain", "Component")}
-    star = _mod("astrbot.api.star", Star=Star, register=register, Context=Context)
+    star = _mod("astrbot.api.star", Star=Star, register=register,
+                Context=Context, StarTools=StarTools)
     event = _mod("astrbot.api.event", filter=filter, AstrMessageEvent=AstrMessageEvent,
                  MessageEventResult=MessageEventResult,
                  EventMessageType=EventMessageType, PermissionType=PermissionType,
                  PlatformAdapterType=PlatformAdapterType, GreedyStr=GreedyStr)
     mc = _mod("astrbot.api.message_components", **components)
-    provider = _mod("astrbot.api.provider", ProviderRequest=ProviderRequest)
+    provider = _mod("astrbot.api.provider", ProviderRequest=ProviderRequest,
+                    LLMResponse=LLMResponse)
+    _mod("astrbot.api.util", get_astrbot_version=get_astrbot_version)
+    _mod("astrbot.api.agents", FunctionTool=FunctionTool)
+    _mod("astrbot.api.star.star_tools", StarTools=StarTools)
     api = _mod("astrbot.api", Star=Star, register=register, Context=Context,
                filter=filter, AstrMessageEvent=AstrMessageEvent,
                MessageChain=MessageChain, AstrBotConfig=AstrBotConfig,
@@ -855,7 +1112,6 @@ def install_astrbot_modules():
          filter=filter, AstrMessageEvent=AstrMessageEvent,
          AstrBotConfig=AstrBotConfig, logger=logger, **components)
     _mod("astrbot.api.platform")
-    _mod("astrbot.api.util")
     _mod("astrbot.core")
     _mod("astrbot.core.star", Star=Star, register=register, Context=Context)
     _mod("astrbot.core.star.star", Star=Star, register=register)
@@ -883,7 +1139,11 @@ def normalize_handlers(fn):
                 constraints[k] = e[k]
     strong = [e for e in entries
               if e["kind"] in ("command", "keyword", "regex", "command_group",
-                               "llm_request", "llm_response", "astrbot_loaded")]
+                               "llm_request", "llm_response", "astrbot_loaded",
+                               "llm_tool", "waiting_llm_request", "agent_begin",
+                               "agent_done", "using_llm_tool",
+                               "llm_tool_respond", "after_message_sent",
+                               "decorating_result")]
     if strong:
         out = strong
     else:
@@ -893,3 +1153,97 @@ def normalize_handlers(fn):
             e.setdefault(k, v)
         e.pop("generic", None)
     return out
+
+
+def _install_faiss_stub():
+    """faiss-cpu 无轮子装不上时给纯 Python 替身（暴力搜索，慢但能跑）。"""
+    try:
+        import faiss  # noqa
+        return
+    except Exception:
+        pass
+    import math as _math
+    import pickle as _pickle
+    import types as _types
+
+    def _rows(x):
+        try:
+            return [[float(v) for v in row] for row in x]
+        except TypeError:
+            return [[float(v) for v in x]]
+
+    class _Index:
+        def __init__(self, d=0, metric="l2"):
+            self.d = d
+            self.metric = metric
+            self.vectors = []
+            self.ids = []
+
+        @property
+        def ntotal(self):
+            return len(self.vectors)
+
+        def add(self, x):
+            for row in _rows(x):
+                self.ids.append(len(self.vectors))
+                self.vectors.append(row)
+                self.d = len(row)
+
+        def add_with_ids(self, x, ids):
+            for row, i in zip(_rows(x), list(ids)):
+                self.ids.append(int(i))
+                self.vectors.append(row)
+                self.d = len(row)
+
+        def search(self, x, k):
+            queries = _rows(x)
+            all_d, all_i = [], []
+            for q in queries:
+                scored = []
+                for idx, v in enumerate(self.vectors):
+                    if self.metric == "ip":
+                        dist = -sum(a * b for a, b in zip(q, v))
+                    else:
+                        dist = sum((a - b) ** 2 for a, b in zip(q, v))
+                    scored.append((dist, self.ids[idx]))
+                scored.sort(key=lambda t: t[0])
+                top = scored[:k]
+                while len(top) < k:
+                    top.append((float("inf"), -1))
+                all_d.append([t[0] if self.metric == "l2" else -t[0]
+                              for t in top])
+                all_i.append([t[1] for t in top])
+            try:
+                import numpy as _np
+                return (_np.array(all_d, dtype="float32"),
+                        _np.array(all_i, dtype="int64"))
+            except Exception:
+                return all_d, all_i
+
+        def reset(self):
+            self.vectors, self.ids = [], []
+
+        def reconstruct(self, i):
+            return self.vectors[self.ids.index(i)]
+
+    mod = _types.ModuleType("faiss")
+    mod.IndexFlatL2 = lambda d=0: _Index(d, "l2")
+    mod.IndexFlatIP = lambda d=0: _Index(d, "ip")
+    mod.IndexFlat = lambda d=0, m=0: _Index(d, "l2")
+    mod.IndexIDMap = lambda index: index
+    mod.IndexIDMap2 = lambda index: index
+    mod.normalize_L2 = lambda x: x
+    mod.write_index = lambda index, path: _pickle.dump(
+        (index.d, index.metric, index.vectors, index.ids),
+        open(path, "wb"))
+    def _read_index(path):
+        d, metric, vectors, ids = _pickle.load(open(path, "rb"))
+        idx = _Index(d, metric)
+        idx.vectors, idx.ids = vectors, ids
+        return idx
+    mod.read_index = _read_index
+    mod.__skybot_stub__ = True
+    sys.modules.setdefault("faiss", mod)
+
+
+_install_faiss_stub()

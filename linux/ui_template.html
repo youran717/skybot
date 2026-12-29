@@ -30,10 +30,11 @@
       <button class="nav-item" data-page="persona"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>人格设定</span></button>
       <button class="nav-item" data-page="kb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg><span>知识库</span></button>
       <button class="nav-item" data-page="tasks"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>未来任务</span><span class="badge" id="badgeTasks">0</span></button>
+      <div id="drawerPanels"></div>
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.5.5</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v0.5.6</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -42,7 +43,7 @@
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.5</span>
+      <span class="tag" id="versionTag">v0.5.6</span>
       <div class="opt-wrap">
         <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
         <div class="opt-menu" id="optionsMenu">
@@ -168,6 +169,17 @@
             <button class="tag" onclick="quickPip('httpx')">httpx</button>
             <button class="tag" onclick="quickPip('beautifulsoup4')">beautifulsoup4</button>
             <button class="tag" onclick="quickPip('openpyxl')">openpyxl</button>
+            <button class="tag" onclick="quickPip('schedule')">schedule</button>
+            <button class="tag" onclick="quickPip('jieba')">jieba</button>
+            <button class="tag" onclick="quickPip('qrcode')">qrcode</button>
+            <button class="tag" onclick="quickPip('python-dotenv')">python-dotenv</button>
+            <button class="tag" onclick="quickPip('websockets')">websockets</button>
+            <button class="tag" onclick="quickPip('fastapi')">fastapi</button>
+            <button class="tag" onclick="quickPip('pydantic')">pydantic</button>
+            <button class="tag" onclick="quickPip('openai')">openai</button>
+            <button class="tag" onclick="quickPip('aiohttp')">aiohttp</button>
+            <button class="tag" onclick="quickPip('pyyaml')">pyyaml</button>
+            <button class="tag" onclick="quickPip('mcp')">mcp</button>
           </div>
         </div>
         <div class="card" style="margin-top:16px;padding:6px 8px">
