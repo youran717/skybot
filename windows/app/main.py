@@ -35,8 +35,9 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.2.4-test"
-DEFAULT_PORT = 6185
+VERSION = "0.2.5-test"
+DEFAULT_PORT = 7473  # 不用 AstrBot 的 6185（面板）/6199（QQ 连接），避免同机抢端口
+ASTRBOT_PORTS = (6185, 6199)
 
 PLATFORM_META = {
     "wechat": ("微信机器人", "微信 · ClawBot 扫码登录", "微",
@@ -167,6 +168,8 @@ class Core:
             self.config["profiles"][0]["model"] = prov["models"][0]
             self.save_config()
             self._install_hello_plugin()
+        if self._migrate_ports():
+            self.save_config()
         self.stats = self._load_json(self.stats_path, {
             "totalMessages": 0, "aiCalls": 0, "aiOk": 0, "tokens": 0,
             "perDay": {}, "users": [], "recent": [], "startedAt": time.time()})
@@ -183,6 +186,43 @@ class Core:
         self._apply_proxy()
         self.scan_plugins()
         self.load_plugins()
+
+    def _migrate_ports(self):
+        """旧版默认端口撞 AstrBot：控制台 6185/6199 -> 7473，
+        QQ 个人号 onebotPort 6185/6199/7473 -> 7474 起空闲端口。"""
+        changed = False
+        settings = self.config.setdefault("settings", {})
+        try:
+            port = int(settings.get("port") or DEFAULT_PORT)
+        except Exception:
+            port = DEFAULT_PORT
+        if port in ASTRBOT_PORTS:
+            settings["port"] = DEFAULT_PORT
+            changed = True
+        used = set()
+        for bot in self.config.get("bots") or []:
+            if bot.get("platform") == "qq":
+                try:
+                    used.add(int((bot.get("cfg") or {}).get("onebotPort") or 0))
+                except Exception:
+                    pass
+        for bot in self.config.get("bots") or []:
+            if bot.get("platform") != "qq":
+                continue
+            cfg = bot.setdefault("cfg", {})
+            try:
+                p = int(cfg.get("onebotPort") or 7474)
+            except Exception:
+                p = 7474
+            if p in ASTRBOT_PORTS or p == DEFAULT_PORT:
+                used.discard(p)
+                p = 7474
+                while p in used:
+                    p += 1
+                cfg["onebotPort"] = p
+                used.add(p)
+                changed = True
+        return changed
 
     # ---------------- 基础 ----------------
     def _load_json(self, path, default):
@@ -1363,7 +1403,11 @@ def serve(core, port, lan):
 
     host = "0.0.0.0" if lan else "127.0.0.1"
     last_err = None
+    if port in ASTRBOT_PORTS:
+        port = DEFAULT_PORT
     for p in range(port, port + 10):
+        if p in ASTRBOT_PORTS:
+            continue
         try:
             server = ThreadingHTTPServer((host, p), Handler)
             return server, p
@@ -1414,6 +1458,8 @@ def main():
     core = Core(data_dir)
     settings = core.config["settings"]
     port = args.port or int(settings.get("port") or DEFAULT_PORT)
+    if port in ASTRBOT_PORTS:
+        port = DEFAULT_PORT
     if already_running(port):
         core.log("SkyBOT 已经在运行，打开已有控制台")
         if not args.no_browser:

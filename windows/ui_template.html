@@ -49,7 +49,7 @@
   <div class="main">
     <header class="topbar">
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.2.2-test</span>
+      <span class="tag" id="versionTag">v0.2.5-test</span>
       <div class="top-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
@@ -112,10 +112,10 @@
       <div class="sec-head"><h3>插件</h3><span class="tag">Python 插件</span><span class="sp"></span>
         <button class="btn ghost" onclick="document.getElementById('pluginFile').click()">从文件安装</button>
         <input type="file" id="pluginFile" accept=".zip" style="display:none" onchange="installPluginFile(this)">
-        <button class="btn" onclick="openPluginModal()">＋ 从仓库安装</button>
-        <p>插件用 Python 写（plugin.json + main.py 的 zip），装好启用即可；缺的库在下面用 pip 一键装。插件等于在本机运行代码，只装信任来源。</p></div>
+        <button class="btn" onclick="openPluginModal()">＋ 填链接导入</button>
+        <p>市场只显示 SkyBOT 插件（GitHub topic：skybot-plugin）。AstrBot 插件不在市场里，自己填 GitHub 仓库或 zip 链接导入，也可从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
       <div class="tabs" id="plugTabs" style="margin-bottom:16px">
-        <button class="active" data-t="installed">已安装</button><button data-t="market">插件市场</button><button data-t="pip">pip 库管理</button>
+        <button class="active" data-t="installed">已安装</button><button data-t="market">SkyBOT 市场</button><button data-t="pip">pip 库管理</button>
       </div>
       <div id="plug-installed"><div class="grid g3" id="plugGrid"></div></div>
       <div id="plug-market" style="display:none"><div id="marketNote" class="muted small" style="margin-bottom:12px"></div><div class="grid g3" id="marketGrid"></div></div>
@@ -254,8 +254,8 @@
               <div class="hint" id="adminPwHint">仅本机可不设；开局域网前请先设密码。</div></div>
             <div class="field"><label>网络代理（Telegram/Discord 连不上时填）</label>
               <input id="setProxy" placeholder="如 http://127.0.0.1:7890，留空直连"></div>
-            <div class="field"><label>插件市场 index.json 地址（可选）</label>
-              <input id="setMarket" placeholder="https://…/index.json"></div>
+            <div class="field"><label>插件市场</label>
+              <div class="hint">只显示 SkyBOT 插件（GitHub topic：skybot-plugin）；AstrBot 插件请到插件页「填链接导入」，不抓 AstrBot 市场。</div></div>
             <div class="kv"><span>开机自动启动</span><label class="switch"><input type="checkbox" id="setAutostart"><i></i></label></div>
             <div class="kv"><span>启动时自动打开控制台窗口</span><label class="switch"><input type="checkbox" id="setOpenBrowser"><i></i></label></div>
             <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="saveSettings()">保存设置</button></div>

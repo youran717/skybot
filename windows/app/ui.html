@@ -238,7 +238,7 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
   <div class="main">
     <header class="topbar">
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.2.4-test</span>
+      <span class="tag" id="versionTag">v0.2.5-test</span>
       <div class="top-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
@@ -1505,7 +1505,7 @@ async function saveSettings(silent){
   const s=S.config.settings;
   const payload={theme:s.theme,accent:s.accent,
     fontSize:document.getElementById('fontSizeSel').value,
-    port:parseInt(document.getElementById('setPort').value||'6185'),
+    port:parseInt(document.getElementById('setPort').value||'7473'),
     lan:document.getElementById('setLan').value==='1',
     proxy:document.getElementById('setProxy').value.trim(),
     autostart:document.getElementById('setAutostart').checked,

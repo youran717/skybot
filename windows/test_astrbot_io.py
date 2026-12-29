@@ -148,8 +148,8 @@ per4 = next(p for p in cfg4["personas"] if p["name"].startswith("猫娘"))
 check("AstrBot样本: 人格 prompt/示例", per4["prompt"] == "你是猫娘。"
       and "喵" in per4["examples"] and prof4["personaId"] == per4["id"])
 qq4 = next(b for b in cfg4["bots"] if b["name"] == "myqq")
-check("AstrBot样本: aiocqhttp->QQ端口/token/禁用",
-      qq4["platform"] == "qq" and qq4["cfg"]["onebotPort"] == 6199
+check("AstrBot样本: aiocqhttp->QQ端口6199自动换7475/token/禁用",
+      qq4["platform"] == "qq" and qq4["cfg"]["onebotPort"] == 7475
       and qq4["cfg"]["onebotToken"] == "tok-qq" and not qq4["enabled"])
 
 # 6. 旧版 AstrBot provider（自带 key/api_base/model_config）

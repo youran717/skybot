@@ -26,6 +26,7 @@ function openModal(title,body,foot){document.getElementById('modalTitle').textCo
   document.getElementById('modalFoot').innerHTML=foot||'';
   document.getElementById('mask').classList.add('show');}
 function closeModal(){document.getElementById('mask').classList.remove('show');
+  const m=document.querySelector('.modal');if(m)m.style.width='';
   if(qrTimer){clearInterval(qrTimer);qrTimer=null;}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 
@@ -381,15 +382,115 @@ function renderPlugins(){
     <div class="card bot-card"><div class="bot-head">
       <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
-      <div style="min-width:0"><h3>${esc(p.name)}</h3><div class="muted small">v${esc(p.version)} · ${esc(p.author||'未知作者')}</div></div></div>
+      <div style="min-width:0"><h3>${esc(p.displayName||p.name)}</h3><div class="muted small">v${esc(p.version)} · ${esc(p.author||'未知作者')}</div></div></div>
       <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
-      <div class="row" style="flex-wrap:wrap;gap:6px">${(p.permissions||[]).map(x=>`<span class="tag gray">${esc(x)}</span>`).join('')}</div>
-      <div class="bot-foot" style="margin-top:14px">
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        <span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span>
+        ${(p.requirements||[]).map(x=>`<span class="tag gray">依赖 ${esc(x)}</span>`).join('')}
+        ${(p.permissions||[]).map(x=>`<span class="tag gray">${esc(x)}</span>`).join('')}</div>
+      <div class="bot-foot" style="margin-top:14px;flex-wrap:wrap;gap:8px">
         <label class="switch"><input type="checkbox" ${p.enabled?'checked':''} onchange="togglePlugin('${p.id}',this.checked)"><i></i></label>
         <span class="small muted">${p.enabled?'已启用':'已停用'}</span><span class="sp"></span>
+        ${p.hasPages?`<button class="btn sm" onclick="openPluginPanel('${p.id}')">扩展面板</button>`:''}
+        ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
-    :'<div class="card"><p class="muted">还没有插件，从文件或 GitHub 仓库安装。</p></div>';
+    :'<div class="card"><p class="muted">还没有插件：去 SkyBOT 市场装，或填链接导入 AstrBot / SkyBOT 插件。</p></div>';
+}
+function openPluginPanel(id){
+  const p=S.plugins.find(x=>x.id===id);if(!p||!p.hasPages)return;
+  const pages=p.pages||[];
+  const sel=pages.length>1?`<div class="field"><label>面板页面</label>
+    <select onchange="switchPluginPage('${id}',this.value)">${pages.map(pg=>
+      `<option value="${esc(pg.name)}">${esc(pg.title||pg.name)}</option>`).join('')}</select></div>`:'';
+  openModal('扩展面板 · '+(p.displayName||p.name),
+    sel+`<iframe id="plugPanelFrame" sandbox="allow-scripts allow-same-origin allow-forms"
+      src="/plugin-pages/${encodeURIComponent(id)}/${encodeURIComponent(pages[0].name)}/"
+      style="width:100%;height:520px;border:1px solid var(--border,#d7e6f5);border-radius:12px;background:#fff"></iframe>`,
+    `<button class="btn ghost" onclick="closeModal()">关闭</button>`);
+  const m=document.querySelector('.modal');if(m)m.style.width='880px';
+}
+function switchPluginPage(id,page){
+  document.getElementById('plugPanelFrame').src=
+    '/plugin-pages/'+encodeURIComponent(id)+'/'+encodeURIComponent(page)+'/';
+}
+let plugCfgId='';
+async function openPluginConfig(id){
+  try{
+    const r=await api('/api/plugins/config?id='+encodeURIComponent(id));
+    plugCfgId=id;
+    const fields=renderSchemaFields(r.schema||{},r.config||{},'');
+    openModal('插件配置 · '+r.name,
+      fields||'<p class="muted">这个插件没有可配置项（没带 _conf_schema.json）。</p>',
+      `<button class="btn ghost" onclick="closeModal()">取消</button>
+       <button class="btn" onclick="savePluginConfig()">保存配置</button>`);
+  }catch(e){toast('读插件配置失败：'+e.message);}
+}
+function renderSchemaFields(schema,config,prefix){
+  return Object.keys(schema).map(key=>{
+    const spec=schema[key]||{},path=prefix?prefix+'.'+key:key;
+    const val=config?config[key]:undefined;
+    const label=esc(spec.description||key);
+    const hint=spec.hint?`<div class="hint">${esc(spec.hint)}</div>`:'';
+    const typ=spec.type||'string';
+    if(typ==='object'&&spec.items){
+      return `<div class="field"><label>${label}</label>${hint}
+        <div style="border:1px solid var(--border,#d7e6f5);border-radius:12px;padding:12px">
+        ${renderSchemaFields(spec.items,val||{},path)}</div></div>`;
+    }
+    if(spec.options&&spec.options.length){
+      const opts=spec.options.map(o=>{
+        const v=(o&&typeof o==='object')?(o.value!==undefined?o.value:o.label):o;
+        const t=(o&&typeof o==='object')?(o.label||o.value):o;
+        return `<option value="${esc(v)}" ${String(val)===String(v)?'selected':''}>${esc(t)}</option>`;}).join('');
+      return `<div class="field"><label>${label}</label>
+        <select data-cfg-path="${esc(path)}" data-cfg-type="${esc(typ)}">${opts}</select>${hint}</div>`;
+    }
+    if(typ==='bool'){
+      return `<div class="field"><label>${label}</label>
+        <label class="switch"><input type="checkbox" data-cfg-path="${esc(path)}"
+        data-cfg-type="bool" ${val?'checked':''}><i></i></label>${hint}</div>`;
+    }
+    if(typ==='int'||typ==='float'){
+      return `<div class="field"><label>${label}</label>
+        <input type="number" step="${typ==='int'?'1':'any'}" data-cfg-path="${esc(path)}"
+        data-cfg-type="${typ}" value="${esc(val===undefined?'':val)}">${hint}</div>`;
+    }
+    if(typ==='text'){
+      return `<div class="field"><label>${label}</label>
+        <textarea rows="4" data-cfg-path="${esc(path)}" data-cfg-type="text">${esc(val||'')}</textarea>${hint}</div>`;
+    }
+    if(typ==='list'||typ==='dict'||typ==='template_list'){
+      return `<div class="field"><label>${label}</label>
+        <textarea rows="4" data-cfg-path="${esc(path)}" data-cfg-type="${typ}">${esc(JSON.stringify(val===undefined?(typ==='dict'?{}:[]):val,null,1))}</textarea>
+        <div class="hint">${typ==='template_list'?'模板列表，填 JSON 数组。':'填 JSON。'}${spec.hint?' '+esc(spec.hint):''}</div></div>`;
+    }
+    return `<div class="field"><label>${label}</label>
+      <input data-cfg-path="${esc(path)}" data-cfg-type="${esc(typ)}"
+      value="${esc(val===undefined?'':val)}" placeholder="${typ==='file'?'填文件路径':''}">${hint}</div>`;
+  }).join('');
+}
+async function savePluginConfig(){
+  const config={};
+  try{
+    document.querySelectorAll('[data-cfg-path]').forEach(el=>{
+      const path=el.dataset.cfgPath.split('.'),typ=el.dataset.cfgType;
+      let v;
+      if(typ==='bool')v=el.checked;
+      else if(typ==='int')v=parseInt(el.value||'0',10);
+      else if(typ==='float')v=parseFloat(el.value||'0');
+      else if(typ==='list'||typ==='dict'||typ==='template_list'){
+        v=JSON.parse(el.value||(typ==='dict'?'{}':'[]'));
+      }else v=el.value;
+      let cur=config;
+      path.forEach((k,i)=>{if(i===path.length-1)cur[k]=v;
+        else{cur[k]=cur[k]||{};cur=cur[k];}});
+    });
+  }catch(e){toast('配置 JSON 格式不对：'+e.message);return;}
+  try{
+    await api('/api/plugins/config',{id:plugCfgId,config});
+    closeModal();toast('插件配置已保存，运行中的插件已同步');refresh();
+  }catch(e){toast('保存失败：'+e.message);}
 }
 async function togglePlugin(id,on){
   await api('/api/plugins/toggle',{id,enabled:on});
@@ -412,22 +513,24 @@ async function installPluginFile(input){
   input.value='';refresh();
 }
 function openPluginModal(){
-  openModal('从 GitHub 仓库安装',`
-    <div class="field"><label>仓库地址</label><input id="plugRepo" placeholder="https://github.com/作者/skybot-plugin-xxx">
-    <div class="hint">会下载该仓库最新 Release 里的 skybot-plugin-*.zip 并安装，声明的依赖自动 pip 装。</div></div>`,
+  openModal('填链接导入插件',`
+    <div class="field"><label>GitHub 仓库或 zip 链接</label>
+    <input id="plugRepo" placeholder="https://github.com/作者/仓库 或 https://…/插件.zip">
+    <div class="hint">AstrBot 插件自己填链接导入：填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。市场只显示 SkyBOT 插件，不抓 AstrBot 市场。声明的依赖会自动 pip 装。</div></div>`,
     `<button class="btn ghost" onclick="closeModal()">取消</button>
-     <button class="btn" onclick="installPluginGithub()">安装</button>`);
+     <button class="btn" onclick="installPluginGithub()">下载并导入</button>`);
 }
 async function installPluginGithub(){
   const repo=document.getElementById('plugRepo').value.trim();if(!repo)return;
-  toast('正在从 GitHub 下载…');
-  try{const r=await api('/api/plugins/install-github',{repo});
-    closeModal();toast('插件「'+r.name+'」已安装');
-  }catch(e){toast('安装失败：'+e.message);}
+  toast('正在下载插件…');
+  try{const r=await api('/api/plugins/install-link',{repo});
+    closeModal();toast('插件「'+r.name+'」已导入'+(r.note?'（'+r.note+'）':''));
+  }catch(e){toast('导入失败：'+e.message);}
   refresh();
 }
 async function loadMarket(){
   const note=document.getElementById('marketNote'),grid=document.getElementById('marketGrid');
+  note.textContent='正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
   try{
     const r=await api('/api/plugins/market');
     note.textContent=r.note||'';
@@ -435,17 +538,17 @@ async function loadMarket(){
       <div class="card bot-card"><div class="bot-head">
         <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
-        <div><h3>${esc(p.name||p.id)}</h3><div class="muted small">v${esc(p.version||'')} · ${esc(p.author||'')}</div></div></div>
+        <div><h3>${esc(p.name||p.id)}</h3><div class="muted small">${esc(p.author||'')} · ★ ${esc(p.stars||0)}</div></div></div>
         <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
-        <div class="bot-foot"><span class="sp"></span>
+        <div class="bot-foot"><span class="tag">SkyBOT 插件</span><span class="sp"></span>
         <button class="btn sm" onclick="installMarket('${esc(p.repo||'')}')">安装</button></div></div>`).join('')
-      ||(r.note?'':'<p class="muted">市场里暂时没有插件</p>');
+      ||'<p class="muted">市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）</p>';
   }catch(e){note.textContent='市场加载失败：'+e.message;}
 }
 async function installMarket(repo){
   if(!repo){toast('这个插件没给仓库地址');return;}
   toast('正在安装…');
-  try{const r=await api('/api/plugins/install-github',{repo});toast('插件「'+r.name+'」已安装');}
+  try{const r=await api('/api/plugins/install-link',{repo});toast('插件「'+r.name+'」已安装');}
   catch(e){toast('安装失败：'+e.message);}
   refresh();
 }
@@ -890,7 +993,6 @@ function renderSettings(){
   document.getElementById('setPort').value=s.port;
   document.getElementById('setLan').value=s.lan?'1':'0';
   document.getElementById('setProxy').value=s.proxy||'';
-  document.getElementById('setMarket').value=s.marketUrl||'';
   document.getElementById('setAutostart').checked=!!s.autostart;
   document.getElementById('setOpenBrowser').checked=s.openBrowser!==false;
   document.getElementById('setAutoUpdate').checked=s.autoCheckUpdate!==false;
@@ -910,10 +1012,9 @@ async function saveSettings(silent){
   const s=S.config.settings;
   const payload={theme:s.theme,accent:s.accent,
     fontSize:document.getElementById('fontSizeSel').value,
-    port:parseInt(document.getElementById('setPort').value||'6185'),
+    port:parseInt(document.getElementById('setPort').value||'7473'),
     lan:document.getElementById('setLan').value==='1',
     proxy:document.getElementById('setProxy').value.trim(),
-    marketUrl:document.getElementById('setMarket').value.trim(),
     autostart:document.getElementById('setAutostart').checked,
     openBrowser:document.getElementById('setOpenBrowser').checked,
     autoCheckUpdate:document.getElementById('setAutoUpdate').checked};

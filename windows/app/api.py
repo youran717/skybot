@@ -174,6 +174,15 @@ class Api:
                         target["cfg"]["onebotPort"] = max([7473] + used) + 1
                         target["cfg"].setdefault("onebotReverse", True)
                     cfg["bots"].append(target)
+                if target.get("platform") == "qq":
+                    try:
+                        _p = int(target["cfg"].get("onebotPort") or 7474)
+                    except Exception:
+                        return 400, {"error": "WS端口要填数字，例如 7474（中文提示）"}
+                    if _p in (6185, 6199, 7473):
+                        return 400, {"error": "WS端口 %d 和 AstrBot/SkyBOT控制台撞了，"
+                                              "换 7474 起的端口（中文提示）" % _p}
+                    target["cfg"]["onebotPort"] = _p
                 core.save_config()
                 core.restart_bot(target["id"])
                 core.log("机器人配置已保存：%s" % target["name"])
@@ -620,6 +629,14 @@ class Api:
                           "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
+                try:
+                    _sp = int(s.get("port") or 7473)
+                except Exception:
+                    return 400, {"error": "控制台端口要填数字，例如 7473（中文提示）"}
+                if _sp in (6185, 6199):
+                    return 400, {"error": "控制台端口 %d 是 AstrBot 的端口，"
+                                          "SkyBOT 用 7473，别撞（中文提示）" % _sp}
+                s["port"] = _sp
                 if incoming.get("adminPassword"):
                     s["adminSalt"] = secrets.token_hex(8)
                     s["adminPassHash"] = hashlib.sha256(

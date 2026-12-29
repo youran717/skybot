@@ -612,7 +612,8 @@ class AstrBotIO {
                             if ("qq".equals(Core.js(ob, "platform", "")))
                                 usedPorts.add(Core.ji(ob, "onebotPort", 0));
                     }
-                    if (port <= 0 || usedPorts.contains(port))
+                    if (port <= 0 || port == 6185 || port == 6199
+                            || port == 7473 || usedPorts.contains(port))
                         port = core.nextOnebotPort();
                     Core.jp(b, "onebotPort", port);
                     Core.jp(b, "onebotReverse",

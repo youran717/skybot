@@ -245,7 +245,7 @@ def _export_bot(bot, include_secrets):
         entry.update({
             "type": "aiocqhttp",
             "ws_reverse_host": "0.0.0.0",
-            "ws_reverse_port": int(c.get("onebotPort") or 6199),
+            "ws_reverse_port": int(c.get("onebotPort") or 7474),
             "ws_reverse_token": _secret(c.get("onebotToken", ""), include_secrets),
         })
         if _s(c.get("onebotForward")):
@@ -648,8 +648,10 @@ def apply_import(plan, cfg, uid_fn):
         c = dict(b["cfg"])
         if b["platform"] == "qq":
             port = int(c.get("onebotPort") or 7474)
-            while port in used_ports:
-                port += 1
+            if port in (6185, 6199, 7473) or port in used_ports:
+                port = 7474
+                while port in used_ports:
+                    port += 1
             c["onebotPort"] = port
             used_ports.add(port)
         cfg.setdefault("bots", []).append({

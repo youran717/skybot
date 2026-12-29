@@ -94,6 +94,7 @@ public class Core {
         pluginManager=new PluginManager(this);
         mcp=new McpClient(this);
         migrateStores();
+        migrateAstrbotPorts();
         buildRuntimes();
         loadPersisted();
     }
@@ -681,6 +682,16 @@ public class Core {
         synchronized(bots){ for(JSONObject b:bots)
             if(platform.equals(js(b,"platform",""))) n++; }
         return n;
+    }
+    /** 旧配置 QQ 端口撞 AstrBot 6185/6199（或控制台 7473）时迁到 7474 起空闲端口。 */
+    void migrateAstrbotPorts(){
+        boolean changed=false;
+        synchronized(bots){ for(JSONObject b:bots){
+            if(!"qq".equals(js(b,"platform",""))) continue;
+            int p=ji(b,"onebotPort",7474);
+            if(p==6185||p==6199||p==7473){ jp(b,"onebotPort",nextOnebotPort()); changed=true; }
+        }}
+        if(changed){ saveBots(); log("QQ 个人号端口和 AstrBot 撞了，已自动换到 7474 起的端口，LLBot 那边记得改填新端口"); }
     }
     public int nextOnebotPort(){
         int p=7474; Set<Integer> used=new HashSet<Integer>();
@@ -2269,7 +2280,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.4-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.5-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2278,7 +2289,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.4-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.5-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2451,7 +2462,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.2.4-test");
+            root.put("app","skybot"); root.put("version","0.2.5-test");
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -2527,7 +2538,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.2.4-test";
+    public static final String APP_VERSION="0.2.5-test";
     public static final String UPDATE_REPO="youran717/skybot";
     String updateRepo(){
         String repo=cfg("updateRepo","").trim();
