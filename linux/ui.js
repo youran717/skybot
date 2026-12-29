@@ -412,6 +412,7 @@ function renderPlugins(){
         <span class="small muted">${p.enabled?'已启用':'已停用'}</span><span class="sp"></span>
         ${p.hasPages?`<button class="btn sm" onclick="openPluginPanel('${p.id}')">扩展面板</button>`:''}
         ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
+        ${(window._plugUpdates||[]).filter(u=>u.id===p.id).map(u=>`<button class="btn sm" onclick="updatePlugins([window._plugUpdates.find(x=>x.id===p.id)])">更新到 v${esc(u.newVersion)}</button>`).join('')}
         <button class="btn ghost sm" onclick="reloadPlugin('${p.id}')">重载</button>
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
@@ -427,7 +428,9 @@ function openPluginPanel(id){
     sel+`<iframe id="plugPanelFrame" sandbox="allow-scripts allow-same-origin allow-forms"
       src="/plugin-pages/${encodeURIComponent(id)}/${encodeURIComponent(pages[0].name)}/?t=${Date.now()}"
       style="width:100%;height:520px;border:1px solid var(--border,#d7e6f5);border-radius:12px;background:#fff"></iframe>`,
-    `<button class="btn ghost" onclick="closeModal()">关闭</button>`);
+    `${(window._plugUpdates||[]).filter(u=>u.id===id).map(u=>`<button class="btn" onclick="closeModal();updatePlugins([window._plugUpdates.find(x=>x.id===id)])">更新到 v${esc(u.newVersion)}</button>`).join('')}
+     <button class="btn ghost" onclick="closeModal();reloadPlugin(id)">重载</button>
+     <button class="btn ghost" onclick="closeModal()">关闭</button>`);
   const m=document.querySelector('.modal');if(m)m.style.width='880px';
 }
 function switchPluginPage(id,page){
@@ -515,6 +518,45 @@ async function savePluginConfig(){
 async function togglePlugin(id,on){
   await api('/api/plugins/toggle',{id,enabled:on});
   toast(on?'插件已启用':'插件已停用');refresh();
+}
+let _plugUpdateChecked=false;
+async function checkPluginUpdates(manual){
+  if(!manual&&_plugUpdateChecked)return;
+  _plugUpdateChecked=true;
+  try{
+    const r=await api('/api/plugins/check-updates');
+    window._plugUpdates=r.updates||[];
+    renderPlugins();
+    if(!window._plugUpdates.length){if(manual)toast('插件已是最新');return;}
+    const sig=window._plugUpdates.map(u=>u.id+':'+u.newVersion).join(',');
+    if(!manual&&localStorage.getItem('plugUpdateDismissed')===sig)return;
+    const rows=window._plugUpdates.map((u,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" class="plug-upd-check" data-i="${i}" checked><span>${esc(u.name)} v${esc(u.version)} → v${esc(u.newVersion)}</span></label>`).join('');
+    openModal('插件有更新（'+window._plugUpdates.length+' 个）',
+      '<p class="muted small">启动检查发现以下插件有新版本，勾选后点选择更新，或一键全部更新。</p>'+rows,
+      `<button class="btn ghost" onclick="dismissPluginUpdates('${sig}')">不更新</button>
+       <button class="btn ghost" onclick="updateSelectedPlugins()">选择更新</button>
+       <button class="btn" onclick="updatePlugins(window._plugUpdates)">一键更新</button>`);
+  }catch(e){if(manual)toast('检查插件更新失败：'+e.message);}
+}
+function dismissPluginUpdates(sig){
+  localStorage.setItem('plugUpdateDismissed',sig);closeModal();
+}
+async function updateSelectedPlugins(){
+  const sel=[...document.querySelectorAll('.plug-upd-check')]
+    .filter(x=>x.checked).map(x=>window._plugUpdates[Number(x.dataset.i)]);
+  if(!sel.length){toast('没选插件');return;}
+  updatePlugins(sel);
+}
+async function updatePlugins(list){
+  closeModal();
+  let ok=0;const fails=[];
+  for(const u of list){
+    try{await runInstallJob('/api/plugins/install-link',{repo:u.link},'更新插件 '+u.name);ok++;}
+    catch(e){fails.push(u.name+'：'+e.message);}
+  }
+  window._plugUpdates=(window._plugUpdates||[]).filter(u=>!list.includes(u));
+  toast('插件更新完成 '+ok+' 个'+(fails.length?'，失败：'+fails.join('；'):''));
+  await refresh();
 }
 async function reloadPlugin(id){
   try{await api('/api/plugins/reload',{id});toast('插件已重载');refresh();}
@@ -1631,6 +1673,7 @@ async function doChangePassword(){
   if(S&&S.config.settings.autoCheckUpdate!==false)
     checkUpdate().then(()=>{const d=document.getElementById('updateDesc');
       if(d&&d.textContent.startsWith('有新版本'))toast(d.textContent);}).catch(()=>{});
+  checkPluginUpdates(false);
   setInterval(async()=>{
     const active=document.querySelector('.page.show');
     await refresh();

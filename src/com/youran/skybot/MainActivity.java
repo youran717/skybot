@@ -4222,8 +4222,137 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 服务启停 ----------
+    static boolean pluginUpdateChecked = false;
+    java.util.List<PluginManager.PluginUpdate> pluginUpdates =
+        new java.util.ArrayList<PluginManager.PluginUpdate>();
+    PluginManager.PluginUpdate updateFor(String pluginId) {
+        for (PluginManager.PluginUpdate u : pluginUpdates)
+            if (u.local.id.equals(pluginId)) return u;
+        return null;
+    }
+    /** 启动服务器后检查插件更新：弹窗选不更新/一键更新/选择更新。 */
+    void checkPluginUpdatesOnStart(final boolean manual) {
+        if (!manual && pluginUpdateChecked) return;
+        pluginUpdateChecked = true;
+        new Thread(new Runnable() {
+            public void run() {
+                final java.util.List<PluginManager.PluginUpdate> ups;
+                try { ups = core.pluginManager.checkPluginUpdates(); }
+                catch (Exception e) { return; }
+                handler.post(new Runnable() {
+                    public void run() {
+                        pluginUpdates = ups;
+                        if (ups.isEmpty()) {
+                            if (manual) toast("插件已是最新");
+                            return;
+                        }
+                        StringBuilder sig = new StringBuilder();
+                        StringBuilder msg = new StringBuilder();
+                        for (PluginManager.PluginUpdate u : ups) {
+                            sig.append(u.local.id).append(":")
+                               .append(u.market.version).append(",");
+                            msg.append(u.local.name).append(" v")
+                               .append(u.local.version).append(" → v")
+                               .append(u.market.version).append("\n");
+                        }
+                        if (!manual && sig.toString().equals(
+                                core.cfg("pluginUpdateDismissed", "")))
+                            return;
+                        final String signature = sig.toString();
+                        dlg().setTitle("插件有更新（" + ups.size() + " 个）")
+                            .setMessage(msg.toString().trim())
+                            .setPositiveButton("一键更新",
+                                new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    updatePluginsUi(ups);
+                                }
+                            })
+                            .setNeutralButton("选择更新",
+                                new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    choosePluginUpdates(ups);
+                                }
+                            })
+                            .setNegativeButton("不更新",
+                                new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    core.setCfg("pluginUpdateDismissed",
+                                            signature);
+                                }
+                            }).show();
+                    }
+                });
+            }
+        }).start();
+    }
+    void choosePluginUpdates(
+            final java.util.List<PluginManager.PluginUpdate> ups) {
+        CharSequence[] names = new CharSequence[ups.size()];
+        final boolean[] checked = new boolean[ups.size()];
+        for (int i = 0; i < ups.size(); i++) {
+            PluginManager.PluginUpdate u = ups.get(i);
+            names[i] = u.local.name + " v" + u.local.version
+                    + " → v" + u.market.version;
+            checked[i] = true;
+        }
+        dlg().setTitle("选择要更新的插件")
+            .setMultiChoiceItems(names, checked,
+                new DialogInterface.OnMultiChoiceClickListener() {
+                public void onClick(DialogInterface d, int w, boolean c) {
+                    checked[w] = c;
+                }
+            })
+            .setPositiveButton("更新所选", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    java.util.List<PluginManager.PluginUpdate> sel =
+                        new java.util.ArrayList<PluginManager.PluginUpdate>();
+                    for (int i = 0; i < ups.size(); i++)
+                        if (checked[i]) sel.add(ups.get(i));
+                    if (sel.isEmpty()) toast("没选插件");
+                    else updatePluginsUi(sel);
+                }
+            })
+            .setNegativeButton("不更新", null).show();
+    }
+    void updatePluginsUi(
+            final java.util.List<PluginManager.PluginUpdate> ups) {
+        final InstallProgress ip = showInstallProgress("更新插件");
+        new Thread(new Runnable() {
+            public void run() {
+                int ok = 0;
+                StringBuilder fail = new StringBuilder();
+                for (PluginManager.PluginUpdate u : ups) {
+                    try {
+                        String link = u.market.downloadUrl.length() > 0
+                                ? u.market.downloadUrl : u.market.htmlUrl;
+                        PluginManager.Staged staged =
+                                core.pluginManager.stageFromUrl(link, ip);
+                        core.pluginManager.installStaged(staged, ip);
+                        ok++;
+                    } catch (Exception e) {
+                        fail.append(u.local.name).append("：")
+                            .append(e.getMessage()).append("\n");
+                    }
+                }
+                final int okCount = ok;
+                final String failText = fail.toString();
+                if (failText.length() == 0) ip.finish("插件更新完成");
+                else ip.fail("部分插件更新失败");
+                handler.post(new Runnable() {
+                    public void run() {
+                        pluginUpdates.clear();
+                        toast("插件更新完成 " + okCount + " 个"
+                            + (failText.length() > 0
+                                ? "，失败：" + failText.trim() : ""));
+                        showTab(4);
+                    }
+                });
+            }
+        }).start();
+    }
     void startBot() {
         core.setDesiredRunning(true);
+        checkPluginUpdatesOnStart(false);
         try { startBotService(); } catch (Exception e) {
             toast("启动失败：" + e.getMessage());
         }
@@ -4234,6 +4363,8 @@ public class MainActivity extends Activity {
     }
     void restartBot() {
         core.setDesiredRunning(true);
+        pluginUpdateChecked = false;
+        checkPluginUpdatesOnStart(false);
         toast("正在重启（保留配置与登录态）");
         new Thread(new Runnable() {
             public void run() {
@@ -7602,6 +7733,11 @@ public class MainActivity extends Activity {
 
         section("已安装的 Python 插件");
         LinearLayout ic = card();
+        Button checkUpd = btn("检查插件更新", false);
+        checkUpd.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { checkPluginUpdatesOnStart(true); }
+        });
+        ic.addView(checkUpd);
         Button reloadAll = btn("重载全部插件", false);
         reloadAll.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { reloadPluginUi(null); }
@@ -7704,6 +7840,21 @@ public class MainActivity extends Activity {
                     item.addView(entryRow);
                 }
                 LinearLayout actRow = row();
+                final PluginManager.PluginUpdate upd = updateFor(p.id);
+                if (upd != null) {
+                    Button update = btn("更新到 v" + upd.market.version, true);
+                    update.setOnClickListener(new View.OnClickListener() {
+                        public void onClick(View v) {
+                            java.util.List<PluginManager.PluginUpdate> one =
+                                new java.util.ArrayList<PluginManager.PluginUpdate>();
+                            one.add(upd);
+                            updatePluginsUi(one);
+                        }
+                    });
+                    actRow.addView(update,
+                        new LinearLayout.LayoutParams(0, -2, 1));
+                    actRow.addView(spacer(8));
+                }
                 Button reload = btn("重载插件", false);
                 reload.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) { reloadPluginUi(p); }
@@ -7833,6 +7984,30 @@ public class MainActivity extends Activity {
         titleBox.addView(tv(p.name + " · 面板", 16, INK, true));
         titleBox.addView(tv("pages/" + page + "（插件自带页面）", 12, MUTED, false));
         bar.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1));
+        final PluginManager.PluginUpdate panelUpd = updateFor(p.id);
+        if (panelUpd != null) {
+            Button update = btn("更新到 v" + panelUpd.market.version, true);
+            update.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    closePluginPanel();
+                    java.util.List<PluginManager.PluginUpdate> one =
+                        new java.util.ArrayList<PluginManager.PluginUpdate>();
+                    one.add(panelUpd);
+                    updatePluginsUi(one);
+                }
+            });
+            bar.addView(update);
+            bar.addView(spacer(8));
+        }
+        Button reloadPanel = btn("重载", false);
+        reloadPanel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                closePluginPanel();
+                reloadPluginUi(p);
+            }
+        });
+        bar.addView(reloadPanel);
+        bar.addView(spacer(8));
         Button close = btn("关闭", false);
         close.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { closePluginPanel(); }

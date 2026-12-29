@@ -952,6 +952,36 @@ public class PluginManager {
         return null;
     }
 
+    public static class PluginUpdate {
+        public PluginInfo local;
+        public GithubPlugin market;
+    }
+
+    /** 检查已装插件更新：拉 AstrBot + SkyBOT 市场，按版本比对。 */
+    public java.util.List<PluginUpdate> checkPluginUpdates() {
+        loadAll();
+        java.util.Map<String, PluginUpdate> byId =
+            new java.util.LinkedHashMap<String, PluginUpdate>();
+        java.util.List<GithubPlugin> all =
+            new java.util.ArrayList<GithubPlugin>();
+        try { all.addAll(fetchAstrbotMarket()); } catch (Exception ignored) {}
+        try { all.addAll(fetchGithubMarket()); } catch (Exception ignored) {}
+        for (GithubPlugin g : all) {
+            if (g.version == null || g.version.length() == 0) continue;
+            PluginInfo local = findInstalledForMarket(g);
+            if (local == null) continue;
+            if (compareVersion(g.version, local.version) <= 0) continue;
+            PluginUpdate old = byId.get(local.id);
+            if (old == null
+                    || compareVersion(g.version, old.market.version) > 0) {
+                PluginUpdate u = new PluginUpdate();
+                u.local = local; u.market = g;
+                byId.put(local.id, u);
+            }
+        }
+        return new java.util.ArrayList<PluginUpdate>(byId.values());
+    }
+
     public PluginInfo findInstalled(String id) {
         synchronized (installed) {
             for (PluginInfo p : installed) if (p.id.equals(id)) return p;

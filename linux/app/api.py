@@ -775,6 +775,8 @@ class Api:
             if path == "/api/plugins/reload" and method == "POST":
                 core.load_plugins()
                 return 200, {"ok": True}
+            if path == "/api/plugins/check-updates":
+                return 200, {"updates": self._plugin_updates()}
 
             # ---------- pip ----------
             if path == "/api/pip/list":
@@ -1271,6 +1273,73 @@ class Api:
         "https://cdn.jsdelivr.net/gh/AstrBotDevs/AstrBot_Plugins_Collection"
         "@main/plugin_cache_original.json",
     )
+
+    @staticmethod
+    def _ver_key(v):
+        parts = []
+        for seg in str(v or "").strip().lstrip("vV").replace("-", ".").split("."):
+            num = ""
+            for ch in seg:
+                if ch.isdigit():
+                    num += ch
+                else:
+                    break
+            parts.append(int(num) if num else 0)
+        return tuple(parts) or (0,)
+
+    def _plugin_updates(self):
+        """启动检查插件更新：拉双市场与已装版本比对。"""
+        core = self.core
+        core.scan_plugins()
+        def norm(s):
+            v = str(s or "").strip().lower()
+            for pre in ("astrbot_plugin_", "astrbot-plugin-",
+                        "skybot-plugin-", "astrbot_", "skybot_"):
+                if v.startswith(pre):
+                    v = v[len(pre):]
+            return "".join(ch for ch in v if ch.isalnum())
+        installed = {}
+        for pid, meta in (core.plugin_meta or {}).items():
+            for key in (pid, meta.get("name"), meta.get("display_name")):
+                k = norm(key)
+                if k:
+                    installed[k] = (pid, meta)
+        out = {}
+        for source in ("astrbot", "skybot"):
+            try:
+                items = self._plugin_market(source, "", 100000)["items"]
+            except Exception:
+                continue
+            for it in items:
+                ver = str(it.get("version") or "").strip()
+                if not ver:
+                    continue
+                hit = None
+                for key in (it.get("id"), it.get("name"),
+                            it.get("displayName")):
+                    hit = installed.get(norm(key))
+                    if hit:
+                        break
+                if not hit:
+                    repo = str(it.get("repo") or "")
+                    tail = repo.rstrip("/").rsplit("/", 1)[-1]
+                    hit = installed.get(norm(tail))
+                if not hit:
+                    continue
+                pid, meta = hit
+                if self._ver_key(ver) <= self._ver_key(meta.get("version")):
+                    continue
+                old = out.get(pid)
+                if old and self._ver_key(old["newVersion"]) >= self._ver_key(ver):
+                    continue
+                out[pid] = {
+                    "id": pid,
+                    "name": meta.get("display_name") or meta.get("name") or pid,
+                    "version": meta.get("version") or "",
+                    "newVersion": ver,
+                    "link": it.get("downloadUrl") or it.get("repo") or "",
+                }
+        return sorted(out.values(), key=lambda x: x["name"])
 
     def _plugin_market(self, source="skybot", q="", limit=60):
         """插件市场双切换：skybot = GitHub topic:skybot-plugin；
