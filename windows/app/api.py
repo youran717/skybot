@@ -237,7 +237,9 @@ class Api:
 
     # ---------- 鉴权 ----------
     def need_login(self, handler):
-        # AstrBot 式：控制台一律先登录（固定用户名 skybot），长会话 30 天
+        # 0.5.7：Windows 版不要登录密码，控制台只绑本机 127.0.0.1，
+        # 打开直接用；只有 Linux/Termux 网页保留登录。
+        return False
         s = self.core.config["settings"]
         if not s.get("adminPassHash"):
             return False
@@ -899,14 +901,16 @@ class Api:
                     return 400, {"error": "控制台端口 %d 和 QQ 个人号端口"
                                           "撞了，SkyBOT 统一用 7493"
                                           "（中文提示）" % _sp}
-                for k in ("theme", "accent", "fontSize", "lan", "autostart",
+                for k in ("theme", "accent", "fontSize", "autostart",
                           "openBrowser", "proxy", "pipMirror", "marketUrl",
                           "language", "themeMode",
                           "marketSource", "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
                 s["port"] = _sp
-                if incoming.get("adminPassword"):
+                s["lan"] = False  # 0.5.7 Windows 无密码，控制台只绑本机
+                s["mustChangePassword"] = False
+                if False and incoming.get("adminPassword"):
                     s["adminSalt"] = secrets.token_hex(8)
                     s["adminPassHash"] = hashlib.sha256(
                         (s["adminSalt"] + incoming["adminPassword"]).encode()).hexdigest()

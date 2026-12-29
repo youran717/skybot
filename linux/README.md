@@ -1,17 +1,17 @@
-# SkyBOT Linux / Termux 版 0.5.6
+# SkyBOT Linux / Termux 版 0.5.7
 
 和 Windows 版、安卓版功能对齐的 SkyBOT：六个平台（微信 ClawBot 扫码、
 QQ 个人号 OneBot v11、QQ 官方、Discord、Telegram、Matrix）、插件
 （SkyBOT 原生格式 + AstrBot 插件兼容）、知识库、未来任务、pip 装库。
 纯 Python 标准库，不用装任何第三方依赖，Python 3.9 以上即可。
 
-> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.5.6**。
+> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.5.7**。
 > 插件市场双切换（SkyBOT / AstrBot）、内存存储 GB 显示、应用内下载更新、
 > 控制台端口 7493，三端同一口径；安卓和 Windows 由另一路同步，本目录只管 Linux 版。
 
 启动后终端会打印纯字符云朵 + SKYBOT 大字横幅（浅蓝/白色，无图片无蓝底），
 控制台地址默认 **http://127.0.0.1:7493**，只打印地址、不强开浏览器，
-自己用浏览器打开即可。控制台界面适配电脑和手机：窄屏菜单变顶部横向条、
+自己用浏览器打开即可。网页需要登录：固定用户名 skybot，随机初始密码在终端日志里看，登录一次保留 30 天，进去设置自己的密码（安卓和 Windows 版不要密码，只有 Linux/Termux 网页要）。控制台界面适配电脑和手机：窄屏菜单变顶部横向条、
 卡片堆叠。
 
 ## 一条命令安装
@@ -40,8 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install
 ### 已经下载了 tar.gz 包
 
 ```bash
-tar -xzf skybot-linux-0.5.6.tar.gz
-cd skybot-linux-0.5.6
+tar -xzf skybot-linux-0.5.7.tar.gz
+cd skybot-linux-0.5.7
 ./install.sh
 ```
 

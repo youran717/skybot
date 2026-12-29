@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.5.6.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.5.7.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -16,7 +16,7 @@
 - `app/platforms.py`：六平台（微信 ClawBot iLink 扫码、QQ 个人号 OneBot v11
   反向监听+正向连接、QQ 官方网关、Discord Gateway、Telegram 长轮询、
   Matrix /sync），协议照安卓版源码移植，纯标准库含自写 WebSocket。
-- `app/api.py`：本机 HTTP 接口；局域网模式要管理员密码；密钥接口脱敏、日志脱敏。
+- `app/api.py`：本机 HTTP 接口；不要登录密码、只绑本机 127.0.0.1；密钥接口脱敏、日志脱敏。
 - `app/pluginapi.py`：插件 API。SkyBOT 原生格式（Star/command/keyword/on_message）
   不变；同时注入 `astrbot.api.*` 兼容模块（Star/register/Context、
   filter.command/command_group/regex/event_message_type/on_llm_request 等、
@@ -60,6 +60,9 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.5.7
+- Windows 版不要登录密码：不生成初始密码、控制台打开直接用、只绑本机 127.0.0.1（局域网访问已关）；只有 Linux/Termux 网页保留登录。
 
 ## 0.5.6
 - 控制台照 AstrBot 重排（电脑左栏分组、手机抽屉）；终端启动后全部机器人自动连接，网页不再单独启停全局。

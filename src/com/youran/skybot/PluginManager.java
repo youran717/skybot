@@ -1894,7 +1894,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.6");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.7");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

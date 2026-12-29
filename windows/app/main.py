@@ -36,7 +36,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.6"
+VERSION = "0.5.7"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -206,7 +206,7 @@ class Core:
                              if isinstance(v, (int, float)) and v > _now}
         except Exception:
             self.sessions = {}
-        self.initial_password = self._ensure_admin_password()
+        self.initial_password = ""  # 0.5.7 Windows 不要登录密码，不生成初始密码
         self._save_timer = None
         self._apply_proxy()
         self.scan_plugins()
@@ -1723,16 +1723,9 @@ def main():
         if not args.no_browser:
             open_console("http://127.0.0.1:%d/" % port)
         return
-    server, real_port = serve(core, port, bool(settings.get("lan")))
+    server, real_port = serve(core, port, False)  # 0.5.7 无密码，只绑本机
     url = "http://127.0.0.1:%d/" % real_port
     core.log("SkyBOT %s 控制台已启动：%s（数据目录 %s）" % (VERSION, url, data_dir))
-    if core.initial_password:
-        print("=" * 56, flush=True)
-        print("SkyBOT 初始登录账号（首次登录后请改密码）", flush=True)
-        print("  用户名: skybot", flush=True)
-        print("  初始密码: " + core.initial_password, flush=True)
-        print("=" * 56, flush=True)
-        core.log("初始登录账号 skybot，初始密码见终端（首次登录后请改密码）")
     threading.Thread(target=core.scheduler_loop, daemon=True).start()
     # 跟 AstrBot 一样：终端启动后全部启动，网页不再单独启停全局
     core.start_all()

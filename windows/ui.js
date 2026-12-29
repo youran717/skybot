@@ -1107,14 +1107,11 @@ function renderSettings(){
   document.getElementById('darkSwitch').checked=document.documentElement.dataset.theme==='dark';
   document.getElementById('fontSizeSel').value=s.fontSize||'standard';
   document.getElementById('setPort').value=s.port;
-  document.getElementById('setLan').value=s.lan?'1':'0';
   document.getElementById('setProxy').value=s.proxy||'';
   document.getElementById('setMarketUrl').value=s.marketUrl||'';
   document.getElementById('setAutostart').checked=!!s.autostart;
   document.getElementById('setOpenBrowser').checked=s.openBrowser!==false;
   document.getElementById('setAutoUpdate').checked=s.autoCheckUpdate!==false;
-  document.getElementById('adminPwHint').textContent=s.hasAdminPassword
-    ?'已设管理员密码，填新密码可更换。':'还没设密码；开局域网前请先设密码。';
   document.getElementById('accentRow').innerHTML=ACCENTS.map(([name,color])=>
     `<button title="${name}" onclick="setAccent('${color}')" style="width:24px;height:24px;border-radius:50%;background:${color};border:2px solid #fff;${s.accent===color?'box-shadow:0 0 0 2px '+color:''}"></button>`).join('');
   document.getElementById('envInfo').innerHTML=`
@@ -1134,20 +1131,14 @@ async function saveSettings(silent){
   const payload={theme:s.theme,accent:s.accent,
     fontSize:document.getElementById('fontSizeSel').value,
     port:parseInt(document.getElementById('setPort').value||'7493'),
-    lan:document.getElementById('setLan').value==='1',
+    lan:false,
     proxy:document.getElementById('setProxy').value.trim(),
     marketUrl:document.getElementById('setMarketUrl').value.trim(),
     marketSource:marketSource,
     autostart:document.getElementById('setAutostart').checked,
     openBrowser:document.getElementById('setOpenBrowser').checked,
     autoCheckUpdate:document.getElementById('setAutoUpdate').checked};
-  const pw=document.getElementById('setAdminPw').value;
-  if(pw)payload.adminPassword=pw;
-  if(payload.lan&&!s.hasAdminPassword&&!pw){
-    toast('开局域网访问前请先设管理员密码');return;
-  }
   try{const r=await api('/api/settings/save',{settings:payload});
-    document.getElementById('setAdminPw').value='';
     if(!silent)toast('设置已保存。'+(r.note||''));
     refresh();
   }catch(e){toast(e.message);}
@@ -1582,36 +1573,10 @@ function toggleOptSub(id){document.getElementById(id).classList.toggle('show');}
 document.addEventListener('click',e=>{
   if(!e.target.closest('.opt-wrap'))closeOptions();});
 function optCheckUpdate(){closeOptions();go('settings');checkUpdate();}
-function optChangePassword(){
-  closeOptions();
-  openModal('修改密码',
-    '<p class="muted small">'+t_('设置控制台管理员密码（局域网访问时要用）。')+'</p>'
-    +'<input id="optPw1" type="password" placeholder="'+t_('新密码')+'" style="width:100%;margin-top:10px">'
-    +'<input id="optPw2" type="password" placeholder="'+t_('再输一次')+'" style="width:100%;margin-top:10px">',
-    '<button class="btn ghost" onclick="closeModal()">'+t_('取消')+'</button>'
-    +'<button class="btn" onclick="doChangePassword()">'+t_('保存')+'</button>');
-}
-async function doChangePassword(){
-  const p1=document.getElementById('optPw1').value;
-  const p2=document.getElementById('optPw2').value;
-  if(!p1){toast('先填新密码');return;}
-  if(p1!==p2){toast('两次密码不一致');return;}
-  try{await api('/api/settings/save',{settings:{adminPassword:p1}});
-    closeModal();toast('密码已修改');refresh();
-  }catch(e){toast(e.message);}
-}
 
 /* ---------- 启动 ---------- */
 (async function init(){
   await refresh();
-  if(S&&S.config.settings.mustChangePassword){
-    openModal('请设置新密码',
-      '<p class="muted small">你用的是终端日志里的初始密码（用户名 skybot）。'
-      +'设置自己的密码后才能继续使用，登录会话保留 30 天。</p>'
-      +'<input id="optPw1" type="password" placeholder="新密码（至少 8 位）" style="width:100%;margin-top:10px">'
-      +'<input id="optPw2" type="password" placeholder="再输一次" style="width:100%;margin-top:10px">',
-      '<button class="btn" onclick="doChangePassword()">保存新密码</button>');
-  }
   if(S&&S.config.settings.theme)setTheme(S.config.settings.theme,false);
   if(S)applyLanguage(S.config.settings.language||'zh');
   if(S&&S.config.settings.pipMirror)
