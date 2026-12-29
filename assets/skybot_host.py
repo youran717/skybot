@@ -1426,12 +1426,1015 @@ class Host:
                 return
 
 
-if __name__ == "__main__":
+# ---------------- 纯 Python 替身（安卓无轮子库：yaml/pydantic/mcp） ----------------
+# 安卓 arm64 上 pydantic-core / PyYAML / mcp 没有可用轮子，pip 装不上。
+# 这里预置纯 Python 替身：真实库能导入就用真实库，导入失败才装替身，
+# 插件 import yaml / pydantic / mcp 不再报错。替身只覆盖常用 API，
+# 深度校验/协议细节与原库不完全一致，日志与文档里如实标注。
+
+def _stub_module(name, **attrs):
+    mod = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(mod, k, v)
+    mod.__skybot_stub__ = True
+    sys.modules[name] = mod
+    return mod
+
+
+def _real_import_ok(name, attr=None):
     try:
-        Host().run()
-    except BaseException:
-        traceback.print_exc()
-        sys.exit(1)
+        mod = __import__(name)
+        if getattr(mod, "__skybot_stub__", False):
+            return False
+        if attr and not hasattr(mod, attr):
+            return False
+        return True
+    except Exception:
+        sys.modules.pop(name, None)
+        return False
+
+
+# ----- yaml（PyYAML 常用子集：safe_load / safe_dump / load / dump） -----
+def _yaml_scalar(s):
+    s = s.strip()
+    if s == "" or s in ("~", "null", "Null", "NULL"):
+        return None
+    if s in ("true", "True", "TRUE"):
+        return True
+    if s in ("false", "False", "FALSE"):
+        return False
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        body = s[1:-1]
+        if s[0] == '"':
+            try:
+                return json.loads(s)
+            except Exception:
+                return body
+        return body.replace("''", "'")
+    if s.startswith("[") and s.endswith("]"):
+        inner = s[1:-1].strip()
+        if not inner:
+            return []
+        return [_yaml_scalar(x) for x in _yaml_split(inner)]
+    if s.startswith("{") and s.endswith("}"):
+        inner = s[1:-1].strip()
+        out = {}
+        if inner:
+            for part in _yaml_split(inner):
+                k, _, v = part.partition(":")
+                out[_yaml_scalar(k)] = _yaml_scalar(v)
+        return out
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    return s
+
+
+def _yaml_split(s):
+    parts, depth, cur, quote = [], 0, "", None
+    for ch in s:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+            cur += ch
+        elif ch in "[{":
+            depth += 1
+            cur += ch
+        elif ch in "]}":
+            depth -= 1
+            cur += ch
+        elif ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur)
+    return parts
+
+
+def _yaml_parse(text):
+    lines = []
+    for raw in str(text).splitlines():
+        if raw.strip() in ("---", "..."):
+            continue
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        lines.append((indent, stripped))
+    if not lines:
+        return None
+    pos = [0]
+
+    def parse_block(indent):
+        if pos[0] >= len(lines):
+            return None
+        ind, content = lines[pos[0]]
+        if ind < indent:
+            return None
+        if content.startswith("- ") or content == "-":
+            out = []
+            while pos[0] < len(lines):
+                ind, content = lines[pos[0]]
+                if ind != indent or not (content.startswith("- ")
+                                         or content == "-"):
+                    break
+                rest = content[1:].strip()
+                pos[0] += 1
+                if not rest:
+                    out.append(parse_block(indent + 1))
+                elif re.match(r"^[^:\[\]{},]+:\s", rest + " ") and \
+                        not rest.startswith(("http://", "https://")):
+                    # "- key: value" 形式的字典项，后续同缩进键并入
+                    item = {}
+                    k, _, v = rest.partition(":")
+                    item[_yaml_scalar(k)] = _yaml_value(v.strip(), indent + 2)
+                    while pos[0] < len(lines) and lines[pos[0]][0] > indent:
+                        sub = parse_block(lines[pos[0]][0])
+                        if isinstance(sub, dict):
+                            item.update(sub)
+                        else:
+                            break
+                    out.append(item)
+                else:
+                    out.append(_yaml_scalar(rest))
+            return out
+        out = {}
+        while pos[0] < len(lines):
+            ind, content = lines[pos[0]]
+            if ind != indent or content.startswith("- "):
+                break
+            k, sep, v = content.partition(":")
+            if not sep:
+                pos[0] += 1
+                return _yaml_scalar(content)
+            pos[0] += 1
+            out[_yaml_scalar(k)] = _yaml_value(v.strip(), indent)
+        return out
+
+    def _yaml_value(v, indent):
+        if v in ("|", ">", "|-", ">-", "|+", ">+"):
+            buf = []
+            while pos[0] < len(lines) and lines[pos[0]][0] > indent:
+                buf.append(lines[pos[0]][1])
+                pos[0] += 1
+            return ("\n" if v.startswith("|") else " ").join(buf)
+        if v:
+            return _yaml_scalar(v)
+        if pos[0] < len(lines) and lines[pos[0]][0] > indent:
+            return parse_block(lines[pos[0]][0])
+        if pos[0] < len(lines) and lines[pos[0]][0] == indent and \
+                lines[pos[0]][1].startswith("- "):
+            return parse_block(indent)
+        return None
+
+    return parse_block(lines[0][0])
+
+
+def _yaml_dump(data, indent=0, **_kw):
+    pad = "  " * indent
+    if isinstance(data, dict):
+        if not data:
+            return "{}\n"
+        out = []
+        for k, v in data.items():
+            if isinstance(v, (dict, list)) and v:
+                out.append("%s%s:\n%s" % (pad, k, _yaml_dump(v, indent + 1)))
+            elif isinstance(v, dict):
+                out.append("%s%s: {}\n" % (pad, k))
+            elif isinstance(v, list):
+                out.append("%s%s: []\n" % (pad, k))
+            else:
+                out.append("%s%s: %s\n" % (pad, k, _yaml_scalar_out(v)))
+        return "".join(out)
+    if isinstance(data, (list, tuple)):
+        if not data:
+            return "[]\n"
+        out = []
+        for item in data:
+            if isinstance(item, (dict, list)) and item:
+                sub = _yaml_dump(item, indent + 1)
+                out.append("%s-\n%s" % (pad, sub))
+            else:
+                out.append("%s- %s\n" % (pad, _yaml_scalar_out(item)))
+        return "".join(out)
+    return pad + _yaml_scalar_out(data) + "\n"
+
+
+def _yaml_scalar_out(v):
+    if v is None:
+        return "null"
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    s = str(v)
+    if s == "" or any(c in s for c in ":#\n") or s.strip() != s:
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+
+def _install_yaml_stub():
+    if _real_import_ok("yaml", "safe_load"):
+        return
+
+    def safe_load(stream):
+        if hasattr(stream, "read"):
+            stream = stream.read()
+        if isinstance(stream, bytes):
+            stream = stream.decode("utf-8", "ignore")
+        return _yaml_parse(stream or "")
+
+    def safe_load_all(stream):
+        if hasattr(stream, "read"):
+            stream = stream.read()
+        if isinstance(stream, bytes):
+            stream = stream.decode("utf-8", "ignore")
+        docs = re.split(r"(?m)^---\s*$", stream or "")
+        return iter([_yaml_parse(d) for d in docs if d.strip()])
+
+    class YAMLError(Exception):
+        pass
+
+    class SafeLoader:
+        def __init__(self, stream):
+            self._data = safe_load(stream)
+
+        def get_single_data(self):
+            return self._data
+
+    mod = _stub_module(
+        "yaml", safe_load=safe_load, load=lambda s, Loader=None: safe_load(s),
+        safe_load_all=safe_load_all,
+        load_all=lambda s, Loader=None: safe_load_all(s),
+        safe_dump=lambda d, stream=None, **kw: _yaml_out(d, stream, kw),
+        dump=lambda d, stream=None, **kw: _yaml_out(d, stream, kw),
+        YAMLError=YAMLError, SafeLoader=SafeLoader, Loader=SafeLoader,
+        __version__="6.0.2+skybot-stub")
+    mod.__all__ = ["safe_load", "safe_dump", "load", "dump"]
+
+
+def _yaml_out(data, stream, kw):
+    text = _yaml_dump(data)
+    if stream is not None:
+        stream.write(text)
+        return None
+    return text
+
+
+# ----- pydantic / pydantic_core（BaseModel 常用子集） -----
+class _ValidationError(Exception):
+    def __init__(self, message="validation error", errors_list=None):
+        super().__init__(message)
+        self._errors = errors_list or [{"msg": message, "type": "value_error"}]
+
+    def errors(self, **_kw):
+        return list(self._errors)
+
+    def json(self, **_kw):
+        return json.dumps(self._errors, ensure_ascii=False, default=str)
+
+
+class _FieldInfo:
+    def __init__(self, default=..., default_factory=None, alias=None, **kw):
+        self.default = default
+        self.default_factory = default_factory
+        self.alias = alias
+        self.kwargs = kw
+        self.annotation = None
+
+    def get_default(self):
+        if self.default_factory is not None:
+            return self.default_factory()
+        if self.default is ...:
+            return None
+        return self.default
+
+
+def _coerce(value, annotation):
+    if value is None or annotation is None:
+        return value
+    try:
+        origin = getattr(annotation, "__origin__", None)
+        args = getattr(annotation, "__args__", ()) or ()
+        if origin is not None:
+            if str(origin) in ("typing.Union",) or \
+                    type(annotation).__name__ == "UnionType":
+                for a in args:
+                    if a is type(None):
+                        continue
+                    try:
+                        return _coerce(value, a)
+                    except Exception:
+                        continue
+                return value
+            if origin in (list, set, frozenset, tuple):
+                if isinstance(value, (list, tuple, set)):
+                    item_t = args[0] if args else None
+                    items = [_coerce(v, item_t) for v in value]
+                    return origin(items) if origin is not tuple else tuple(items)
+                return value
+            if origin is dict:
+                if isinstance(value, dict) and len(args) == 2:
+                    return {_coerce(k, args[0]): _coerce(v, args[1])
+                            for k, v in value.items()}
+                return value
+            return value
+        if isinstance(annotation, type):
+            if issubclass(annotation, _BaseModel):
+                if isinstance(value, annotation):
+                    return value
+                if isinstance(value, dict):
+                    return annotation(**value)
+                return value
+            if annotation is bool:
+                if isinstance(value, str):
+                    return value.strip().lower() in ("1", "true", "yes", "on")
+                return bool(value)
+            if annotation in (int, float, str) and \
+                    not isinstance(value, annotation):
+                return annotation(value)
+            if annotation is bytes and isinstance(value, str):
+                return value.encode("utf-8")
+    except Exception:
+        return value
+    return value
+
+
+class _BaseModel:
+    model_config = {}
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__()
+        fields = {}
+        for base in reversed(cls.__mro__[1:]):
+            fields.update(getattr(base, "__sky_fields__", {}))
+        annotations = {}
+        for base in reversed(cls.__mro__):
+            annotations.update(getattr(base, "__annotations__", {}) or {})
+        for name, ann in annotations.items():
+            if name.startswith("_") or name in ("model_config",):
+                continue
+            default = getattr(cls, name, ...)
+            if isinstance(default, _FieldInfo):
+                info = default
+            else:
+                info = _FieldInfo(default=default)
+            info.annotation = ann
+            fields[name] = info
+        cls.__sky_fields__ = fields
+        cls.model_fields = fields
+
+    def __init__(self, **data):
+        fields = getattr(type(self), "__sky_fields__", {})
+        extra = {}
+        for name, info in fields.items():
+            key = name
+            if key not in data and info.alias and info.alias in data:
+                key = info.alias
+            if key in data:
+                value = _coerce(data.pop(key), info.annotation)
+            elif info.default is ... and info.default_factory is None:
+                # 必填缺失：给 None 不拦插件（原 pydantic 会抛 ValidationError，
+                # 替身降级为宽容，避免插件因替身校验更严而加载失败）
+                value = None
+            else:
+                value = info.get_default()
+            object.__setattr__(self, name, value)
+        for k, v in data.items():
+            extra[k] = v
+            object.__setattr__(self, k, v)
+        object.__setattr__(self, "__pydantic_extra__", extra)
+        object.__setattr__(self, "__pydantic_fields_set__", set(data))
+
+    @classmethod
+    def model_validate(cls, obj, **_kw):
+        if isinstance(obj, cls):
+            return obj
+        if isinstance(obj, dict):
+            return cls(**obj)
+        return cls(**dict(obj))
+
+    @classmethod
+    def model_validate_json(cls, data, **_kw):
+        if isinstance(data, bytes):
+            data = data.decode("utf-8")
+        return cls.model_validate(json.loads(data))
+
+    @classmethod
+    def parse_obj(cls, obj):
+        return cls.model_validate(obj)
+
+    @classmethod
+    def parse_raw(cls, data, **_kw):
+        return cls.model_validate_json(data)
+
+    @classmethod
+    def model_json_schema(cls, **_kw):
+        props = {}
+        for name, info in getattr(cls, "__sky_fields__", {}).items():
+            props[name] = {"title": name}
+            if info.default is not ...:
+                try:
+                    json.dumps(info.default)
+                    props[name]["default"] = info.default
+                except Exception:
+                    pass
+        return {"title": cls.__name__, "type": "object", "properties": props}
+
+    @classmethod
+    def schema(cls, **kw):
+        return cls.model_json_schema(**kw)
+
+    def model_dump(self, mode="python", exclude_none=False, by_alias=False,
+                   exclude=None, include=None, **_kw):
+        out = {}
+        exclude = exclude or set()
+        for name in getattr(type(self), "__sky_fields__", {}):
+            if name in exclude:
+                continue
+            if include is not None and name not in include:
+                continue
+            v = getattr(self, name, None)
+            if exclude_none and v is None:
+                continue
+            out[name] = _dump_value(v, mode)
+        for k, v in (getattr(self, "__pydantic_extra__", {}) or {}).items():
+            if k not in out and k not in exclude:
+                if exclude_none and v is None:
+                    continue
+                out[k] = _dump_value(v, mode)
+        return out
+
+    def dict(self, **kw):
+        return self.model_dump(**kw)
+
+    def model_dump_json(self, **kw):
+        return json.dumps(self.model_dump(mode="json", **kw),
+                          ensure_ascii=False, default=str)
+
+    def json(self, **kw):
+        return self.model_dump_json(**kw)
+
+    def model_copy(self, update=None, deep=False):
+        data = self.model_dump()
+        if update:
+            data.update(update)
+        return type(self)(**data)
+
+    def copy(self, **kw):
+        return self.model_copy(**kw)
+
+    def __repr__(self):
+        inner = ", ".join("%s=%r" % (k, getattr(self, k, None))
+                          for k in getattr(type(self), "__sky_fields__", {}))
+        return "%s(%s)" % (type(self).__name__, inner)
+
+    def __eq__(self, other):
+        return type(other) is type(self) and \
+            self.model_dump() == other.model_dump()
+
+
+def _dump_value(v, mode):
+    if isinstance(v, _BaseModel):
+        return v.model_dump(mode=mode)
+    if isinstance(v, dict):
+        return {k: _dump_value(x, mode) for k, x in v.items()}
+    if isinstance(v, (list, tuple, set)):
+        return [_dump_value(x, mode) for x in v]
+    if mode == "json" and not isinstance(
+            v, (str, int, float, bool, type(None))):
+        return str(v)
+    return v
+
+
+def _install_pydantic_stub():
+    if _real_import_ok("pydantic", "BaseModel"):
+        return
+
+    def Field(default=..., default_factory=None, alias=None, **kw):
+        return _FieldInfo(default, default_factory, alias, **kw)
+
+    def _decorator_factory(*dargs, **dkw):
+        def deco(fn):
+            return fn
+        if dargs and callable(dargs[0]) and len(dargs) == 1 and not dkw:
+            return dargs[0]
+        return deco
+
+    class RootModel(_BaseModel):
+        root = None
+
+        def __init__(self, root=None, **kw):
+            object.__setattr__(self, "root",
+                               root if root is not None else kw.get("root"))
+
+        def model_dump(self, **kw):
+            return _dump_value(self.root, kw.get("mode", "python"))
+
+    class TypeAdapter:
+        def __init__(self, annotation, **kw):
+            self.annotation = annotation
+
+        def validate_python(self, obj, **kw):
+            return _coerce(obj, self.annotation)
+
+        def validate_json(self, data, **kw):
+            if isinstance(data, bytes):
+                data = data.decode("utf-8")
+            return _coerce(json.loads(data), self.annotation)
+
+        def dump_python(self, obj, **kw):
+            return _dump_value(obj, kw.get("mode", "python"))
+
+        def dump_json(self, obj, **kw):
+            return json.dumps(self.dump_python(obj, mode="json"),
+                              ensure_ascii=False, default=str).encode("utf-8")
+
+        def json_schema(self, **kw):
+            return {}
+
+    def create_model(name, __base__=None, **fields):
+        annotations, defaults = {}, {}
+        for fname, spec in fields.items():
+            if isinstance(spec, tuple):
+                annotations[fname] = spec[0]
+                if len(spec) > 1:
+                    defaults[fname] = spec[1]
+            else:
+                annotations[fname] = spec
+        namespace = dict(defaults)
+        namespace["__annotations__"] = annotations
+        return type(name, (__base__ or _BaseModel,), namespace)
+
+    class SecretStr(str):
+        def get_secret_value(self):
+            return str(self)
+
+    def _constrained(base):
+        def factory(*args, **kw):
+            return base
+        return factory
+
+    attrs = dict(
+        BaseModel=_BaseModel, RootModel=RootModel, Field=Field,
+        FieldInfo=_FieldInfo, ValidationError=_ValidationError,
+        ConfigDict=lambda **kw: dict(kw), TypeAdapter=TypeAdapter,
+        create_model=create_model, SecretStr=SecretStr,
+        field_validator=_decorator_factory,
+        model_validator=_decorator_factory,
+        field_serializer=_decorator_factory,
+        model_serializer=_decorator_factory,
+        computed_field=_decorator_factory,
+        validate_call=_decorator_factory,
+        PrivateAttr=lambda default=None, **kw: default,
+        AnyUrl=str, HttpUrl=str, FileUrl=str, EmailStr=str,
+        conint=_constrained(int), confloat=_constrained(float),
+        constr=_constrained(str), conlist=_constrained(list),
+        PositiveInt=int, NonNegativeInt=int, PositiveFloat=float,
+        NonNegativeFloat=float, StrictInt=int, StrictStr=str,
+        StrictBool=bool, StrictFloat=float,
+        __version__="2.11.0+skybot-stub", VERSION="2.11.0+skybot-stub")
+    _stub_module("pydantic", **attrs)
+
+    # pydantic_core：只给常用符号，校验器透传
+    class PydanticCustomError(Exception):
+        def __init__(self, error_type, message_template, context=None):
+            super().__init__(message_template)
+            self.type = error_type
+            self.message_template = message_template
+            self.context = context or {}
+
+    class SchemaValidator:
+        def __init__(self, schema=None, **kw):
+            self.schema = schema
+
+        def validate_python(self, obj, **kw):
+            return obj
+
+        def validate_json(self, data, **kw):
+            if isinstance(data, bytes):
+                data = data.decode("utf-8")
+            return json.loads(data)
+
+        def validate_strings(self, obj, **kw):
+            return obj
+
+    class SchemaSerializer:
+        def __init__(self, schema=None, **kw):
+            self.schema = schema
+
+        def to_python(self, obj, **kw):
+            return _dump_value(obj, kw.get("mode", "python"))
+
+        def to_json(self, obj, **kw):
+            return json.dumps(self.to_python(obj, mode="json"),
+                              ensure_ascii=False, default=str).encode("utf-8")
+
+    def _schema_builder(name):
+        def build(*args, **kw):
+            out = {"type": name}
+            out.update(kw)
+            return out
+        return build
+
+    core_schema = types.ModuleType("pydantic_core.core_schema")
+    for _n in ("str_schema", "int_schema", "float_schema", "bool_schema",
+               "list_schema", "dict_schema", "model_schema", "any_schema",
+               "none_schema", "literal_schema", "union_schema",
+               "typed_dict_schema", "dataclass_schema", "call_schema",
+               "chain_schema", "function_after_schema",
+               "function_before_schema", "function_wrap_schema",
+               "json_schema", "bytes_schema", "date_schema",
+               "datetime_schema", "decimal_schema", "uuid_schema"):
+        setattr(core_schema, _n, _schema_builder(_n.replace("_schema", "")))
+    core_schema.__skybot_stub__ = True
+    sys.modules["pydantic_core.core_schema"] = core_schema
+    _stub_module("pydantic_core", PydanticCustomError=PydanticCustomError,
+                 SchemaValidator=SchemaValidator,
+                 SchemaSerializer=SchemaSerializer,
+                 ValidationError=_ValidationError, core_schema=core_schema,
+                 __version__="2.33.0+skybot-stub")
+
+
+# ----- mcp（ClientSession / FastMCP / types 常用子集） -----
+def _install_mcp_stub():
+    if _real_import_ok("mcp", "ClientSession"):
+        return
+    import asyncio as _asyncio
+
+    class _GenericModel(_BaseModel):
+        def __init__(self, **data):
+            for k, v in data.items():
+                object.__setattr__(self, k, v)
+            object.__setattr__(self, "__pydantic_extra__", {})
+            object.__setattr__(self, "__pydantic_fields_set__", set(data))
+
+        def model_dump(self, mode="python", exclude_none=False, **kw):
+            out = {}
+            for k, v in self.__dict__.items():
+                if k.startswith("__pydantic"):
+                    continue
+                if exclude_none and v is None:
+                    continue
+                out[k] = _dump_value(v, mode)
+            return out
+
+    def _model_class(name, defaults=None):
+        defaults = defaults or {}
+
+        def __init__(self, **data):
+            merged = dict(defaults)
+            merged.update(data)
+            _GenericModel.__init__(self, **merged)
+
+        return type(name, (_GenericModel,), {"__init__": __init__})
+
+    type_names = {
+        "Tool": {"inputSchema": {"type": "object", "properties": {}}},
+        "TextContent": {"type": "text", "text": ""},
+        "ImageContent": {"type": "image", "data": "", "mimeType": "image/png"},
+        "AudioContent": {"type": "audio", "data": "", "mimeType": "audio/wav"},
+        "EmbeddedResource": {"type": "resource"},
+        "ResourceLink": {"type": "resource_link"},
+        "CallToolResult": {"content": [], "isError": False},
+        "ListToolsResult": {"tools": []},
+        "Resource": {},
+        "ResourceTemplate": {},
+        "ListResourcesResult": {"resources": []},
+        "ListResourceTemplatesResult": {"resourceTemplates": []},
+        "ReadResourceResult": {"contents": []},
+        "TextResourceContents": {"text": "", "mimeType": "text/plain"},
+        "BlobResourceContents": {"blob": ""},
+        "Prompt": {"arguments": []},
+        "PromptArgument": {"required": False},
+        "PromptMessage": {"role": "user"},
+        "GetPromptResult": {"messages": []},
+        "ListPromptsResult": {"prompts": []},
+        "Implementation": {"name": "skybot", "version": "0.5.9"},
+        "ServerCapabilities": {},
+        "ClientCapabilities": {},
+        "InitializeResult": {"protocolVersion": "2024-11-05",
+                             "capabilities": {},
+                             "serverInfo": {"name": "skybot",
+                                            "version": "0.5.9"}},
+        "EmptyResult": {},
+        "Root": {},
+        "ListRootsResult": {"roots": []},
+        "SamplingMessage": {"role": "user"},
+        "CreateMessageResult": {"role": "assistant", "model": "skybot",
+                                "stopReason": "endTurn"},
+        "LoggingMessageNotification": {},
+        "ProgressNotification": {},
+        "JSONRPCRequest": {"jsonrpc": "2.0"},
+        "JSONRPCResponse": {"jsonrpc": "2.0"},
+        "JSONRPCNotification": {"jsonrpc": "2.0"},
+        "JSONRPCError": {"jsonrpc": "2.0"},
+        "ErrorData": {"code": -32603, "message": "error"},
+    }
+    types_mod = _stub_module("mcp.types")
+    for _name, _defaults in type_names.items():
+        setattr(types_mod, _name, _model_class(_name, _defaults))
+    types_mod.LATEST_PROTOCOL_VERSION = "2024-11-05"
+    types_mod.SUPPORTED_PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26"]
+
+    class StdioServerParameters(_GenericModel):
+        def __init__(self, command="", args=None, env=None, cwd=None,
+                     encoding="utf-8", **kw):
+            super().__init__(command=command, args=list(args or []), env=env,
+                             cwd=cwd, encoding=encoding, **kw)
+
+    class _StdioTransport:
+        """最小 MCP stdio JSON-RPC 传输：initialize/tools/list/tools/call 等。"""
+
+        def __init__(self, params):
+            self.params = params
+            self.proc = None
+            self._id = 0
+            self._lock = _asyncio.Lock()
+
+        async def __aenter__(self):
+            import os as _os
+            env = dict(_os.environ)
+            if getattr(self.params, "env", None):
+                env.update(self.params.env)
+            self.proc = await _asyncio.create_subprocess_exec(
+                self.params.command, *list(self.params.args or []),
+                stdin=_asyncio.subprocess.PIPE,
+                stdout=_asyncio.subprocess.PIPE,
+                stderr=_asyncio.subprocess.DEVNULL,
+                env=env, cwd=getattr(self.params, "cwd", None))
+            return self
+
+        async def __aexit__(self, *exc):
+            if self.proc is not None:
+                try:
+                    self.proc.terminate()
+                    await _asyncio.wait_for(self.proc.wait(), 3)
+                except Exception:
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+            return False
+
+        async def request(self, method, params=None):
+            async with self._lock:
+                self._id += 1
+                rid = self._id
+                payload = {"jsonrpc": "2.0", "id": rid, "method": method,
+                           "params": params or {}}
+                self.proc.stdin.write(
+                    (json.dumps(payload) + "\n").encode("utf-8"))
+                await self.proc.stdin.drain()
+                while True:
+                    line = await _asyncio.wait_for(
+                        self.proc.stdout.readline(), 60)
+                    if not line:
+                        raise RuntimeError("MCP 服务进程已退出")
+                    try:
+                        msg = json.loads(line.decode("utf-8", "ignore"))
+                    except Exception:
+                        continue
+                    if msg.get("id") != rid:
+                        continue
+                    if "error" in msg:
+                        err = msg["error"] or {}
+                        raise RuntimeError("MCP 请求失败：%s"
+                                           % err.get("message", err))
+                    return msg.get("result") or {}
+
+        async def notify(self, method, params=None):
+            payload = {"jsonrpc": "2.0", "method": method,
+                       "params": params or {}}
+            self.proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
+            await self.proc.stdin.drain()
+
+    def stdio_client(params, errlog=None):
+        transport = _StdioTransport(params)
+
+        class _Ctx:
+            async def __aenter__(self_inner):
+                await transport.__aenter__()
+                return transport, transport
+
+            async def __aexit__(self_inner, *exc):
+                return await transport.__aexit__(*exc)
+
+        return _Ctx()
+
+    class ClientSession:
+        def __init__(self, read_stream=None, write_stream=None, *args, **kw):
+            # stdio_client 替身把 transport 同时当 read/write 传进来
+            self._transport = read_stream if isinstance(
+                read_stream, _StdioTransport) else write_stream
+            self._info = kw.get("client_info") or kw.get("clientInfo")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def initialize(self):
+            if self._transport is None:
+                return types_mod.InitializeResult()
+            result = await self._transport.request("initialize", {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "SkyBOT", "version": "0.5.9"}})
+            await self._transport.notify("notifications/initialized")
+            return types_mod.InitializeResult(**result) \
+                if isinstance(result, dict) else result
+
+        async def _call(self, method, params, result_cls, key=None):
+            if self._transport is None:
+                return result_cls()
+            result = await self._transport.request(method, params)
+            if isinstance(result, dict):
+                return result_cls(**result)
+            return result
+
+        async def list_tools(self, cursor=None):
+            return await self._call("tools/list", {}, types_mod.ListToolsResult)
+
+        async def call_tool(self, name, arguments=None, **kw):
+            return await self._call(
+                "tools/call", {"name": name, "arguments": arguments or {}},
+                types_mod.CallToolResult)
+
+        async def list_resources(self, cursor=None):
+            return await self._call("resources/list", {},
+                                    types_mod.ListResourcesResult)
+
+        async def read_resource(self, uri):
+            return await self._call("resources/read", {"uri": str(uri)},
+                                    types_mod.ReadResourceResult)
+
+        async def list_prompts(self, cursor=None):
+            return await self._call("prompts/list", {},
+                                    types_mod.ListPromptsResult)
+
+        async def get_prompt(self, name, arguments=None):
+            return await self._call(
+                "prompts/get", {"name": name, "arguments": arguments or {}},
+                types_mod.GetPromptResult)
+
+        async def ping(self):
+            return await self._call("ping", {}, types_mod.EmptyResult)
+
+        async def send_ping(self):
+            return await self.ping()
+
+    class FastMCP:
+        """服务端装饰器替身：登记工具/资源/提示，run() 不阻塞插件加载。"""
+
+        def __init__(self, name="skybot", *args, **kw):
+            self.name = name
+            self.tools = {}
+            self.resources = {}
+            self.prompts = {}
+
+        def _register(self, registry, name=None):
+            def deco(fn):
+                registry[name or getattr(fn, "__name__", "tool")] = fn
+                return fn
+            if callable(name):
+                fn, name = name, None
+                registry[getattr(fn, "__name__", "tool")] = fn
+                return fn
+            return deco
+
+        def tool(self, name=None, **kw):
+            return self._register(self.tools, name)
+
+        def resource(self, uri=None, **kw):
+            return self._register(self.resources, uri)
+
+        def prompt(self, name=None, **kw):
+            return self._register(self.prompts, name)
+
+        def add_tool(self, fn, name=None, **kw):
+            self.tools[name or fn.__name__] = fn
+
+        def run(self, transport="stdio", **kw):
+            return None
+
+        async def run_stdio_async(self):
+            return None
+
+        async def list_tools(self):
+            return [types_mod.Tool(name=n) for n in self.tools]
+
+        async def call_tool(self, name, arguments=None):
+            fn = self.tools[name]
+            result = fn(**(arguments or {}))
+            if inspect.isawaitable(result):
+                result = await result
+            return result
+
+    class Server:
+        def __init__(self, name="skybot", *args, **kw):
+            self.name = name
+            self._handlers = {}
+
+        def _deco(self, kind):
+            def deco(fn):
+                self._handlers[kind] = fn
+                return fn
+            return deco
+
+        def list_tools(self):
+            return self._deco("list_tools")
+
+        def call_tool(self):
+            return self._deco("call_tool")
+
+        def list_resources(self):
+            return self._deco("list_resources")
+
+        def read_resource(self):
+            return self._deco("read_resource")
+
+        def list_prompts(self):
+            return self._deco("list_prompts")
+
+        def get_prompt(self):
+            return self._deco("get_prompt")
+
+        def create_initialization_options(self, **kw):
+            return {}
+
+        async def run(self, *args, **kw):
+            return None
+
+    class McpError(Exception):
+        def __init__(self, error=None, message=None):
+            self.error = error
+            super().__init__(message or getattr(error, "message", "MCP 错误"))
+
+    def _unsupported_client(name):
+        def factory(*args, **kw):
+            class _Ctx:
+                async def __aenter__(self_inner):
+                    raise RuntimeError(
+                        "安卓内置 mcp 替身不支持 %s 传输，请用 stdio 或"
+                        " SkyBOT 自带 MCP 设置" % name)
+
+                async def __aexit__(self_inner, *exc):
+                    return False
+            return _Ctx()
+        return factory
+
+    mcp_mod = _stub_module(
+        "mcp", ClientSession=ClientSession,
+        StdioServerParameters=StdioServerParameters, types=types_mod,
+        __version__="1.0.0+skybot-stub")
+    client_pkg = _stub_module("mcp.client")
+    stdio_mod = _stub_module("mcp.client.stdio", stdio_client=stdio_client)
+    sse_mod = _stub_module("mcp.client.sse",
+                           sse_client=_unsupported_client("SSE"))
+    http_mod = _stub_module(
+        "mcp.client.streamable_http",
+        streamablehttp_client=_unsupported_client("Streamable HTTP"),
+        streamable_http_client=_unsupported_client("Streamable HTTP"))
+    session_mod = _stub_module("mcp.client.session", ClientSession=ClientSession)
+    server_pkg = _stub_module("mcp.server", Server=Server, FastMCP=FastMCP)
+    fastmcp_mod = _stub_module("mcp.server.fastmcp", FastMCP=FastMCP)
+    lowlevel_mod = _stub_module("mcp.server.lowlevel", Server=Server)
+    shared_pkg = _stub_module("mcp.shared")
+    exc_mod = _stub_module("mcp.shared.exceptions", McpError=McpError)
+    memory_mod = _stub_module("mcp.shared.memory")
+    mcp_mod.client = client_pkg
+    mcp_mod.server = server_pkg
+    client_pkg.stdio = stdio_mod
+    client_pkg.sse = sse_mod
+    client_pkg.session = session_mod
+    server_pkg.fastmcp = fastmcp_mod
+    server_pkg.lowlevel = lowlevel_mod
+    shared_pkg.exceptions = exc_mod
+    shared_pkg.memory = memory_mod
+
+
+def _install_pure_stubs():
+    """yaml/pydantic/mcp 无轮子时预置纯 Python 替身（真实库优先）。"""
+    for installer in (_install_yaml_stub, _install_pydantic_stub,
+                      _install_mcp_stub):
+        try:
+            installer()
+        except Exception:
+            pass
+
 
 def _install_faiss_stub():
     """faiss-cpu 无轮子装不上时给纯 Python 替身（暴力搜索，慢但能跑）。"""
@@ -1524,4 +2527,13 @@ def _install_faiss_stub():
     sys.modules.setdefault("faiss", mod)
 
 
+_install_pure_stubs()
 _install_faiss_stub()
+
+
+if __name__ == "__main__":
+    try:
+        Host().run()
+    except BaseException:
+        traceback.print_exc()
+        sys.exit(1)

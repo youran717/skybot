@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.5.8.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.5.9.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -60,6 +60,10 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.5.9
+
+安卓依赖替身与面板 bridge 注入修复，Windows 本版仅同步版本号。
 
 ## 0.5.8
 - Windows 版不要登录密码：不生成初始密码、控制台打开直接用、只绑本机 127.0.0.1（局域网访问已关）；只有 Linux/Termux 网页保留登录。

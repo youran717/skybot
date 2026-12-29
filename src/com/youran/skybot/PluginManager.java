@@ -56,7 +56,7 @@ public class PluginManager {
     };
     static final long MAX_PLUGIN_BYTES = 20L * 1024 * 1024;
     static final int API_VERSION = 1;
-    static final String RUNTIME_VERSION = "3.14.2-3"; // -3: AstrBot 兼容层宿主，触发重解压
+    static final String RUNTIME_VERSION = "3.14.2-4"; // -4: yaml/pydantic/mcp 纯 Python 替身宿主，触发重解压
     static final long DISPATCH_TIMEOUT_MS = 10000;
     static final long LOAD_TIMEOUT_MS = 30000;
 
@@ -1555,6 +1555,10 @@ public class PluginManager {
     }
 
 
+    // 安卓无轮子但有内置纯 Python 替身的库：不走 pip，直接用替身
+    static final java.util.Set<String> STUB_DEPS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("pydantic", "pydantic-core", "pyyaml",
+                    "mcp", "faiss-cpu", "faiss", "faiss-gpu"));
     static final java.util.Set<String> HEAVY_DEPS = new java.util.HashSet<String>(
             java.util.Arrays.asList("faiss-cpu", "faiss", "faiss-gpu", "torch",
                     "tensorflow", "jax", "cupy", "paddle", "onnxruntime-gpu",
@@ -1632,6 +1636,14 @@ public class PluginManager {
             String dep = deps.get(i);
             int pct = 78 + 16 * i / Math.max(deps.size(), 1);
             String name = dep.split("[<>=!~\\[ ]")[0].trim().toLowerCase();
+            if (STUB_DEPS.contains(name)) {
+                installed++;
+                String msg = dep + " 安卓上没有可用轮子，已用内置纯 Python "
+                        + "替身（yaml/pydantic/mcp/faiss 常用 API），不用 pip 下载";
+                prog(progress, "pip 安装依赖", pct, msg);
+                core.log("插件「" + p.name + "」" + msg);
+                continue;
+            }
             if (HEAVY_DEPS.contains(name)) {
                 skipped++;
                 String msg = "跳过 " + dep + "：安卓上没有可用轮子/需本地编译，"
@@ -1810,6 +1822,17 @@ public class PluginManager {
         for (String sp : specs)
             if (!validPipSpec(sp))
                 throw new IOException("包名格式不对：" + sp + "（只填包名，如 requests 或 requests==2.32.0）");
+        java.util.List<String> realSpecs = new ArrayList<String>();
+        for (String sp : specs) {
+            String nm = sp.split("[<>=!~\\[ ]")[0].trim().toLowerCase();
+            if (STUB_DEPS.contains(nm)) {
+                String msg = sp + " 已有内置纯 Python 替身，不用 pip 安装";
+                core.log("[pip] " + msg);
+                if (log != null) log.line(msg);
+            } else realSpecs.add(sp);
+        }
+        if (realSpecs.isEmpty()) return;
+        specs = realSpecs;
         ensurePip();
         File home = ensureRuntime();
         String nativeDir = core.ctx.getApplicationInfo().nativeLibraryDir;
@@ -1947,7 +1970,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.8");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.9");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {
