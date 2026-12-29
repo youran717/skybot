@@ -146,7 +146,7 @@ check("横幅 SKYBOT 大字", len(sky_main.WORD_ASCII) == 5
       and "____" in sky_main.WORD_ASCII[0])
 banner_text = "\n".join(sky_main.CLOUD_ASCII + sky_main.WORD_ASCII)
 check("横幅无中文", not any("一" <= c <= "鿿" for c in banner_text))
-check("版本 0.5.4", sky_main.VERSION == "0.5.4")
+check("版本 0.5.5", sky_main.VERSION == "0.5.5")
 check("默认端口 7493", sky_main.DEFAULT_PORT == 7493)
 
 # ---------- GB 字段 ----------

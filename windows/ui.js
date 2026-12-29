@@ -68,10 +68,21 @@ function applyAccent(color){
 
 /* ---------- 启停 ---------- */
 function fmtUptime(sec){
+  sec=Math.max(0,Math.floor(sec));
   if(sec<60)return '已运行 '+sec+' 秒';
-  if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分钟';
-  return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
+  if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分 '+(sec%60)+' 秒';
+  return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分 '+(sec%60)+' 秒';
 }
+/* 0.5.5 运行时间每秒跳：以服务端 uptimeSec 为基准本地递增，不等 5 秒刷新 */
+let uptimeBase=null,uptimeBaseAt=0;
+function tickUptime(){
+  const el=document.getElementById('runSub');if(!el||!S)return;
+  if(!S.running){el.textContent='全部机器人自动连接中';return;}
+  if(uptimeBase===null)return;
+  const sec=uptimeBase+Math.floor((Date.now()-uptimeBaseAt)/1000);
+  el.textContent=fmtUptime(sec)+' · 全部机器人自动连接';
+}
+setInterval(tickUptime,1000);
 
 /* ---------- 渲染 ---------- */
 async function refresh(){
@@ -86,7 +97,7 @@ function render(){
   const dot=document.getElementById('runDot');
   dot.className='dot'+(S.running?'':' off');
   document.getElementById('runText').textContent=S.running?'SkyBOT 正在运行':'正在启动';
-  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec)+' · 全部机器人自动连接':'全部机器人自动连接中';
+  uptimeBase=S.running?(S.uptimeSec||0):null;uptimeBaseAt=Date.now();tickUptime();
   document.getElementById('badgeBots').textContent=cfg.bots.length;
   document.getElementById('badgePlugins').textContent=S.plugins.length;
   document.getElementById('badgeTasks').textContent=S.tasks.filter(t=>t.enabled).length;

@@ -62,7 +62,7 @@ nav::-webkit-scrollbar{width:0}
 
 /* 右内容 */
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
-.topbar{height:62px;flex:none;display:flex;align-items:center;gap:14px;padding:0 26px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px)}
+.topbar{position:relative;z-index:90;height:62px;flex:none;display:flex;align-items:center;gap:14px;padding:0 26px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px)}
 .topbar h2{font-size:18px}
 .topbar .sub{color:var(--muted);font-size:12.5px;margin-top:1px}
 .demo-tag{background:#fff4dd;color:#b97909;border:1px solid #f3ddae;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px}
@@ -244,19 +244,19 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   input,select,textarea{font-size:16px}
 }
 
-/* 0.5.4 手机单列：设置页 .split 内联双列也要压成单列 */
+/* 0.5.5 手机单列：设置页 .split 内联双列也要压成单列 */
 @media(max-width:860px){
   .content .split{grid-template-columns:1fr !important}
   .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
   .card{min-width:0;overflow-wrap:anywhere}
 }
 
-/* 0.5.4 右上角选项菜单（照 AstrBot） */
+/* 0.5.5 右上角选项菜单（照 AstrBot） */
 .opt-wrap{position:relative;margin-left:auto;flex:none}
 .top-search{margin-left:12px}
 .opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
 .opt-btn svg{width:20px;height:20px}
-.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:60}
+.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:999}
 .opt-menu.show{display:block}
 .opt-row{display:flex;align-items:center;width:100%;border:none;background:transparent;color:var(--text);font-size:14.5px;padding:11px 12px;border-radius:10px;cursor:pointer;text-align:left}
 .opt-row:hover{background:var(--blue-soft)}
@@ -368,6 +368,10 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
   .page.show .grid>*,.page.show .list-item{animation:none}
 }
 
+/* 0.5.5 选项菜单层级：顶栏在内容面板之上 */
+.content{position:relative;z-index:0}
+.opt-wrap{z-index:999}
+
 .qr-real{display:grid;place-items:center;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;margin:6px auto}
 .chat-box{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:90px;white-space:pre-wrap;line-height:1.6;font-size:13.5px}
 </style>
@@ -395,7 +399,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.5.4</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v0.5.5</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -404,7 +408,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.4</span>
+      <span class="tag" id="versionTag">v0.5.5</span>
       <div class="opt-wrap">
         <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
         <div class="opt-menu" id="optionsMenu">
@@ -773,10 +777,21 @@ function applyAccent(color){
 
 /* ---------- 启停 ---------- */
 function fmtUptime(sec){
+  sec=Math.max(0,Math.floor(sec));
   if(sec<60)return '已运行 '+sec+' 秒';
-  if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分钟';
-  return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
+  if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分 '+(sec%60)+' 秒';
+  return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分 '+(sec%60)+' 秒';
 }
+/* 0.5.5 运行时间每秒跳：以服务端 uptimeSec 为基准本地递增，不等 5 秒刷新 */
+let uptimeBase=null,uptimeBaseAt=0;
+function tickUptime(){
+  const el=document.getElementById('runSub');if(!el||!S)return;
+  if(!S.running){el.textContent='全部机器人自动连接中';return;}
+  if(uptimeBase===null)return;
+  const sec=uptimeBase+Math.floor((Date.now()-uptimeBaseAt)/1000);
+  el.textContent=fmtUptime(sec)+' · 全部机器人自动连接';
+}
+setInterval(tickUptime,1000);
 
 /* ---------- 渲染 ---------- */
 async function refresh(){
@@ -791,7 +806,7 @@ function render(){
   const dot=document.getElementById('runDot');
   dot.className='dot'+(S.running?'':' off');
   document.getElementById('runText').textContent=S.running?'SkyBOT 正在运行':'正在启动';
-  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec)+' · 全部机器人自动连接':'全部机器人自动连接中';
+  uptimeBase=S.running?(S.uptimeSec||0):null;uptimeBaseAt=Date.now();tickUptime();
   document.getElementById('badgeBots').textContent=cfg.bots.length;
   document.getElementById('badgePlugins').textContent=S.plugins.length;
   document.getElementById('badgeTasks').textContent=S.tasks.filter(t=>t.enabled).length;

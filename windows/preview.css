@@ -55,7 +55,7 @@ nav::-webkit-scrollbar{width:0}
 
 /* 右内容 */
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
-.topbar{height:62px;flex:none;display:flex;align-items:center;gap:14px;padding:0 26px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px)}
+.topbar{position:relative;z-index:90;height:62px;flex:none;display:flex;align-items:center;gap:14px;padding:0 26px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px)}
 .topbar h2{font-size:18px}
 .topbar .sub{color:var(--muted);font-size:12.5px;margin-top:1px}
 .demo-tag{background:#fff4dd;color:#b97909;border:1px solid #f3ddae;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px}
@@ -237,19 +237,19 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   input,select,textarea{font-size:16px}
 }
 
-/* 0.5.4 手机单列：设置页 .split 内联双列也要压成单列 */
+/* 0.5.5 手机单列：设置页 .split 内联双列也要压成单列 */
 @media(max-width:860px){
   .content .split{grid-template-columns:1fr !important}
   .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
   .card{min-width:0;overflow-wrap:anywhere}
 }
 
-/* 0.5.4 右上角选项菜单（照 AstrBot） */
+/* 0.5.5 右上角选项菜单（照 AstrBot） */
 .opt-wrap{position:relative;margin-left:auto;flex:none}
 .top-search{margin-left:12px}
 .opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
 .opt-btn svg{width:20px;height:20px}
-.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:60}
+.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:999}
 .opt-menu.show{display:block}
 .opt-row{display:flex;align-items:center;width:100%;border:none;background:transparent;color:var(--text);font-size:14.5px;padding:11px 12px;border-radius:10px;cursor:pointer;text-align:left}
 .opt-row:hover{background:var(--blue-soft)}
@@ -360,3 +360,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     transition-duration:.01ms !important;scroll-behavior:auto !important}
   .page.show .grid>*,.page.show .list-item{animation:none}
 }
+
+/* 0.5.5 选项菜单层级：顶栏在内容面板之上 */
+.content{position:relative;z-index:0}
+.opt-wrap{z-index:999}
