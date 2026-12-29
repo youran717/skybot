@@ -139,13 +139,14 @@ def on_message(event, ctx):
 - GitHub 安装：插件页填仓库链接，App 下载最新 Release 里的
   `skybot-plugin-*.zip`。
 - 上市场：仓库按命名规范起名 + 加 Topic `skybot-plugin`，
-  发布 Release 并上传插件包 zip，就会出现在 App 的插件市场里。
+  发布 Release 并上传插件包 zip，即可被 SkyBOT 市场收录。
 - 示例插件：`examples/hello-python/`，App 插件页也可一键安装。
 
 ## AstrBot 插件兼容（0.2.4 起）
 
-市场只显示 SkyBOT 插件（GitHub topic `skybot-plugin`），不抓 AstrBot 市场。
-AstrBot 插件由用户自己填链接导入：插件页「导入 AstrBot 插件」填 GitHub
+0.5.1 起插件市场支持双切换：SkyBOT 市场（GitHub topic `skybot-plugin`）
+与 AstrBot 官方市场，切换状态会被记住。AstrBot 插件除从官方市场安装外，
+也可由用户填写链接导入：插件页「导入 AstrBot 插件」填 GitHub
 仓库链接（没有 Release 安装包会自动下源码包）或 zip 直链，也可以点右下角
 加号导入本地 zip。包内要有 `metadata.yaml` + `main.py`（可带
 `_conf_schema.json`、`pages/<页>/index.html`、`requirements.txt`）。
@@ -155,7 +156,7 @@ AstrBot 插件由用户自己填链接导入：插件页「导入 AstrBot 插件
 `AstrMessageEvent`（`plain_result/chain_result/get_sender_id` 等）、
 `astrbot.api.message_components` 常用组件、`astrbot.api.logger`。
 指令参数按注解转换（`name: str`、`n: int`、`GreedyStr`）。深度 API
-（LLM 工具、平台内部对象等）只做空实现，不保证全兼容。示例见
+（LLM 工具、平台内部对象等）仅提供空实现，不保证全部兼容。示例见
 `examples/astrbot-hello/`。
 
 插件带 `pages/<页>/index.html` 时，已安装列表显示「打开面板」，在 App 内

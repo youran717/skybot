@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SkyBOT — 手机上就能跑的 AI 机器人</title>
-<meta name="description" content="SkyBOT 是跑在安卓手机上的 AI 机器人程序，不用服务器。微信扫码、QQ、Discord 多机器人，Python 插件，MIT 开源。">
+<title>SkyBOT — 安卓、Windows 与 Linux/Termux 三端 AI 机器人程序</title>
+<meta name="description" content="SkyBOT 0.5.1 是可在安卓、Windows 与 Linux/Termux 本地运行的 AI 机器人程序，支持微信扫码、QQ、Discord 等平台与 Python 插件，MIT 开源。">
 <style>
 :root{--bg:#f4f9ff;--card:#fff;--text:#10233b;--muted:#5b718c;--line:#dbe9f7;--blue:#2f9bff;--blue2:#1677d8;--soft:#e8f4ff;--shadow:0 18px 45px rgba(31,110,190,.13)}
 [data-theme=dark]{--bg:#07111f;--card:#0d1d31;--text:#eef6ff;--muted:#9db4cc;--line:#1d3552;--soft:#10263f;--shadow:0 18px 45px rgba(0,0,0,.35)}
@@ -49,13 +49,14 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 @media(max-width:820px){.links{display:none}.grid,.steps,.split{grid-template-columns:1fr}.shots{gap:10px}.hero{padding-top:48px}section{padding-top:46px}}
 .mark{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#38bdf8,#2563eb);display:inline-block;position:relative;flex:none}.mark:after{content:"";position:absolute;left:7px;top:13px;width:20px;height:11px;border-radius:999px;background:#fff;box-shadow:6px -5px 0 -2px #fff}
 .orb{width:118px;height:118px;margin:0 auto;border-radius:32px;background:linear-gradient(145deg,#7dd3fc,#2563eb 65%,#1d4ed8);box-shadow:var(--shadow);animation:float 5s ease-in-out infinite;position:relative;overflow:hidden}.orb:before{content:"";position:absolute;left:24px;top:52px;width:70px;height:34px;border-radius:999px;background:#fff}.orb:after{content:"";position:absolute;left:42px;top:34px;width:42px;height:42px;border-radius:50%;background:#fff}.orb span{position:absolute;right:20px;top:18px;width:10px;height:10px;background:#fff;clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%)}
+.dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:28px auto 6px;max-width:900px;text-align:left}.dl-grid .card{color:var(--text)}.dl-grid code{font:13px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;color:var(--blue2)}.cmd{margin-top:18px}.cmd h3{margin:0 0 8px;font-size:16px;text-align:left}@media(max-width:820px){.dl-grid{grid-template-columns:1fr}}
 .css-card{min-height:220px;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;text-align:left;color:#fff}.css-card b{font-size:24px}.css-card span{opacity:.88}.shots .c1{background:linear-gradient(160deg,#38bdf8,#1d4ed8)}.shots .c2{background:linear-gradient(160deg,#818cf8,#2563eb)}.shots .c3{background:linear-gradient(160deg,#22d3ee,#0369a1)}
 </style>
 </head>
 <body>
 <header><div class="wrap"><nav>
 <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>SkyBOT</a>
-<div class="links"><a href="#features">功能</a><a href="#plugins">插件</a><a href="plugin.html">插件开发</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
+<div class="links"><a href="#features">功能</a><a href="#release">0.5.1 更新</a><a href="#plugins">插件</a><a href="plugin.html">插件开发</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
 <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
 <a class="btn primary" style="padding:9px 18px" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
 </nav></div></header>
@@ -63,46 +64,61 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <main class="wrap">
 <div class="hero">
 <div class="orb" aria-hidden="true"><span></span></div>
-<div><span class="badge">v0.2.3-test · MIT 开源 · 安卓 + Windows</span></div>
-<h1>不用服务器，<br><span class="blue">手机上就能跑的 AI 机器人</span></h1>
-<p>以前玩机器人要租服务器、装环境、敲命令。SkyBOT 把这些都装进一个安卓 App 里：装上，扫码连微信或 QQ，填个模型，就能聊了。</p>
+<div><span class="badge">v0.5.1 · MIT 开源 · 安卓 + Windows + Linux/Termux</span></div>
+<h1>无需自备服务器，<br><span class="blue">在本机运行 AI 机器人</span></h1>
+<p>SkyBOT 0.5.1 提供安卓、Windows 与 Linux/Termux 三个版本。程序在本机运行，用户可连接微信、QQ、Discord 等平台，配置模型与人格，并通过 Python 插件扩展功能。</p>
 <div class="cta">
-<a class="btn primary" href="https://github.com/youran717/skybot/releases" target="_blank" rel="noopener">下载安卓 / Windows 版</a>
-<a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">在 GitHub 看源码</a>
+<a class="btn primary" href="https://github.com/youran717/skybot/releases/tag/v0.5.1" target="_blank" rel="noopener">下载 v0.5.1（三端）</a>
+<a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">在 GitHub 查看源码</a>
 </div>
-<div class="note">安卓 8.0 以上 arm64 约 12MB · Windows 免安装 exe 约 24MB · 不收集、不上传你的数据</div>
+<div class="note">安卓：skybot-0.5.1.apk · Windows：skybot-windows-0.5.1.exe · Linux/Termux：skybot-linux-0.5.1.tar.gz。配置与运行数据保存在本机；模型请求将发送至用户自行配置的服务商。</div>
 <div class="shots">
-<figure class="css-card c1"><b>微信扫码</b><span>ClawBot 官方扫码连接</span></figure>
-<figure class="css-card c2"><b>QQ / Discord</b><span>多机器人同时在线</span></figure>
-<figure class="css-card c3"><b>Python 插件</b><span>插件市场一键安装</span></figure>
+<figure class="css-card c1"><b>多平台连接</b><span>微信扫码、QQ、Discord 等平台接入</span></figure>
+<figure class="css-card c2"><b>三端运行</b><span>安卓、Windows、Linux/Termux</span></figure>
+<figure class="css-card c3"><b>Python 插件</b><span>SkyBOT 市场与 AstrBot 官方市场双切换</span></figure>
 </div></div>
 
 <section id="features" class="reveal">
-<h2>它能做什么</h2><p class="sub">该有的都有，排版照着大家熟悉的样子来，不用重新学。</p>
+<h2>主要功能</h2><p class="sub">三端采用一致的功能口径，界面与配置方式保持统一。</p>
 <div class="grid">
-<div class="card"><div class="ic">聊</div><h3>多平台一起连</h3><p>微信扫码连接、QQ 个人号（兼容 OneBot 协议）、QQ 官方 Bot、Discord，一个 App 里同时跑。</p></div>
-<div class="card"><div class="ic">机</div><h3>多个机器人</h3><p>每个机器人独立的平台、人设和配置。给家人一个、给群里一个，互不打扰。</p></div>
-<div class="card"><div class="ic">人</div><h3>人格和配置文件</h3><p>人格单独建，配置文件选人格、模型和回复方式，机器人绑哪个文件就按哪套来。</p></div>
-<div class="card"><div class="ic">插</div><h3>Python 插件</h3><p>解释器已经塞进 App，插件就是一个 Python 文件。写过 AstrBot 插件的话，上手很快。</p></div>
-<div class="card"><div class="ic">模</div><h3>模型随便换</h3><p>对话、识图、生图、语音、重排分开配。主流官方 API 地址都预置好了，填密钥就行。</p></div>
-<div class="card"><div class="ic">手</div><h3>为手机做的</h3><p>悬浮窗、唤醒锁、防杀后台，浅蓝主题，深色浅色都能切。手机就是服务器。</p></div>
+<div class="card"><div class="ic">聊</div><h3>多平台接入</h3><p>支持微信扫码连接、QQ 个人号（兼容 OneBot 协议）、QQ 官方 Bot 与 Discord，可在同一程序中同时运行。</p></div>
+<div class="card"><div class="ic">机</div><h3>多机器人管理</h3><p>每个机器人可独立设置平台、人格与配置文件，不同用途之间互不影响。</p></div>
+<div class="card"><div class="ic">人</div><h3>人格与配置文件</h3><p>人格可单独创建；配置文件用于选择人格、模型与回复方式，机器人绑定后按相应配置运行。</p></div>
+<div class="card"><div class="ic">插</div><h3>Python 插件与双市场</h3><p>插件市场可在 SkyBOT 市场（GitHub topic:skybot-plugin）与 AstrBot 官方市场之间切换，切换状态会被记住。</p></div>
+<div class="card"><div class="ic">模</div><h3>模型配置</h3><p>对话、识图、生图、语音与重排模型可分别配置；常用服务商地址已预置，用户填写密钥与模型名称即可。</p></div>
+<div class="card"><div class="ic">端</div><h3>三端与运行状态</h3><p>安卓、Windows、Linux/Termux 三端均可运行；内存与存储统一以 GB（一位小数）显示，控制台端口统一为 7493。</p></div>
+</div>
+</section>
+
+<section id="release" class="reveal">
+<h2>0.5.1 更新说明</h2><p class="sub">以下为本版本的主要变更。未注明已验证的项目，请以实际设备与系统环境为准。</p>
+<div class="grid">
+<div class="card"><div class="ic">市</div><h3>插件市场双切换</h3><p>可在 SkyBOT 市场（topic:skybot-plugin）与 AstrBot 官方市场之间切换并搜索、安装插件，切换状态会被记住。</p></div>
+<div class="card"><div class="ic">更</div><h3>应用内下载更新</h3><p>检查到新版本后，可在应用内下载更新包并查看进度，无需跳转外部浏览器；提供校验值时将进行完整性校验。</p></div>
+<div class="card"><div class="ic">口</div><h3>端口统一为 7493</h3><p>控制台端口统一为 7493；QQ 个人号端口自 7493 起分配，并避开控制台实际占用端口。</p></div>
+<div class="card"><div class="ic">量</div><h3>内存与存储以 GB 显示</h3><p>内存、存储的已用与总量统一以 GB、一位小数显示；下载速度与安装包大小仍以 MB 显示。</p></div>
+<div class="card"><div class="ic">启</div><h3>安卓开机自启动</h3><p>安卓版新增开机自启动开关，默认关闭。开启后还需在系统设置中放行自启动；vivo 设备请在“设置 → 应用 → Sky Bot”中打开自启动与后台高耗电。</p></div>
+<div class="card"><div class="ic">终</div><h3>Linux/Termux 终端界面</h3><p>Linux/Termux 版启动时在终端显示字符云朵标志，控制台地址默认为 http://127.0.0.1:7493。</p></div>
 </div>
 </section>
 
 <section id="start" class="reveal">
-<h2>三步跑起来</h2><p class="sub">不用电脑，不用命令行。</p>
+<h2>快速开始</h2><p class="sub">安卓与 Windows 可直接下载安装包；Linux/Termux 可使用一条命令安装。</p>
 <div class="steps">
-<div class="step"><b class="num">1</b><h3>装 App</h3><p>下载 APK 装上，跟着介绍页设置管理员账号，勾选协议。</p></div>
-<div class="step"><b class="num">2</b><h3>连平台、填模型</h3><p>机器人页新建一个，微信扫码或填 QQ，模型提供商里选一家填密钥。</p></div>
-<div class="step"><b class="num">3</b><h3>点启动</h3><p>回总览点启动，就能在微信、QQ 里和它聊天了。</p></div>
+<div class="step"><b class="num">1</b><h3>安装程序</h3><p>安卓安装 skybot-0.5.1.apk，Windows 运行 skybot-windows-0.5.1.exe，Linux/Termux 按下方命令安装或解压 skybot-linux-0.5.1.tar.gz。</p></div>
+<div class="step"><b class="num">2</b><h3>连接平台并配置模型</h3><p>新建机器人后连接微信、QQ 等平台，并在模型提供商设置中填写服务商密钥与模型名称。</p></div>
+<div class="step"><b class="num">3</b><h3>启动机器人</h3><p>在总览页启动机器人，即可在相应平台收发消息。Linux/Termux 版通过控制台 http://127.0.0.1:7493 管理。</p></div>
 </div>
+<div class="cmd"><h3>Linux 一条命令安装</h3><div class="code">curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh</div></div>
+<div class="cmd"><h3>Termux 一条命令安装</h3><div class="code">pkg install -y curl &amp;&amp; curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install.sh | sh</div></div>
+<p class="note" style="text-align:left">安装完成后运行 <code>skybot</code> 启动。终端将显示字符云朵标志与控制台地址，默认控制台为 http://127.0.0.1:7493；端口被占用时程序会自动顺延，请以终端实际打印的地址为准。</p>
 </section>
 
 <section id="plugins" class="reveal"><div class="split">
 <div>
 <h2>插件用 Python 写</h2>
-<p class="sub">插件市场在 App 里就能逛，看到喜欢的点安装。自己写也不难，一个文件搞定，写好打包成 zip，右下角加号导入，或者发到 GitHub，仓库名 skybot-plugin-开头、打上 skybot-plugin 标签，市场就能刷到。</p>
-<a class="btn" href="plugin.html">看插件开发文档</a>
+<p class="sub">插件市场支持 SkyBOT 市场与 AstrBot 官方市场双切换。自行开发的插件可打包为 zip 后在插件页导入；发布至 GitHub 时，仓库名应以 skybot-plugin- 开头，并添加 skybot-plugin Topic，以便 SkyBOT 市场收录。</p>
+<a class="btn" href="plugin.html">查看插件开发文档</a>
 </div>
 <div class="code">from skybot import Star, command
 
@@ -113,31 +129,39 @@ class Main(Star):
 </div></section>
 
 <section id="faq" class="reveal">
-<h2>常见问题</h2><p class="sub">先把最常被问的说清。</p>
+<h2>常见问题</h2><p class="sub">以下说明适用于 0.5.1 三端版本。</p>
 <div class="faq">
-<details><summary>真的不用服务器吗？</summary><p>真的。SkyBOT 跑在你的安卓手机上，手机就是服务器。代价是手机得开着、App 别被系统杀掉，所以我们做了悬浮窗和唤醒锁。</p></details>
-<details><summary>微信连接会封号吗？</summary><p>走的是微信官方 ClawBot 扫码接口，比逆向协议稳得多，但谁也不能保证绝对不封。正常聊天、低频回复风险低，群发广告、刷屏就别了。建议先用小号试。</p></details>
-<details><summary>模型要钱吗？</summary><p>SkyBOT 本身免费开源。AI 回复走你自己填的模型 API，各家价格不一样，也有免费额度。本地模型也能接。</p></details>
-<details><summary>和 AstrBot 是什么关系？</summary><p>没有关系，是两个项目。界面和插件写法参考了大家熟悉的样子，但 SkyBOT 是从零做的。0.2.3 起支持 AstrBot 配置导入 / 导出：可以把 AstrBot 的 cmd_config.json 导入 SkyBOT，也可以导出成 AstrBot 能认的格式（导出默认脱敏，不带密钥）。</p></details>
-<details><summary>有电脑版吗？</summary><p>有 Windows 免安装版：下载 skybot-windows-0.2.3-test.exe 双击就能跑，数据放在 exe 同目录的 skybot-data 文件夹里，不写注册表安装。Linux、Termux 版还没做。</p></details>
+<details><summary>是否需要自备服务器？</summary><p>不需要。SkyBOT 在安卓手机、Windows 电脑或 Linux/Termux 环境中本地运行。运行设备需保持开机，且程序不应被系统后台管理终止。</p></details>
+<details><summary>支持哪些平台与系统？</summary><p>0.5.1 提供安卓、Windows 与 Linux/Termux 三个版本，下载文件分别为 skybot-0.5.1.apk、skybot-windows-0.5.1.exe 与 skybot-linux-0.5.1.tar.gz。</p></details>
+<details><summary>微信连接是否存在账号风险？</summary><p>微信连接采用官方 ClawBot 扫码接口，但任何第三方接入方式均无法保证账号绝对不受限制。建议遵守平台规则、控制回复频率，并优先使用非主要账号测试。</p></details>
+<details><summary>模型服务是否收费？</summary><p>SkyBOT 本身以 MIT 许可证开源。AI 回复使用用户自行配置的模型服务，费用与免费额度以相应服务商的规定为准；也可配置本地模型服务。</p></details>
+<details><summary>与 AstrBot 是什么关系？</summary><p>SkyBOT 与 AstrBot 为两个独立项目。SkyBOT 支持导入、导出 AstrBot 配置，插件市场也可切换至 AstrBot 官方市场；兼容范围以实际插件所用接口为准，不保证全部兼容。</p></details>
+<details><summary>控制台与 QQ 个人号使用什么端口？</summary><p>控制台端口统一为 7493。QQ 个人号端口自 7493 起分配，并避开控制台实际占用端口；端口被占用时会自动顺延，请以程序显示的实际端口为准。</p></details>
+<details><summary>安卓开机自启动如何设置？</summary><p>开机自启动开关位于安卓版系统设置的“运行与保活”中，默认关闭。开启后还需在系统设置中放行自启动；vivo 设备请在“设置 → 应用 → Sky Bot”中打开自启动与后台高耗电。不同厂商系统的实际效果可能有所差异。</p></details>
+<details><summary>如何更新到新版本？</summary><p>可在应用内检查并下载更新，无需跳转外部浏览器。下载完成后按程序提示完成覆盖安装或文件替换，更新前建议备份数据目录。</p></details>
 </div>
 </section>
 
 <div class="download reveal" id="download">
-<h2>装上试试</h2>
-<p>当前版本 v0.2.3-test（测试版），MIT 开源，安卓 APK 与 Windows 免安装 exe 都在 GitHub Releases。装完先一键装个示例插件，发一句 /hello 看看。</p>
+<h2>下载 SkyBOT 0.5.1</h2>
+<p>当前版本为 v0.5.1，MIT 开源。安卓、Windows 与 Linux/Termux 三端安装包均发布于 GitHub Releases。</p>
+<div class="dl-grid">
+<div class="card"><h3>安卓</h3><p><code>skybot-0.5.1.apk</code></p><p>下载后在安卓设备上安装。</p></div>
+<div class="card"><h3>Windows</h3><p><code>skybot-windows-0.5.1.exe</code></p><p>下载后运行可执行文件。</p></div>
+<div class="card"><h3>Linux / Termux</h3><p><code>skybot-linux-0.5.1.tar.gz</code></p><p>也可使用上方一条命令安装。</p></div>
+</div>
 <div class="cta">
-<a class="btn" href="https://github.com/youran717/skybot/releases" target="_blank" rel="noopener">下载 SkyBOT</a>
+<a class="btn" href="https://github.com/youran717/skybot/releases/tag/v0.5.1" target="_blank" rel="noopener">前往 v0.5.1 发布页下载</a>
 <a class="btn ghost" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub 仓库</a>
 </div>
 </div>
 </main>
 
 <footer><div class="wrap foot">
-<span><b>SkyBOT</b> · 手机上就能跑的 AI 机器人</span><span class="sp"></span>
+<span><b>SkyBOT</b> · 安卓、Windows 与 Linux/Termux 三端 AI 机器人程序</span><span class="sp"></span>
 <a href="plugin.html">插件开发</a>
 <a href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
-<a href="https://github.com/youran717/skybot/releases" target="_blank" rel="noopener">下载</a>
+<a href="https://github.com/youran717/skybot/releases/tag/v0.5.1" target="_blank" rel="noopener">下载 v0.5.1</a>
 <a href="#faq">常见问题</a>
 <span>MIT License</span>
 </div></footer>
