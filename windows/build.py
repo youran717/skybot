@@ -11,8 +11,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 VENDOR = os.path.join(ROOT, "vendor")
 ZIG = os.path.expanduser("~/workspace/toolchain/zig-x86_64-linux-0.14.1/zig")
-OUT = os.path.expanduser("~/workspace/your_files/skybot-windows-0.6.0.exe")
-VERSION = "0.6.0"
+OUT = os.path.expanduser("~/workspace/your_files/skybot-windows-0.6.1.exe")
+VERSION = "0.6.1"
 
 
 def build_ui():

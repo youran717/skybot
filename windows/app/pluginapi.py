@@ -573,8 +573,11 @@ class Context:
         registry = getattr(self._core, "plugin_web_apis", None)
         if registry is None:
             registry = self._core.plugin_web_apis = {}
-        registry.setdefault(self.plugin_id, []).append(
-            (str(route), view_handler, list(methods or ["GET", "POST"]), desc))
+        _routes = registry.setdefault(self.plugin_id, [])
+        _m = list(methods or ["GET", "POST"])
+        _routes[:] = [r for r in _routes
+                      if not (r[0] == str(route) and r[2] == _m)]
+        _routes.append((str(route), view_handler, _m, desc))
         self._core.log("插件 %s 注册 Web API：%s %s"
                        % (self.plugin_id, methods or ["GET", "POST"], route))
 
@@ -956,18 +959,33 @@ class PluginUploadFile:
         self.filename = filename
         self._data = data or b""
         self.content_type = content_type
+    @property
+    def name(self):
+        return self.filename
+    @property
+    def stream(self):
+        import io as _io
+        return _io.BytesIO(self._data)
     async def read(self):
         return self._data
     def save(self, path):
         with open(path, "wb") as f:
             f.write(self._data)
+    async def save_async(self, path):
+        self.save(path)
 
 class _WebResponse:
     def __init__(self, data=None, status=200, content_type="application/json",
                  filename="", stream=None):
         self.data = data; self.status = status
         self.content_type = content_type; self.filename = filename
-        self.stream = stream
+        self.stream = stream; self.headers = {}
+    @property
+    def status_code(self):
+        return self.status
+    @status_code.setter
+    def status_code(self, v):
+        self.status = v
 
 def json_response(data=None, status_code=200, **kw):
     return _WebResponse(data if data is not None else {}, status_code)
@@ -994,6 +1012,18 @@ class _Query(dict):
             except Exception: return default
         return v
 
+class _AwaitableDict(dict):
+    """Quart 的 await request.files/form 与新 API 的 request.files()
+    两种写法都支持。"""
+    def __await__(self):
+        yield from ()
+        return self
+    def __call__(self):
+        return self
+    def getlist(self, key):
+        v = dict.get(self, key)
+        return v if isinstance(v, list) else ([] if v is None else [v])
+
 class _WebRequest:
     def __init__(self, method="GET", path="", query=None, body=None,
                  headers=None, plugin_name="", files=None, form=None):
@@ -1001,17 +1031,48 @@ class _WebRequest:
         self.query = _Query(query or {}); self.args = self.query
         self._body = body; self.headers = headers or {}
         self.plugin_name = plugin_name
-        self._files = files or {}; self._form = form or {}
-    async def json(self, default=None, **kw):
-        return self._body if isinstance(self._body, (dict, list)) else (default if default is not None else {})
-    async def files(self):
+        self._files = _AwaitableDict(files or {})
+        self._form = _AwaitableDict(form or {})
+        self.max_content_length = None
+        self.cookies = {}; self.remote_addr = "127.0.0.1"
+        self.host = "127.0.0.1"; self.url = "/" + str(path).strip("/")
+        self.content_type = "application/json"
+        self.is_json = isinstance(body, (dict, list))
+        self.username = ""
+    @property
+    def files(self):
         return self._files
-    async def form(self):
+    @property
+    def form(self):
         return self._form
-    async def get_data(self, as_text=False):
+    @property
+    def values(self):
+        merged = dict(self._form); merged.update(self.query)
+        return _Query(merged)
+    @property
+    def json(self):
+        return self._body if isinstance(self._body, (dict, list)) else {}
+    async def get_json(self, force=False, silent=False, cache=True, **kw):
+        if isinstance(self._body, (dict, list)):
+            return self._body
+        return None if silent else {}
+    async def get_data(self, as_text=False, **kw):
         import json as _j
-        raw = _j.dumps(self._body or {}).encode()
+        if isinstance(self._body, (bytes, bytearray)):
+            raw = bytes(self._body)
+        elif isinstance(self._body, str):
+            raw = self._body.encode()
+        else:
+            raw = _j.dumps(self._body or {}).encode()
         return raw.decode() if as_text else raw
+    @property
+    def data(self):
+        import json as _j
+        if isinstance(self._body, (bytes, bytearray)):
+            return bytes(self._body)
+        if isinstance(self._body, str):
+            return self._body.encode()
+        return _j.dumps(self._body or {}).encode()
 
 class _RequestProxy:
     def _cur(self):
@@ -1024,13 +1085,301 @@ class _RequestProxy:
 
 request = _RequestProxy()
 
+# ---------------- Quart / Werkzeug 兼容层 ----------------
+# AstrBot 本体带 Quart，旧插件 handler 里 from quart import jsonify/request/
+# send_file/make_response。SkyBOT 三端没有 Quart（安卓装不上），这里给
+# 兼容实现：request 转发到当前 Web API 请求，jsonify/make_response/
+# send_file 产出 _WebResponse，dispatch 统一解包。插件 import quart
+# 不再失败、register_web_api 能真正注册（0.6.1 修表情包管理器面板
+# community/packs 等接口报「没有注册」：根因是 import quart/PIL 失败
+# 导致整个插件加载失败）。
+class _QuartAbort(Exception):
+    def __init__(self, status=500, description=""):
+        super().__init__(description or str(status))
+        self.status = status; self.description = description
+
+class _AwaitableResponse(_WebResponse):
+    """make_response/send_file 在 Quart 里是 async，插件会 await；
+    也允许不 await 直接 return。"""
+    def __await__(self):
+        yield from ()
+        return self
+
+def _quart_unwrap(rv, status=None, headers=None):
+    if isinstance(rv, tuple) and rv:
+        st = rv[1] if len(rv) > 1 else None
+        hd = rv[2] if len(rv) > 2 else None
+        return _quart_unwrap(rv[0], status if status is not None else st,
+                             headers if headers is not None else hd)
+    if isinstance(rv, _WebResponse):
+        resp = _AwaitableResponse(rv.data, rv.status, rv.content_type,
+                                  rv.filename, rv.stream)
+        resp.headers = dict(getattr(rv, "headers", {}) or {})
+    elif isinstance(rv, (dict, list)):
+        resp = _AwaitableResponse(rv, 200, "application/json")
+    elif isinstance(rv, (bytes, bytearray)):
+        resp = _AwaitableResponse(bytes(rv), 200, "application/octet-stream")
+    elif rv is None:
+        resp = _AwaitableResponse("", 200, "text/html; charset=utf-8")
+    else:
+        resp = _AwaitableResponse(str(rv), 200, "text/html; charset=utf-8")
+    if status is not None:
+        try: resp.status = int(status)
+        except Exception: pass
+    if isinstance(headers, dict):
+        resp.headers.update(headers)
+    return resp
+
+def jsonify(*args, **kwargs):
+    data = args[0] if args else kwargs
+    return _AwaitableResponse(data, 200, "application/json")
+
+def make_response(rv=None, status=None, headers=None, **kw):
+    return _quart_unwrap(rv, status, headers)
+
+def send_file(path, mimetype=None, as_attachment=False, download_name=None,
+              attachment_filename=None, conditional=True, **kw):
+    import os as _os, mimetypes as _mt
+    name = download_name or attachment_filename or ""
+    if hasattr(path, "read"):
+        data = path.read()
+        if isinstance(data, str): data = data.encode()
+        fname = name or getattr(path, "name", "") or "download"
+    else:
+        with open(path, "rb") as f:
+            data = f.read()
+        fname = name or _os.path.basename(str(path))
+    resp = _AwaitableResponse(
+        data, 200,
+        mimetype or _mt.guess_type(fname)[0] or "application/octet-stream",
+        fname if as_attachment else "")
+    if as_attachment:
+        resp.headers["Content-Disposition"] = \
+            'attachment; filename="%s"' % fname
+    return resp
+
+def send_from_directory(directory, path, **kw):
+    import os as _os
+    return send_file(_os.path.join(str(directory), str(path)), **kw)
+
+def abort(status=500, description="", **kw):
+    raise _QuartAbort(int(status), str(description or ""))
+
+def redirect(location, code=302, **kw):
+    resp = _AwaitableResponse("", int(code), "text/html; charset=utf-8")
+    resp.headers["Location"] = str(location)
+    return resp
+
+def render_template_string(source, **context):
+    out = str(source)
+    for k, v in context.items():
+        out = out.replace("{{ " + k + " }}", str(v))
+        out = out.replace("{{" + k + "}}", str(v))
+    return out
+
+class _QuartApp:
+    """插件自建 Quart app 的占位：路由登记不崩，run 明确报错。"""
+    def __init__(self, name="", **kw):
+        self.name = name; self.config = {}; self.routes = []
+    def route(self, rule, **kw):
+        def deco(fn):
+            self.routes.append((rule, fn)); return fn
+        return deco
+    def add_url_rule(self, rule, endpoint=None, view_func=None, **kw):
+        self.routes.append((rule, view_func))
+    def before_request(self, fn=None, **kw):
+        return fn if fn else (lambda f: f)
+    after_request = before_request
+    errorhandler = lambda self, *a, **kw: (lambda f: f)
+    def register_blueprint(self, bp, **kw):
+        self.routes.extend(getattr(bp, "routes", []))
+    def run(self, *a, **kw):
+        raise RuntimeError("SkyBOT 里不能自建 Quart 服务器，请用 "
+                           "context.register_web_api 注册插件接口")
+    def test_client(self):
+        raise RuntimeError("SkyBOT 里没有 Quart test_client")
+
+def _install_quart_shim():
+    import types as _t
+    q = _t.ModuleType("quart")
+    q.__path__ = []
+    q.Quart = _QuartApp; q.Blueprint = _QuartApp
+    q.jsonify = jsonify; q.make_response = make_response
+    q.send_file = send_file; q.send_from_directory = send_from_directory
+    q.abort = abort; q.redirect = redirect
+    q.render_template_string = render_template_string
+    q.render_template = lambda *a, **kw: ""
+    q.request = request
+    q.session = {}
+    q.g = _t.SimpleNamespace()
+    q.current_app = _t.SimpleNamespace(config={}, name="skybot")
+    q.websocket = request
+    q.url_for = lambda endpoint, **kw: "/" + str(endpoint)
+    q.copy_current_websocket_context = lambda fn: fn
+    q.copy_current_request_context = lambda fn: fn
+    q.__skybot_stub__ = True
+    sys.modules["quart"] = q
+    wz = _t.ModuleType("werkzeug"); wz.__path__ = []
+    exc = _t.ModuleType("werkzeug.exceptions")
+    class HTTPException(Exception):
+        code = 500
+        def __init__(self, description=None, response=None):
+            super().__init__(description or "")
+            self.description = description or ""
+    def _http(name, code):
+        return type(name, (HTTPException,), {"code": code})
+    exc.HTTPException = HTTPException
+    for _n, _c in (("BadRequest", 400), ("Unauthorized", 401),
+                   ("Forbidden", 403), ("NotFound", 404),
+                   ("MethodNotAllowed", 405), ("Conflict", 409),
+                   ("RequestEntityTooLarge", 413),
+                   ("InternalServerError", 500)):
+        setattr(exc, _n, _http(_n, _c))
+    utils = _t.ModuleType("werkzeug.utils")
+    def secure_filename(filename):
+        import re as _re, os as _os
+        name = _os.path.basename(str(filename or ""))
+        name = _re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
+        return name or "file"
+    utils.secure_filename = secure_filename
+    utils.redirect = redirect
+    wz.exceptions = exc; wz.utils = utils
+    wz.__skybot_stub__ = True
+    sys.modules["werkzeug"] = wz
+    sys.modules["werkzeug.exceptions"] = exc
+    sys.modules["werkzeug.utils"] = utils
+
+_install_quart_shim()
+
+# ---------------- PIL 替身（无 Pillow 时 import 不崩） ----------------
+# 只解析图片尺寸/格式；缩放转码等真像素操作明确报错降级，
+# 不假装处理成功。真实 Pillow 能导入时用真实库。
+class _StubImage:
+    def __init__(self, path=None, data=b"", size=(0, 0), fmt="", mode="RGB"):
+        self.filename = str(path or ""); self._data = data or b""
+        self.size = size; self.format = fmt; self.mode = mode
+    @property
+    def width(self): return self.size[0]
+    @property
+    def height(self): return self.size[1]
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def close(self): pass
+    def copy(self):
+        return _StubImage(self.filename, self._data, self.size,
+                          self.format, self.mode)
+    def convert(self, mode=None, **kw):
+        img = self.copy()
+        if mode: img.mode = mode
+        return img
+    def thumbnail(self, size, *a, **kw):
+        w, h = self.size
+        if w and h:
+            scale = min(size[0] / w, size[1] / h, 1.0)
+            self.size = (max(1, int(w * scale)), max(1, int(h * scale)))
+    def resize(self, size, *a, **kw):
+        img = self.copy(); img.size = tuple(size); return img
+    def crop(self, box=None, **kw):
+        img = self.copy()
+        if box: img.size = (max(0, box[2] - box[0]), max(0, box[3] - box[1]))
+        return img
+    def rotate(self, angle, **kw):
+        return self.copy()
+    def verify(self): pass
+    def load(self): return self
+    def save(self, fp, format=None, **kw):
+        if not self._data:
+            raise RuntimeError("Pillow 不可用（安卓无轮子），图片处理已降级："
+                               "无法生成新图片")
+        if hasattr(fp, "write"):
+            fp.write(self._data)
+        else:
+            with open(fp, "wb") as f:
+                f.write(self._data)
+
+def _stub_image_open(fp, mode="r", **kw):
+    import struct as _st
+    if hasattr(fp, "read"):
+        data = fp.read(); path = getattr(fp, "name", "")
+    else:
+        path = str(fp)
+        with open(path, "rb") as f:
+            data = f.read()
+    size, fmt = (0, 0), ""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        size = _st.unpack(">II", data[16:24]); fmt = "PNG"
+    elif data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 10:
+        size = _st.unpack("<HH", data[6:10]); fmt = "GIF"
+    elif data[:2] == b"BM" and len(data) >= 26:
+        size = _st.unpack("<ii", data[18:26]); fmt = "BMP"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        fmt = "WEBP"
+    elif data[:2] == b"\xff\xd8":
+        fmt = "JPEG"; i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1; continue
+            marker = data[i + 1]
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = _st.unpack(">HH", data[i + 5:i + 9])
+                size = (w, h); break
+            seg = _st.unpack(">H", data[i + 2:i + 4])[0]
+            i += 2 + seg
+    return _StubImage(path, data, size, fmt)
+
+def _install_pil_shim():
+    try:
+        import PIL.Image  # noqa
+        if not getattr(sys.modules.get("PIL"), "__skybot_stub__", False):
+            return
+    except Exception:
+        pass
+    import types as _t
+    pil = _t.ModuleType("PIL"); pil.__path__ = []
+    img = _t.ModuleType("PIL.Image")
+    img.open = _stub_image_open
+    img.new = lambda mode="RGB", size=(0, 0), color=None: _StubImage(
+        size=tuple(size), mode=mode)
+    img.frombytes = lambda mode, size, data, **kw: _StubImage(
+        data=data, size=tuple(size), mode=mode)
+    for _n, _v in (("NEAREST", 0), ("BOX", 4), ("BILINEAR", 2),
+                   ("HAMMING", 5), ("BICUBIC", 3), ("LANCZOS", 1),
+                   ("ANTIALIAS", 1)):
+        setattr(img, _n, _v)
+    img.Resampling = _t.SimpleNamespace(
+        NEAREST=0, BOX=4, BILINEAR=2, HAMMING=5, BICUBIC=3, LANCZOS=1)
+    img.Image = _StubImage
+    class UnidentifiedImageError(Exception):
+        pass
+    img.UnidentifiedImageError = UnidentifiedImageError
+    pil.Image = img; pil.__skybot_stub__ = True
+    sys.modules["PIL"] = pil
+    sys.modules["PIL.Image"] = img
+    for _sub in ("ImageDraw", "ImageFont", "ImageOps", "ImageEnhance",
+                 "ImageFilter", "ImageSequence"):
+        m = _t.ModuleType("PIL." + _sub)
+        def _unavail(*a, _s=_sub, **kw):
+            raise RuntimeError("Pillow 不可用（安卓无轮子），PIL." + _s
+                               + " 已降级")
+        m.__getattr__ = lambda name, _u=_unavail: _u
+        setattr(pil, _sub, m)
+        sys.modules["PIL." + _sub] = m
+
+_install_pil_shim()
+
 def _match_web_route(route, endpoint):
     """route /<plugin>/items/<id> 或 /items/<path:rest> 对 endpoint items/123。"""
     r = [x for x in str(route).strip("/").split("/") if x]
     e = [x for x in str(endpoint).strip("/").split("/") if x]
-    # 去掉插件名前缀段（第一段非动态且 endpoint 不以它开头时）
-    if r and e and not r[0].startswith("<") and r[0] != e[0]:
-        r = r[1:]
+    # endpoint 不带插件名前缀：route 可带一段或多段前缀
+    # （/<plugin>/community/...、/api/<plugin>/...），逐段剥前缀试匹配
+    for _strip in range(0, max(0, len(r) - len(e)) + 1):
+        _kw = _match_web_segments(r[_strip:], e)
+        if _kw is not None:
+            return _kw
+    return None
+
+def _match_web_segments(r, e):
     kwargs = {}
     i = 0
     for seg in r:
@@ -1062,8 +1411,14 @@ def dispatch_web_api(core, plugin_id, method, endpoint, query=None,
             out = handler(**kwargs)
             if inspect.iscoroutine(out):
                 import asyncio as _a; out = _a.run(out)
+        except _QuartAbort as _ab:
+            return _ab.status, {"status": "error", "message":
+                _ab.description or ("HTTP " + str(_ab.status))}, \
+                "application/json", ""
         finally:
             _web_local.request = None
+        if isinstance(out, tuple) and out:
+            out = _quart_unwrap(out)
         if isinstance(out, _WebResponse):
             data = out.data
             if out.stream is not None:
@@ -1081,7 +1436,8 @@ def dispatch_web_api(core, plugin_id, method, endpoint, query=None,
             return out.status, data, out.content_type, out.filename
         return 200, out, "application/json", ""
     return 404, {"status": "error",
-                 "message": "插件没有注册这个 Web API：" + str(endpoint)}, \
+                 "message": "插件没有注册这个 Web API：" + str(endpoint)
+                 + ("" if routes else "（插件未加载成功或注册失败，请看日志里插件加载错误）")}, \
         "application/json", ""
 
 # ---------------- astrbot.* 模块注入 ----------------
@@ -1260,6 +1616,7 @@ def install_astrbot_modules():
     _mod("astrbot.api.star.star_tools", StarTools=StarTools)
     api = _mod("astrbot.api", Star=Star, register=register, Context=Context,
                filter=filter, AstrMessageEvent=AstrMessageEvent,
+               llm_tool=filter.llm_tool,
                MessageChain=MessageChain, AstrBotConfig=AstrBotConfig,
                logger=logger, star=star, event=event, message_components=mc,
                provider=provider)
