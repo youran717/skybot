@@ -24,6 +24,19 @@ import json
 import re
 
 MASKED_NOTE = "密钥已脱敏，导入后请在 SkyBOT 里重新填 Key/Token"
+# 与 main.py 端口统一保持一致：控制台 7493，QQ 从 7493 起找空位（首个 7494）
+CONSOLE_PORT = 7493
+ASTRBOT_PORTS = (6185, 6199)
+ONEBOT_PORT_BASE = 7493
+
+
+def _allocate_onebot_port(used, console_port=CONSOLE_PORT):
+    port = ONEBOT_PORT_BASE
+    used = set(used or ())
+    while port in used or port == console_port or port == CONSOLE_PORT \
+            or port in ASTRBOT_PORTS:
+        port += 1
+    return port
 
 # AstrBot platform type -> SkyBOT platform
 PLATFORM_IN = {
@@ -245,7 +258,7 @@ def _export_bot(bot, include_secrets):
         entry.update({
             "type": "aiocqhttp",
             "ws_reverse_host": "0.0.0.0",
-            "ws_reverse_port": int(c.get("onebotPort") or 7474),
+            "ws_reverse_port": int(c.get("onebotPort") or _allocate_onebot_port(())),
             "ws_reverse_token": _secret(c.get("onebotToken", ""), include_secrets),
         })
         if _s(c.get("onebotForward")):
@@ -520,7 +533,7 @@ def _plan_bots(data, taken, warnings, renames):
 def _import_bot_cfg(plat, b):
     if plat == "qq":
         return {"onebotReverse": True,
-                "onebotPort": int(b.get("ws_reverse_port") or 7474),
+                "onebotPort": int(b.get("ws_reverse_port") or _allocate_onebot_port(())),
                 "onebotForward": _s(b.get("_skybot_onebot_forward")),
                 "onebotToken": _first(b, "ws_reverse_token", "token",
                                       "access_token")}
@@ -642,16 +655,28 @@ def apply_import(plan, cfg, uid_fn):
         profile_id_by_name.setdefault(p.get("name"), p.get("id"))
     default_profile = (cfg["profiles"][0]["id"] if cfg.get("profiles")
                        else "profile_default")
-    used_ports = {int((b.get("cfg") or {}).get("onebotPort") or 0)
-                  for b in cfg.get("bots") or []}
+    used_ports = set()
+    for b in cfg.get("bots") or []:
+        try:
+            used_ports.add(int((b.get("cfg") or {}).get("onebotPort") or 0))
+        except Exception:
+            pass
+    try:
+        _console_port = int((cfg.get("settings") or {}).get("port")
+                            or CONSOLE_PORT)
+    except Exception:
+        _console_port = CONSOLE_PORT
     for b in items["bots"]:
         c = dict(b["cfg"])
         if b["platform"] == "qq":
-            port = int(c.get("onebotPort") or 7474)
-            if port in (6185, 6199, 7473) or port in used_ports:
-                port = 7474
-                while port in used_ports:
-                    port += 1
+            try:
+                port = int(c.get("onebotPort") or 0)
+            except Exception:
+                port = 0
+            if not port or port in ASTRBOT_PORTS or port == CONSOLE_PORT \
+                    or port == _console_port or port in used_ports:
+                port = _allocate_onebot_port(used_ports,
+                                             console_port=_console_port)
             c["onebotPort"] = port
             used_ports.add(port)
         cfg.setdefault("bots", []).append({

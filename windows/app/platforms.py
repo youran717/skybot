@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-UA = "SkyBot/0.2.5-test (Windows)"
+UA = "SkyBot/0.5.0 (Windows)"
 PROXY = ""  # 由主程序按设置写入，如 http://127.0.0.1:7890
 
 
@@ -598,7 +598,7 @@ class OneBotBot(BaseBot):
         gen = self.generation
         cfg = self.bot.get("cfg", {})
         if cfg.get("onebotReverse", True):
-            port = int(cfg.get("onebotPort") or 7474)
+            port = int(cfg.get("onebotPort") or 7494)
             self._thread(lambda: self._listen(gen, port), "onebot-listen")
         if (cfg.get("onebotForward") or "").strip():
             self._thread(lambda: self._forward(gen, cfg["onebotForward"].strip(),
@@ -613,7 +613,7 @@ class OneBotBot(BaseBot):
             self.conn.close()
             self.conn = None
         if self.server_sock:
-            port = int(self.bot.get("cfg", {}).get("onebotPort") or 7474)
+            port = int(self.bot.get("cfg", {}).get("onebotPort") or 7494)
             try:
                 self.server_sock.close()
             except Exception:
@@ -713,7 +713,7 @@ class OneBotBot(BaseBot):
             if self.conn is not None and self.conn.sock is client:
                 self.conn = None
                 if self.want_run and gen == self.generation:
-                    port = int(self.bot.get("cfg", {}).get("onebotPort") or 7474)
+                    port = int(self.bot.get("cfg", {}).get("onebotPort") or 7494)
                     self.set_state(False, "已断开，等待重连（监听 %d）" % port)
 
     def _forward(self, gen, url, token):
@@ -993,7 +993,7 @@ class DiscordBot(BaseBot):
     def _api(self, method, path, body=None):
         return http_json(method, "https://discord.com/api/v10" + path, body, {
             "Authorization": "Bot " + self.token,
-            "User-Agent": "DiscordBot (SkyBot, 0.2.5-test)"}, 15)
+            "User-Agent": "DiscordBot (SkyBot, 0.5.0)"}, 15)
 
     def invite_url(self):
         if not self.bot_id:

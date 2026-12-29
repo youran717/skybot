@@ -184,7 +184,7 @@ const BOT_FIELDS={
  wechat:[['name','机器人名字','text','微信机器人']],
  qq:[['name','机器人名字','text','QQ 个人号'],
      ['onebotReverse','反向 WebSocket 监听（对方程序连过来）','switch',''],
-     ['onebotPort','反向监听端口','number','7474'],
+     ['onebotPort','反向监听端口','number','7494'],
      ['onebotForward','正向 WebSocket 地址（可选，填了就主动连过去）','text','ws://127.0.0.1:3001'],
      ['onebotToken','Access Token（可选，和对方程序填一样）','password','']],
  qqofficial:[['name','机器人名字','text','QQ 官方机器人'],
@@ -1012,7 +1012,7 @@ async function saveSettings(silent){
   const s=S.config.settings;
   const payload={theme:s.theme,accent:s.accent,
     fontSize:document.getElementById('fontSizeSel').value,
-    port:parseInt(document.getElementById('setPort').value||'7473'),
+    port:parseInt(document.getElementById('setPort').value||'7493'),
     lan:document.getElementById('setLan').value==='1',
     proxy:document.getElementById('setProxy').value.trim(),
     autostart:document.getElementById('setAutostart').checked,

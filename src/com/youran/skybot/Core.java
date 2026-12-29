@@ -88,7 +88,7 @@ public class Core {
             Object savedPortObj=sp.getAll().get("onebotPort");
             String savedOnebotPort=savedPortObj==null?null:String.valueOf(savedPortObj);
             if(savedOnebotPort!=null && Integer.parseInt(savedOnebotPort.trim())==6000+199){
-                sp.edit().putString("onebotPort","7474").commit();
+                sp.edit().putString("onebotPort","7493").commit();
             }
         }catch(Exception ignored){}
         pluginManager=new PluginManager(this);
@@ -423,7 +423,7 @@ public class Core {
             && findById(configs,"config_"+bind)!=null) cid="config_"+bind;
         jp(o,"configId",cid);
         if("qq".equals(platform)){
-            jp(o,"onebotPort",cfgI("onebotPort",7474));
+            jp(o,"onebotPort",cfgI("onebotPort",7493));
             jp(o,"onebotReverse",cfgB("onebotReverse",true));
             jp(o,"onebotForward",cfg("onebotForward",""));
             jp(o,"onebotToken",cfg("onebotToken",""));
@@ -446,7 +446,7 @@ public class Core {
         }}
         SharedPreferences.Editor e=sp.edit();
         if(qq!=null){
-            e.putString("onebotPort",String.valueOf(ji(qq,"onebotPort",7474)));
+            e.putString("onebotPort",String.valueOf(ji(qq,"onebotPort",7493)));
             e.putBoolean("onebotReverse",jb(qq,"onebotReverse",true));
             e.putString("onebotForward",js(qq,"onebotForward",""));
             e.putString("onebotToken",js(qq,"onebotToken",""));
@@ -683,18 +683,18 @@ public class Core {
             if(platform.equals(js(b,"platform",""))) n++; }
         return n;
     }
-    /** 旧配置 QQ 端口撞 AstrBot 6185/6199（或控制台 7473）时迁到 7474 起空闲端口。 */
+    /** 旧配置 QQ 端口撞 AstrBot 6185/6199、控制台 7473 或旧默认 7474 时迁到 7493 起空闲端口。 */
     void migrateAstrbotPorts(){
         boolean changed=false;
         synchronized(bots){ for(JSONObject b:bots){
             if(!"qq".equals(js(b,"platform",""))) continue;
-            int p=ji(b,"onebotPort",7474);
-            if(p==6185||p==6199||p==7473){ jp(b,"onebotPort",nextOnebotPort()); changed=true; }
+            int p=ji(b,"onebotPort",7493);
+            if(p==6185||p==6199||p==7473||p==7474){ jp(b,"onebotPort",nextOnebotPort()); changed=true; }
         }}
-        if(changed){ saveBots(); log("QQ 个人号端口和 AstrBot 撞了，已自动换到 7474 起的端口，LLBot 那边记得改填新端口"); }
+        if(changed){ saveBots(); log("QQ 个人号端口已统一换到 7493 起的端口（避开 6185/6199/7473/7474），LLBot/NapCat 那边记得改填新端口"); }
     }
     public int nextOnebotPort(){
-        int p=7474; Set<Integer> used=new HashSet<Integer>();
+        int p=7493; Set<Integer> used=new HashSet<Integer>();
         synchronized(bots){ for(JSONObject b:bots)
             if("qq".equals(js(b,"platform",""))) used.add(ji(b,"onebotPort",0)); }
         while(used.contains(p)) p++;
@@ -771,10 +771,10 @@ public class Core {
         JSONObject b=botById(botId);
         if(rt==null&&b!=null){ rt=makeRuntime(b); runtimes.put(botId,rt); }
         boolean qqPortSwitch=b!=null&&"qq".equals(js(b,"platform",""))
-            &&oldPort>0&&ji(b,"onebotPort",7474)!=oldPort
+            &&oldPort>0&&ji(b,"onebotPort",7493)!=oldPort
             &&jb(b,"onebotReverse",true);
         if(qqPortSwitch&&rt!=null&&rt.enabled()){
-            int newPort=ji(b,"onebotPort",7474);
+            int newPort=ji(b,"onebotPort",7493);
             ServerSocket ns=null;
             try{
                 ns=new ServerSocket(); ns.setReuseAddress(true);
@@ -897,7 +897,7 @@ public class Core {
             rt.matrix.start(js(rt.bot,"matrixServer",""),js(rt.bot,"matrixToken",""));
         else if("qq".equals(pf)){
             if(jb(rt.bot,"onebotReverse",true)&&rt.sock==null){
-                int port=ji(rt.bot,"onebotPort",7474);
+                int port=ji(rt.bot,"onebotPort",7493);
                 try{
                     rt.sock=new ServerSocket(); rt.sock.setReuseAddress(true);
                     rt.sock.bind(new InetSocketAddress(port));
@@ -2280,7 +2280,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.5-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.0");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2289,7 +2289,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.5-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.5.0");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2462,7 +2462,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.2.5-test");
+            root.put("app","skybot"); root.put("version","0.5.0");
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -2538,7 +2538,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.2.5-test";
+    public static final String APP_VERSION="0.5.0";
     public static final String UPDATE_REPO="youran717/skybot";
     String updateRepo(){
         String repo=cfg("updateRepo","").trim();
@@ -2765,7 +2765,7 @@ public class Core {
             sb.append("微信 ClawBot：").append(running?wxStatusText():"未启动").append("\n");
             sb.append("QQ 个人号连接（兼容 OneBot v11）：")
               .append(running?(qqConnected?"已连接":"未连接"):"未启动")
-              .append("（反向WS端口 ").append(cfgI("onebotPort",7474)).append("）\n");
+              .append("（反向WS端口 ").append(cfgI("onebotPort",7493)).append("）\n");
             sb.append("QQ 官方 Bot：").append(qqOfficialStatusText()).append("\n");
             sb.append("Discord：").append(discordStatusText()).append("\n");
         }});

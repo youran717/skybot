@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.2.5-test.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.5.0.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -11,7 +11,7 @@
   `skybot-data/.version` 一致则跳过解压；更新 exe 只覆盖 runtime/app，
   不动 config/插件/知识库。拉起 `runtime\pythonw.exe app\main.py`。
 - `app/main.py`：核心（配置/AI 管线/插件/知识库/任务/pip/统计）+ 控制台服务，
-  Edge `--app` 窗口打开，没有 Edge 用默认浏览器。端口默认 7473（避开 AstrBot 的 6185/6199），被占自动顺延；
+  Edge `--app` 窗口打开，没有 Edge 用默认浏览器。控制台端口统一默认 7493（旧配置 7473/6185/6199 启动时自动迁 7493，手填旧口拦截；避开 AstrBot 的 6185/6199），被占自动顺延；QQ 个人号从 7493 起分配空位、避开控制台，首个实际是 7494；
   已在运行时双击只打开已有控制台。
 - `app/platforms.py`：六平台（微信 ClawBot iLink 扫码、QQ 个人号 OneBot v11
   反向监听+正向连接、QQ 官方网关、Discord Gateway、Telegram 长轮询、

@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "app"))
 import astrbot_io as A  # noqa: E402
-from main import default_config, uid  # noqa: E402
+from main import Core, allocate_onebot_port, default_config, uid  # noqa: E402
 
 fails = []
 
@@ -148,8 +148,8 @@ per4 = next(p for p in cfg4["personas"] if p["name"].startswith("猫娘"))
 check("AstrBot样本: 人格 prompt/示例", per4["prompt"] == "你是猫娘。"
       and "喵" in per4["examples"] and prof4["personaId"] == per4["id"])
 qq4 = next(b for b in cfg4["bots"] if b["name"] == "myqq")
-check("AstrBot样本: aiocqhttp->QQ端口6199自动换7475/token/禁用",
-      qq4["platform"] == "qq" and qq4["cfg"]["onebotPort"] == 7475
+check("AstrBot样本: aiocqhttp->QQ端口6199自动换7495/token/禁用",
+      qq4["platform"] == "qq" and qq4["cfg"]["onebotPort"] == 7495
       and qq4["cfg"]["onebotToken"] == "tok-qq" and not qq4["enabled"])
 
 # 6. 旧版 AstrBot provider（自带 key/api_base/model_config）
@@ -193,6 +193,29 @@ plan9 = A.plan_import(A.parse_import_text(
     "\ufeff// 注释\n" + json.dumps({"persona": [{"name": "x", "prompt": "y"}]})),
     default_config())
 check("BOM/注释容错", plan9["summary"]["counts"]["personas"] == 1)
+
+# 10. 端口统一 7493：默认、旧配置迁移、QQ 分配避冲突
+cfgp = default_config()
+check("默认控制台7493/QQ首个7494",
+      cfgp["settings"]["port"] == 7493
+      and cfgp["bots"][1]["cfg"]["onebotPort"] == 7494)
+check("QQ从7493起分配避开已用7494->7495",
+      allocate_onebot_port({7494}) == 7495)
+for legacy in (7473, 6185, 6199):
+    old_cfg = default_config()
+    old_cfg["settings"]["port"] = legacy
+    fake = object.__new__(Core)
+    fake.config = old_cfg
+    check("旧控制台%d自动迁7493" % legacy,
+          fake._migrate_ports() and old_cfg["settings"]["port"] == 7493)
+old_cfg = default_config()
+old_cfg["settings"]["port"] = 7473
+old_cfg["bots"][1]["cfg"]["onebotPort"] = 7493
+fake = object.__new__(Core)
+fake.config = old_cfg
+fake._migrate_ports()
+check("QQ撞控制台7493时改分配7494",
+      old_cfg["bots"][1]["cfg"]["onebotPort"] == 7494)
 
 print("\n%d 项失败" % len(fails), fails)
 sys.exit(1 if fails else 0)

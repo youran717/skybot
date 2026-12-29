@@ -236,7 +236,7 @@ class AstrBotIO {
                     p.put("enable", Core.jb(b, "enabled", true));
                     if ("qq".equals(platform)) {
                         p.put("ws_reverse_host", "0.0.0.0");
-                        p.put("ws_reverse_port", Core.ji(b, "onebotPort", 7474));
+                        p.put("ws_reverse_port", Core.ji(b, "onebotPort", 7493));
                         p.put("token", includeSecrets
                                 ? Core.js(b, "onebotToken", "") : "");
                         p.put("skybot_onebot_reverse", Core.jb(b, "onebotReverse", true));
@@ -613,7 +613,7 @@ class AstrBotIO {
                                 usedPorts.add(Core.ji(ob, "onebotPort", 0));
                     }
                     if (port <= 0 || port == 6185 || port == 6199
-                            || port == 7473 || usedPorts.contains(port))
+                            || port == 7473 || port == 7474 || usedPorts.contains(port))
                         port = core.nextOnebotPort();
                     Core.jp(b, "onebotPort", port);
                     Core.jp(b, "onebotReverse",

@@ -18,7 +18,8 @@ from datetime import datetime
 import astrbot_compat as acompat
 import astrbot_io
 import platforms
-from main import VERSION, PLATFORM_META, uid
+from main import (ASTRBOT_PORTS, DEFAULT_PORT, LEGACY_CONSOLE_PORTS,
+                  PLATFORM_META, VERSION, allocate_onebot_port, uid)
 
 try:
     import qrcodegen
@@ -143,6 +144,34 @@ class Api:
             if path == "/api/bots/save" and method == "POST":
                 bot = body.get("bot") or {}
                 existing = core.find_bot(bot.get("id", ""))
+                try:
+                    _console_port = int(cfg["settings"].get("port")
+                                        or DEFAULT_PORT)
+                except Exception:
+                    _console_port = DEFAULT_PORT
+                # 手填 QQ 端口先拦截再改配置，拦截时不污染旧配置
+                _plat = existing.get("platform") if existing \
+                    else bot.get("platform")
+                _incoming_port = (bot.get("cfg") or {}).get("onebotPort")
+                if _plat == "qq" and _incoming_port not in (None, ""):
+                    try:
+                        _p = int(_incoming_port)
+                    except Exception:
+                        return 400, {"error": "WS端口要填数字，例如 7494"
+                                              "（中文提示）"}
+                    _others = set()
+                    for _b in cfg["bots"]:
+                        if _b.get("platform") == "qq" and _b is not existing:
+                            try:
+                                _others.add(int((_b.get("cfg") or {})
+                                                .get("onebotPort") or 0))
+                            except Exception:
+                                pass
+                    if _p in ASTRBOT_PORTS or _p == DEFAULT_PORT \
+                            or _p == _console_port or _p in _others:
+                        return 400, {"error": "WS端口 %d 和 AstrBot/"
+                                              "SkyBOT控制台/其他QQ机器人撞了，"
+                                              "换 7494 起的端口（中文提示）" % _p}
                 if existing:
                     old_cfg = existing.get("cfg", {})
                     for k, v in (bot.get("cfg") or {}).items():
@@ -169,19 +198,38 @@ class Api:
                                       if not k.startswith("has_")},
                               "wx": {}}
                     if plat == "qq" and not target["cfg"].get("onebotPort"):
-                        used = [int(b["cfg"].get("onebotPort") or 0)
-                                for b in cfg["bots"] if b["platform"] == "qq"]
-                        target["cfg"]["onebotPort"] = max([7473] + used) + 1
+                        used = []
+                        for b in cfg["bots"]:
+                            if b["platform"] == "qq":
+                                try:
+                                    used.append(int(b["cfg"].get("onebotPort")
+                                                    or 0))
+                                except Exception:
+                                    pass
+                        # 从 7493 起找空位，避开控制台后首个是 7494
+                        target["cfg"]["onebotPort"] = allocate_onebot_port(
+                            used, console_port=_console_port)
                         target["cfg"].setdefault("onebotReverse", True)
                     cfg["bots"].append(target)
                 if target.get("platform") == "qq":
                     try:
-                        _p = int(target["cfg"].get("onebotPort") or 7474)
+                        _p = int(target["cfg"].get("onebotPort") or 0)
                     except Exception:
-                        return 400, {"error": "WS端口要填数字，例如 7474（中文提示）"}
-                    if _p in (6185, 6199, 7473):
-                        return 400, {"error": "WS端口 %d 和 AstrBot/SkyBOT控制台撞了，"
-                                              "换 7474 起的端口（中文提示）" % _p}
+                        _p = 0
+                    _others = set()
+                    for _b in cfg["bots"]:
+                        if _b.get("platform") == "qq" and _b is not target:
+                            try:
+                                _others.add(int((_b.get("cfg") or {})
+                                                .get("onebotPort") or 0))
+                            except Exception:
+                                pass
+                    if not _p or _p in ASTRBOT_PORTS \
+                            or _p == DEFAULT_PORT or _p == _console_port \
+                            or _p in _others:
+                        # 手填撞口已在上面拦截；这里只兜底旧配置残留
+                        _p = allocate_onebot_port(
+                            _others, console_port=_console_port)
                     target["cfg"]["onebotPort"] = _p
                 core.save_config()
                 core.restart_bot(target["id"])
@@ -624,18 +672,34 @@ class Api:
             if path == "/api/settings/save" and method == "POST":
                 s = cfg["settings"]
                 incoming = body.get("settings") or {}
-                for k in ("theme", "accent", "fontSize", "port", "lan", "autostart",
+                # 手填控制台端口先拦截再改配置，拦截时不污染旧配置
+                try:
+                    _sp = int(incoming.get("port", s.get("port"))
+                              or DEFAULT_PORT)
+                except Exception:
+                    return 400, {"error": "控制台端口要填数字，例如 7493"
+                                          "（中文提示）"}
+                if "port" in incoming and _sp in LEGACY_CONSOLE_PORTS:
+                    return 400, {"error": "控制台端口 %d 是旧端口/AstrBot "
+                                          "的端口，SkyBOT 统一用 7493，"
+                                          "别撞（中文提示）" % _sp}
+                _qq_ports = set()
+                for _b in cfg["bots"]:
+                    if _b.get("platform") == "qq":
+                        try:
+                            _qq_ports.add(int((_b.get("cfg") or {})
+                                              .get("onebotPort") or 0))
+                        except Exception:
+                            pass
+                if "port" in incoming and _sp in _qq_ports:
+                    return 400, {"error": "控制台端口 %d 和 QQ 个人号端口"
+                                          "撞了，SkyBOT 统一用 7493"
+                                          "（中文提示）" % _sp}
+                for k in ("theme", "accent", "fontSize", "lan", "autostart",
                           "openBrowser", "proxy", "pipMirror", "marketUrl",
                           "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
-                try:
-                    _sp = int(s.get("port") or 7473)
-                except Exception:
-                    return 400, {"error": "控制台端口要填数字，例如 7473（中文提示）"}
-                if _sp in (6185, 6199):
-                    return 400, {"error": "控制台端口 %d 是 AstrBot 的端口，"
-                                          "SkyBOT 用 7473，别撞（中文提示）" % _sp}
                 s["port"] = _sp
                 if incoming.get("adminPassword"):
                     s["adminSalt"] = secrets.token_hex(8)

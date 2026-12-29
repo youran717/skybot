@@ -35,9 +35,21 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.2.5-test"
-DEFAULT_PORT = 7473  # 不用 AstrBot 的 6185（面板）/6199（QQ 连接），避免同机抢端口
+VERSION = "0.5.0"
+DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
+LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
+ONEBOT_PORT_BASE = 7493  # QQ 个人号从 7493 起找空位，避开控制台后首个是 7494
+
+
+def allocate_onebot_port(used, console_port=DEFAULT_PORT):
+    """从 7493 起分配 QQ 个人号端口，避开控制台、AstrBot 和已用端口。"""
+    port = ONEBOT_PORT_BASE
+    used = set(used or ())
+    while port in used or port == console_port or port == DEFAULT_PORT \
+            or port in ASTRBOT_PORTS:
+        port += 1
+    return port
 
 PLATFORM_META = {
     "wechat": ("微信机器人", "微信 · ClawBot 扫码登录", "微",
@@ -72,7 +84,7 @@ def uid(prefix=""):
 
 def default_config():
     bots = []
-    port = 7474
+    port = allocate_onebot_port(())  # 7494（7493 是控制台）
     for plat in ("wechat", "qq", "qqofficial", "discord", "telegram", "matrix"):
         cfg = {}
         if plat == "qq":
@@ -188,40 +200,48 @@ class Core:
         self.load_plugins()
 
     def _migrate_ports(self):
-        """旧版默认端口撞 AstrBot：控制台 6185/6199 -> 7473，
-        QQ 个人号 onebotPort 6185/6199/7473 -> 7474 起空闲端口。"""
+        """端口统一 7493：旧控制台 7473/6185/6199 -> 7493；
+        QQ 个人号撞 AstrBot/控制台或重复时，从 7493 起分配空闲端口
+        （7493 已被控制台占用，首个实际分配到 7494）。已有不撞的
+        自定义 QQ 端口不强行改动，避免对方程序连不上。"""
         changed = False
         settings = self.config.setdefault("settings", {})
         try:
             port = int(settings.get("port") or DEFAULT_PORT)
         except Exception:
             port = DEFAULT_PORT
-        if port in ASTRBOT_PORTS:
-            settings["port"] = DEFAULT_PORT
+        if port in LEGACY_CONSOLE_PORTS or settings.get("port") != port:
+            if port in LEGACY_CONSOLE_PORTS:
+                port = DEFAULT_PORT
+            settings["port"] = port
             changed = True
-        used = set()
+        # 先保留所有不撞的已有 QQ 端口，重新分配时绕开它们
+        reserved = set()
         for bot in self.config.get("bots") or []:
             if bot.get("platform") == "qq":
                 try:
-                    used.add(int((bot.get("cfg") or {}).get("onebotPort") or 0))
+                    p = int((bot.get("cfg") or {}).get("onebotPort") or 0)
                 except Exception:
-                    pass
+                    p = 0
+                if p and p not in ASTRBOT_PORTS and p != DEFAULT_PORT \
+                        and p != port:
+                    reserved.add(p)
+        used = set()
         for bot in self.config.get("bots") or []:
             if bot.get("platform") != "qq":
                 continue
             cfg = bot.setdefault("cfg", {})
             try:
-                p = int(cfg.get("onebotPort") or 7474)
+                p = int(cfg.get("onebotPort") or 0)
             except Exception:
-                p = 7474
-            if p in ASTRBOT_PORTS or p == DEFAULT_PORT:
-                used.discard(p)
-                p = 7474
-                while p in used:
-                    p += 1
+                p = 0
+            if not p or p in ASTRBOT_PORTS or p == DEFAULT_PORT \
+                    or p == port or p in used:
+                p = allocate_onebot_port(used | reserved, console_port=port)
                 cfg["onebotPort"] = p
-                used.add(p)
+                reserved.add(p)
                 changed = True
+            used.add(p)
         return changed
 
     # ---------------- 基础 ----------------
@@ -1403,10 +1423,10 @@ def serve(core, port, lan):
 
     host = "0.0.0.0" if lan else "127.0.0.1"
     last_err = None
-    if port in ASTRBOT_PORTS:
+    if port in LEGACY_CONSOLE_PORTS:
         port = DEFAULT_PORT
     for p in range(port, port + 10):
-        if p in ASTRBOT_PORTS:
+        if p in LEGACY_CONSOLE_PORTS:
             continue
         try:
             server = ThreadingHTTPServer((host, p), Handler)
@@ -1458,7 +1478,7 @@ def main():
     core = Core(data_dir)
     settings = core.config["settings"]
     port = args.port or int(settings.get("port") or DEFAULT_PORT)
-    if port in ASTRBOT_PORTS:
+    if port in LEGACY_CONSOLE_PORTS:
         port = DEFAULT_PORT
     if already_running(port):
         core.log("SkyBOT 已经在运行，打开已有控制台")
