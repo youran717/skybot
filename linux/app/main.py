@@ -39,7 +39,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -1593,9 +1593,9 @@ def main():
     print_banner(url, data_dir)
     core.log("SkyBOT %s console started: %s (data directory %s)" % (VERSION, url, data_dir))
     threading.Thread(target=core.scheduler_loop, daemon=True).start()
-    if core.config.get("running"):
-        core.start_all()
-        core.log("上次退出时服务是开着的，已自动恢复机器人连接")
+    # 跟 AstrBot 一样：终端启动后全部启动，网页不再单独启停全局
+    core.start_all()
+    core.log("终端启动完成，全部已启用机器人自动连接（网页只看状态和配置）")
     if not args.no_browser and settings.get("openBrowser"):
         threading.Timer(0.6, lambda: open_console(url)).start()
     try:

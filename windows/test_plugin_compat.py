@@ -223,15 +223,15 @@ try:
         # 10. 应用内更新：挑 Windows exe 资产 + digest 解析；GB 状态字段
         from api import parse_astrbot_market, pick_windows_asset
         asset = pick_windows_asset({"assets": [
-            {"name": "skybot-0.5.1.apk", "size": 10,
+            {"name": "skybot-0.5.2.apk", "size": 10,
              "browser_download_url": "https://example.com/a.apk"},
-            {"name": "skybot-windows-0.5.1.exe", "size": 2048,
+            {"name": "skybot-windows-0.5.2.exe", "size": 2048,
              "digest": "sha256:" + "a" * 64,
              "browser_download_url": "https://example.com/w.exe"},
-            {"name": "skybot-linux-0.5.1.tar.gz", "size": 30,
+            {"name": "skybot-linux-0.5.2.tar.gz", "size": 30,
              "browser_download_url": "https://example.com/l.tgz"}]})
         check("更新资产只挑 windows exe 且解析 sha256",
-              asset["name"] == "skybot-windows-0.5.1.exe"
+              asset["name"] == "skybot-windows-0.5.2.exe"
               and asset["sha256"] == "a" * 64 and asset["sizeMB"] > 0, asset)
         check("AstrBot 索引列表形态也兼容",
               len(parse_astrbot_market([{"name": "astrbot_plugin_x",

@@ -197,11 +197,10 @@ class Api:
             if path == "/api/state":
                 return 200, core.public_state()
             if path == "/api/run" and method == "POST":
-                if body.get("running"):
-                    core.start_all()
-                else:
-                    core.stop_all()
-                return 200, {"ok": True, "running": core.running}
+                # 0.5.2 起跟 AstrBot 一样终端启动即全部启动，
+                # 网页不再单独启动/关闭全局；此接口只回状态，不停机器人。
+                return 200, {"ok": True, "running": core.running,
+                             "note": "终端启动后全部自动连接，网页不能单独启停全局"}
             if path == "/api/quit" and method == "POST":
                 core.stop_all()
                 core.log("用户从控制台退出 SkyBOT")

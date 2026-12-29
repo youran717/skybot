@@ -36,12 +36,15 @@ function go(page){
   document.getElementById('pageTitle').textContent=TITLES[page][0];
   document.getElementById('pageSub').textContent=TITLES[page][1];
   document.getElementById('content').scrollTop=0;
+  closeDrawer();
   if(page==='data')loadLogs();
   if(page==='plugins'&&plugTab==='pip')loadPips();
   if(page==='plugins'&&plugTab==='market')loadMarket();
 }
-document.getElementById('nav').addEventListener('click',e=>{
+document.querySelector('.sidebar').addEventListener('click',e=>{
   const b=e.target.closest('.nav-item');if(b)go(b.dataset.page);});
+function toggleDrawer(){const sb=document.querySelector('.sidebar');const open=sb.classList.toggle('open');document.getElementById('scrim').classList.toggle('show',open);}
+function closeDrawer(){document.querySelector('.sidebar').classList.remove('open');const sc=document.getElementById('scrim');if(sc)sc.classList.remove('show');}
 function globalGo(){
   const q=document.getElementById('globalSearch').value.trim().toLowerCase();
   const map={'总览':'overview','机器人':'bots','微信':'bots','qq':'bots','discord':'bots','telegram':'bots','matrix':'bots',
@@ -64,12 +67,6 @@ function applyAccent(color){
 }
 
 /* ---------- 启停 ---------- */
-async function toggleRun(){
-  try{const r=await api('/api/run',{running:!S.running});
-    toast(r.running?'服务已启动，机器人正在连接':'服务已停止');
-    await refresh();
-  }catch(e){toast(e.message);}
-}
 function fmtUptime(sec){
   if(sec<60)return '已运行 '+sec+' 秒';
   if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分钟';
@@ -84,11 +81,12 @@ async function refresh(){
 function render(){
   const cfg=S.config,st=S.stats;
   document.getElementById('versionTag').textContent='v'+S.version;
+  const sv=document.getElementById('sideVersion');if(sv)sv.textContent='v'+S.version;
+  const gt=document.getElementById('greetTitle');if(gt){const h=new Date().getHours();gt.textContent=(h<6?'夜深了':h<12?'早上好':h<18?'下午好':'晚上好')+'，管理员';}
   const dot=document.getElementById('runDot');
   dot.className='dot'+(S.running?'':' off');
-  document.getElementById('runText').textContent=S.running?'正在运行':'已停止';
-  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec):'点启动开始运行机器人';
-  document.getElementById('runBtn').textContent=S.running?'停止':'启动';
+  document.getElementById('runText').textContent=S.running?'SkyBOT 正在运行':'正在启动';
+  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec)+' · 全部机器人自动连接':'全部机器人自动连接中';
   document.getElementById('badgeBots').textContent=cfg.bots.length;
   document.getElementById('badgePlugins').textContent=S.plugins.length;
   document.getElementById('badgeTasks').textContent=S.tasks.filter(t=>t.enabled).length;
@@ -104,7 +102,7 @@ function renderOverview(){
   document.getElementById('ovStats').innerHTML=
     statCard('今日消息',st.todayMessages,'累计 '+st.totalMessages+' 条')+
     statCard('在线机器人',st.onlineBots+'<small> / '+st.totalBots+'</small>',
-      S.running?(st.onlineBots?'连接正常':'还没连上，看机器人页状态'):'服务未启动')+
+      st.onlineBots?'连接正常':'还没连上，看机器人页状态')+
     statCard('活跃用户',st.users,'全部平台去重')+
     statCard('模型调用',st.aiCalls+'<small> 次</small>','成功率 '+st.aiOkRate+'% · '+st.tokens+' tokens');
   const max=Math.max(1,...st.days.map(d=>d.count));
@@ -120,7 +118,7 @@ function renderOverview(){
     `<div class="msg-row"><div class="avatar">${esc((PLAT_NAME[m.platform]||'?')[0])}</div>
      <div style="min-width:0"><div class="who">${esc(m.user)} <span class="tag gray">${esc(PLAT_NAME[m.platform]||m.platform)}${m.group?' · 群聊':''}</span></div>
      <div class="txt">${esc(m.text)}</div></div><time>${esc(m.time)}</time></div>`).join('')
-    :'<p class="muted small" style="padding:10px 0">还没有收到消息。启动服务并连上机器人后，这里会实时显示。</p>';
+    :'<p class="muted small" style="padding:10px 0">还没有收到消息。连上机器人后，这里会实时显示。</p>';
   document.getElementById('ovDirs').innerHTML=
     `<div class="row small"><span class="muted">内存</span><span class="sp"></span><b>${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB</b></div>
      <div class="row small" style="margin-top:12px"><span class="muted">存储</span><span class="sp"></span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB</b></div>
@@ -167,7 +165,7 @@ function renderBots(){
 async function toggleBot(id,on){
   const b=S.config.bots.find(x=>x.id===id);if(!b)return;
   try{await api('/api/bots/save',{bot:{...b,enabled:on}});
-    toast(on?'已启用'+(S.running?'，正在连接':'（启动服务后连接）'):'已停用');
+    toast(on?'已启用，正在连接':'已停用');
     await refresh();
   }catch(e){toast(e.message);refresh();}
 }
@@ -246,7 +244,7 @@ async function saveBot(id,plat){
     await api('/api/bots/save',{bot:{id:id||undefined,platform:plat,name,
       enabled:id?S.config.bots.find(x=>x.id===id).enabled:true,
       profileId:document.getElementById('bf_profile').value,cfg}});
-    closeModal();toast('已保存'+(S.running?'，正在重连':'，启动服务后连接'));refresh();
+    closeModal();toast('已保存，正在重连');refresh();
   }catch(e){toast(e.message);}
 }
 async function wechatConnect(id){

@@ -195,50 +195,92 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
   .content{padding:18px 16px 36px}
 }
 
+/* ---------- AstrBot 式排版（0.5.2）：电脑左栏分组 / 手机抽屉 ---------- */
+:root{--sidebar:248px}
+.sidebar{background:var(--card)}
+.nav-label{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.5px;padding:14px 12px 6px}
+.nav-item{border-radius:10px;padding:10px 12px}
+.nav-item.active{background:var(--blue-soft);color:var(--blue-deep);box-shadow:none;font-weight:600}
+html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(--blue-deep)}
+.side-settings{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+.side-ver{display:flex;align-items:center;gap:8px;padding:8px 12px 2px;color:var(--muted);font-size:12px}
+.side-ver .theme-btn{margin-left:auto}
+.hamburger{display:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--card);place-items:center;color:var(--text);flex:none}
+.hamburger svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.scrim{display:none;position:fixed;inset:0;background:rgba(10,25,45,.45);z-index:30}
+.scrim.show{display:block}
+.greeting{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 18px}
+.greeting h3{font-size:22px}
+.greeting .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.run-pill{margin:0 0 0 auto}
+@media(max-width:860px){
+  .app{flex-direction:row;height:100dvh}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:264px;max-width:82vw;z-index:40;
+    transform:translateX(-105%);transition:transform .25s ease;box-shadow:8px 0 32px rgba(10,25,45,.25);
+    padding:18px 14px 14px;border-right:1px solid var(--line)}
+  .sidebar.open{transform:none}
+  .logo h1,.logo small,.nav-item span,.nav-label,.side-foot .who{display:block}
+  .nav-item{justify-content:flex-start;padding:11px 12px}
+  .nav-item .badge{display:inline-block}
+  .logo{padding:2px 8px 14px}
+  .side-foot{display:flex}
+  nav{flex:1;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+  .main{flex:1;min-width:0;min-height:0}
+  .hamburger{display:grid}
+  .topbar{height:auto;padding:12px 14px;gap:10px}
+  .topbar .sub{display:none}
+  .top-search{display:none}
+  .content{padding:16px 14px 36px}
+  .content .grid{grid-template-columns:1fr !important}
+  .greeting h3{font-size:19px}
+  .run-pill{margin-left:0}
+  .card{padding:16px}
+  .row{flex-wrap:wrap}
+  .kv{flex-wrap:wrap}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{width:calc(100vw - 24px)}
+  .mask{padding:12px}
+  .tabs{width:100%}
+  input,select,textarea{font-size:16px}
+}
+
 .qr-real{display:grid;place-items:center;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;margin:6px auto}
 .chat-box{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:90px;white-space:pre-wrap;line-height:1.6;font-size:13.5px}
 </style>
 </head>
 <body>
 <div class="app">
+  <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
   <aside class="sidebar">
     <div class="logo">
       <div class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-1 4-6 8-6 3 0 4 2 6 2"/><path d="M3 20c3-1.2 6-1.2 9 0s6 1.2 9 0"/><circle cx="16.5" cy="7.5" r="2.6"/><path d="M12 11c-.5-2 .5-4 2.5-4.5"/></svg></div>
       <div><h1>Sky<b>BOT</b></h1><small>电脑版 · Windows</small></div>
     </div>
-    <div class="run-pill">
-      <span class="dot off" id="runDot"></span>
-      <div class="tt"><div class="t" id="runText">已停止</div><div class="s" id="runSub">点启动开始运行机器人</div></div>
-      <button id="runBtn" onclick="toggleRun()">启动</button>
-    </div>
     <nav id="nav">
-      <div class="nav-label">概览</div>
+      <div class="nav-label">系统</div>
       <button class="nav-item active" data-page="overview"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg><span>总览</span></button>
       <button class="nav-item" data-page="bots"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/><path d="M9.5 17.5h5"/></svg><span>机器人</span><span class="badge" id="badgeBots">6</span></button>
       <button class="nav-item" data-page="providers"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l2.2 4.6L19 9l-3.5 3.4.8 4.9L12 15l-4.3 2.3.8-4.9L5 9l4.8-1.4z"/></svg><span>模型提供商</span></button>
-      <div class="nav-label">扩展</div>
       <button class="nav-item" data-page="plugins"><svg class="ic" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg><span>插件</span><span class="badge" id="badgePlugins">0</span></button>
       <button class="nav-item" data-page="profiles"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>配置文件</span></button>
+      <button class="nav-item" data-page="data"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>数据与日志</span></button>
+      <div class="nav-label">扩展功能</div>
       <button class="nav-item" data-page="persona"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>人格设定</span></button>
       <button class="nav-item" data-page="kb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg><span>知识库</span></button>
       <button class="nav-item" data-page="tasks"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>未来任务</span><span class="badge" id="badgeTasks">0</span></button>
-      <div class="nav-label">系统</div>
-      <button class="nav-item" data-page="data"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>数据与日志</span></button>
-      <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
     </nav>
-    <div class="side-foot">
-      <div class="avatar">管</div>
-      <div class="who"><div class="n">管理员</div><div class="r">本机控制台</div></div>
-      <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7  0 0 0 10.5 10.5z"/></svg>
-      </button>
+    <div class="side-settings">
+      <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
+      <div class="side-ver"><span id="sideVersion">v0.5.2</span><span class="sp"></span>
+      <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
 
   <div class="main">
     <header class="topbar">
+      <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.0</span>
+      <span class="tag" id="versionTag">v0.5.2</span>
       <div class="top-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
@@ -247,6 +289,8 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
     <div class="content" id="content">
 
     <section class="page show" id="page-overview">
+      <div class="greeting"><div><h3 id="greetTitle">你好</h3><div class="sub">终端启动后全部机器人自动连接，网页只看状态和配置</div></div>
+        <div class="run-pill"><span class="dot off" id="runDot"></span><div class="tt"><div class="t" id="runText">正在启动</div><div class="s" id="runSub">全部机器人自动连接中</div></div></div></div>
       <div class="grid g4" id="ovStats"></div>
       <div class="grid g2" style="margin-top:16px;grid-template-columns:1.55fr 1fr">
         <div class="card"><div class="row"><h3>近 7 天消息量</h3><span class="sp"></span><span class="tag">全部平台</span></div>
@@ -302,12 +346,23 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
         <button class="btn ghost" onclick="document.getElementById('pluginFile').click()">从文件安装</button>
         <input type="file" id="pluginFile" accept=".zip" style="display:none" onchange="installPluginFile(this)">
         <button class="btn" onclick="openPluginModal()">＋ 填链接导入</button>
-        <p>市场只显示 SkyBOT 插件（GitHub topic：skybot-plugin）。AstrBot 插件不在市场里，自己填 GitHub 仓库或 zip 链接导入，也可从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
+        <p>插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场；也可填 GitHub 仓库或 zip 链接导入，或从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
       <div class="tabs" id="plugTabs" style="margin-bottom:16px">
-        <button class="active" data-t="installed">已安装</button><button data-t="market">SkyBOT 市场</button><button data-t="pip">pip 库管理</button>
+        <button class="active" data-t="installed">已安装</button><button data-t="market">插件市场</button><button data-t="pip">pip 库管理</button>
       </div>
       <div id="plug-installed"><div class="grid g3" id="plugGrid"></div></div>
-      <div id="plug-market" style="display:none"><div id="marketNote" class="muted small" style="margin-bottom:12px"></div><div class="grid g3" id="marketGrid"></div></div>
+      <div id="plug-market" style="display:none">
+        <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
+          <div class="tabs" id="marketSourceTabs">
+            <button class="active" data-src="skybot">SkyBOT 市场</button><button data-src="astrbot">AstrBot 市场</button>
+          </div>
+          <input id="marketSearch" placeholder="搜索插件名 / 作者 / 简介" style="flex:1;min-width:180px;max-width:320px"
+                 onkeydown="if(event.key==='Enter')loadMarket()">
+          <button class="btn ghost sm" onclick="loadMarket()">搜索</button>
+        </div>
+        <div id="marketNote" class="muted small" style="margin-bottom:12px"></div>
+        <div class="grid g3" id="marketGrid"></div>
+      </div>
       <div id="plug-pip" style="display:none">
         <div class="card"><h3>pip 库管理</h3>
           <p class="desc">插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。Windows 版可以装带编译的库（如 pillow）。</p>
@@ -368,7 +423,7 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
     <section class="page" id="page-tasks">
       <div class="sec-head"><h3>未来任务</h3><span class="tag green" id="tasksTag">0 个启用中</span><span class="sp"></span>
         <button class="btn" onclick="openTaskModal()">＋ 新建任务</button>
-        <p>到点自动执行：发消息，或让模型生成一段话再发出去。服务要处于启动状态才会执行。</p></div>
+        <p>到点自动执行：发消息，或让模型生成一段话再发出去。SkyBOT 进程运行期间自动执行。</p></div>
       <div class="card" style="padding:6px 8px">
         <table><thead><tr><th>任务</th><th>执行时间</th><th>发到哪里</th><th>下次执行</th><th>上次结果</th><th>启用</th><th></th></tr></thead>
         <tbody id="taskRows"></tbody></table>
@@ -443,8 +498,9 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
               <div class="hint" id="adminPwHint">仅本机可不设；开局域网前请先设密码。</div></div>
             <div class="field"><label>网络代理（Telegram/Discord 连不上时填）</label>
               <input id="setProxy" placeholder="如 http://127.0.0.1:7890，留空直连"></div>
-            <div class="field"><label>插件市场</label>
-              <div class="hint">只显示 SkyBOT 插件（GitHub topic：skybot-plugin）；AstrBot 插件请到插件页「填链接导入」，不抓 AstrBot 市场。</div></div>
+            <div class="field"><label>AstrBot 市场索引 URL（留空用官方源）</label>
+              <input id="setMarketUrl" placeholder="https://cloud.astrbot.app/api/v1/market/plugins.json">
+              <div class="hint">插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场。官方索引打不开时，这里可换成镜像或自己的索引 JSON 地址。</div></div>
             <div class="kv"><span>开机自动启动</span><label class="switch"><input type="checkbox" id="setAutostart"><i></i></label></div>
             <div class="kv"><span>启动时自动打开控制台窗口</span><label class="switch"><input type="checkbox" id="setOpenBrowser"><i></i></label></div>
             <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="saveSettings()">保存设置</button></div>
@@ -462,9 +518,16 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
             <div class="row" style="margin-top:14px"><button class="btn sm" onclick="go('data')">去导入 / 导出</button></div>
           </div>
           <div class="card"><h3>更新</h3>
-            <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本。</p>
+            <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本，有的话直接在这里下载 Windows 包，不用跳浏览器。</p>
             <div class="kv" style="margin-top:8px"><span>自动检查更新</span><label class="switch"><input type="checkbox" id="setAutoUpdate"><i></i></label></div>
-            <div class="row" style="margin-top:14px"><button class="btn sm" onclick="checkUpdate()">检查更新</button></div>
+            <div id="updateProgress" style="display:none;margin-top:14px">
+              <div class="progress"><i id="updateBar" style="width:0%"></i></div>
+              <p class="desc" id="updateProgressText" style="margin-top:8px"></p>
+            </div>
+            <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
+              <button class="btn sm" onclick="checkUpdate()">检查更新</button>
+              <button class="btn sm" id="downloadUpdateBtn" style="display:none" onclick="downloadUpdate()">应用内下载更新</button>
+            </div>
           </div>
           <div class="card"><h3 style="color:var(--red)">危险区</h3>
             <p class="desc">重置会清空全部配置与数据（会先自动备份一份到 backups 文件夹）。</p>
@@ -529,12 +592,15 @@ function go(page){
   document.getElementById('pageTitle').textContent=TITLES[page][0];
   document.getElementById('pageSub').textContent=TITLES[page][1];
   document.getElementById('content').scrollTop=0;
+  closeDrawer();
   if(page==='data')loadLogs();
   if(page==='plugins'&&plugTab==='pip')loadPips();
   if(page==='plugins'&&plugTab==='market')loadMarket();
 }
-document.getElementById('nav').addEventListener('click',e=>{
+document.querySelector('.sidebar').addEventListener('click',e=>{
   const b=e.target.closest('.nav-item');if(b)go(b.dataset.page);});
+function toggleDrawer(){const sb=document.querySelector('.sidebar');const open=sb.classList.toggle('open');document.getElementById('scrim').classList.toggle('show',open);}
+function closeDrawer(){document.querySelector('.sidebar').classList.remove('open');const sc=document.getElementById('scrim');if(sc)sc.classList.remove('show');}
 function globalGo(){
   const q=document.getElementById('globalSearch').value.trim().toLowerCase();
   const map={'总览':'overview','机器人':'bots','微信':'bots','qq':'bots','discord':'bots','telegram':'bots','matrix':'bots',
@@ -557,12 +623,6 @@ function applyAccent(color){
 }
 
 /* ---------- 启停 ---------- */
-async function toggleRun(){
-  try{const r=await api('/api/run',{running:!S.running});
-    toast(r.running?'服务已启动，机器人正在连接':'服务已停止');
-    await refresh();
-  }catch(e){toast(e.message);}
-}
 function fmtUptime(sec){
   if(sec<60)return '已运行 '+sec+' 秒';
   if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分钟';
@@ -577,11 +637,12 @@ async function refresh(){
 function render(){
   const cfg=S.config,st=S.stats;
   document.getElementById('versionTag').textContent='v'+S.version;
+  const sv=document.getElementById('sideVersion');if(sv)sv.textContent='v'+S.version;
+  const gt=document.getElementById('greetTitle');if(gt){const h=new Date().getHours();gt.textContent=(h<6?'夜深了':h<12?'早上好':h<18?'下午好':'晚上好')+'，管理员';}
   const dot=document.getElementById('runDot');
   dot.className='dot'+(S.running?'':' off');
-  document.getElementById('runText').textContent=S.running?'正在运行':'已停止';
-  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec):'点启动开始运行机器人';
-  document.getElementById('runBtn').textContent=S.running?'停止':'启动';
+  document.getElementById('runText').textContent=S.running?'SkyBOT 正在运行':'正在启动';
+  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec)+' · 全部机器人自动连接':'全部机器人自动连接中';
   document.getElementById('badgeBots').textContent=cfg.bots.length;
   document.getElementById('badgePlugins').textContent=S.plugins.length;
   document.getElementById('badgeTasks').textContent=S.tasks.filter(t=>t.enabled).length;
@@ -591,12 +652,13 @@ function render(){
   renderProfiles();renderPersonas();renderKbs();renderTasks();renderData();renderSettings();
 }
 function statCard(lab,num,delta){return `<div class="card stat"><div class="lab">${lab}</div><div class="num">${num}</div><div class="delta">${delta}</div></div>`;}
+function fmtGB(v){return (Number(v)||0).toFixed(1);} /* 内存/存储统一 GB 一位小数 */
 function renderOverview(){
   const st=S.stats,cfg=S.config;
   document.getElementById('ovStats').innerHTML=
     statCard('今日消息',st.todayMessages,'累计 '+st.totalMessages+' 条')+
     statCard('在线机器人',st.onlineBots+'<small> / '+st.totalBots+'</small>',
-      S.running?(st.onlineBots?'连接正常':'还没连上，看机器人页状态'):'服务未启动')+
+      st.onlineBots?'连接正常':'还没连上，看机器人页状态')+
     statCard('活跃用户',st.users,'全部平台去重')+
     statCard('模型调用',st.aiCalls+'<small> 次</small>','成功率 '+st.aiOkRate+'% · '+st.tokens+' tokens');
   const max=Math.max(1,...st.days.map(d=>d.count));
@@ -612,11 +674,13 @@ function renderOverview(){
     `<div class="msg-row"><div class="avatar">${esc((PLAT_NAME[m.platform]||'?')[0])}</div>
      <div style="min-width:0"><div class="who">${esc(m.user)} <span class="tag gray">${esc(PLAT_NAME[m.platform]||m.platform)}${m.group?' · 群聊':''}</span></div>
      <div class="txt">${esc(m.text)}</div></div><time>${esc(m.time)}</time></div>`).join('')
-    :'<p class="muted small" style="padding:10px 0">还没有收到消息。启动服务并连上机器人后，这里会实时显示。</p>';
+    :'<p class="muted small" style="padding:10px 0">还没有收到消息。连上机器人后，这里会实时显示。</p>';
   document.getElementById('ovDirs').innerHTML=
-    `<div class="row small"><span class="muted">数据目录</span><span class="sp"></span><b>${st.dataSizeMB} MB</b></div>
+    `<div class="row small"><span class="muted">内存</span><span class="sp"></span><b>${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">存储</span><span class="sp"></span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">数据目录</span><span class="sp"></span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
      <div class="muted small" style="margin-top:6px;word-break:break-all">${esc(st.dataDir)}</div>
-     <div class="row small" style="margin-top:12px"><span class="muted">日志文件</span><span class="sp"></span><b>${st.logSizeMB} MB</b></div>`;
+     <div class="row small" style="margin-top:12px"><span class="muted">日志文件</span><span class="sp"></span><b>${fmtGB(st.logSizeGB)} GB</b></div>`;
 }
 async function simulate(){
   const input=document.getElementById('simInput'),out=document.getElementById('simOut');
@@ -657,7 +721,7 @@ function renderBots(){
 async function toggleBot(id,on){
   const b=S.config.bots.find(x=>x.id===id);if(!b)return;
   try{await api('/api/bots/save',{bot:{...b,enabled:on}});
-    toast(on?'已启用'+(S.running?'，正在连接':'（启动服务后连接）'):'已停用');
+    toast(on?'已启用，正在连接':'已停用');
     await refresh();
   }catch(e){toast(e.message);refresh();}
 }
@@ -736,7 +800,7 @@ async function saveBot(id,plat){
     await api('/api/bots/save',{bot:{id:id||undefined,platform:plat,name,
       enabled:id?S.config.bots.find(x=>x.id===id).enabled:true,
       profileId:document.getElementById('bf_profile').value,cfg}});
-    closeModal();toast('已保存'+(S.running?'，正在重连':'，启动服务后连接'));refresh();
+    closeModal();toast('已保存，正在重连');refresh();
   }catch(e){toast(e.message);}
 }
 async function wechatConnect(id){
@@ -888,7 +952,7 @@ function renderPlugins(){
         ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
         <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
       </div></div>`).join('')
-    :'<div class="card"><p class="muted">还没有插件：去 SkyBOT 市场装，或填链接导入 AstrBot / SkyBOT 插件。</p></div>';
+    :'<div class="card"><p class="muted">还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。</p></div>';
 }
 function openPluginPanel(id){
   const p=S.plugins.find(x=>x.id===id);if(!p||!p.hasPages)return;
@@ -1009,7 +1073,7 @@ function openPluginModal(){
   openModal('填链接导入插件',`
     <div class="field"><label>GitHub 仓库或 zip 链接</label>
     <input id="plugRepo" placeholder="https://github.com/作者/仓库 或 https://…/插件.zip">
-    <div class="hint">AstrBot 插件自己填链接导入：填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。市场只显示 SkyBOT 插件，不抓 AstrBot 市场。声明的依赖会自动 pip 装。</div></div>`,
+    <div class="hint">填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。插件市场里也能切换 SkyBOT / AstrBot 市场直接安装。声明的依赖会自动 pip 装。</div></div>`,
     `<button class="btn ghost" onclick="closeModal()">取消</button>
      <button class="btn" onclick="installPluginGithub()">下载并导入</button>`);
 }
@@ -1021,27 +1085,54 @@ async function installPluginGithub(){
   }catch(e){toast('导入失败：'+e.message);}
   refresh();
 }
+let marketSource='skybot';let marketSourceInit=false;
+document.getElementById('marketSourceTabs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  setMarketSource(b.dataset.src,true);
+  loadMarket();
+});
+function setMarketSource(src,save){
+  marketSource=src==='astrbot'?'astrbot':'skybot';
+  document.querySelectorAll('#marketSourceTabs button').forEach(x=>
+    x.classList.toggle('active',x.dataset.src===marketSource));
+  if(save){ /* 切换状态记住：存进设置，下次打开还是这个市场 */
+    if(S)S.config.settings.marketSource=marketSource;
+    api('/api/settings/save',{settings:{marketSource}}).catch(()=>{});
+  }
+}
 async function loadMarket(){
+  if(!marketSourceInit&&S){marketSourceInit=true;
+    setMarketSource(S.config.settings.marketSource||'skybot',false);}
   const note=document.getElementById('marketNote'),grid=document.getElementById('marketGrid');
-  note.textContent='正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
+  const q=(document.getElementById('marketSearch').value||'').trim();
+  note.textContent=marketSource==='astrbot'
+    ?'正在加载 AstrBot 官方插件市场…'
+    :'正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
+  grid.innerHTML='';
   try{
-    const r=await api('/api/plugins/market');
-    note.textContent=r.note||'';
+    const r=await api('/api/plugins/market?source='+marketSource
+      +'&q='+encodeURIComponent(q)+'&limit=60');
+    note.textContent=(r.note||'')+' 共 '+r.total+' 个'
+      +(r.total>(r.items||[]).length?'，先显示前 '+(r.items||[]).length+' 个，可搜索缩小范围。':'。');
     grid.innerHTML=(r.items||[]).map((p,i)=>`
       <div class="card bot-card"><div class="bot-head">
         <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
-        <div><h3>${esc(p.name||p.id)}</h3><div class="muted small">${esc(p.author||'')} · ★ ${esc(p.stars||0)}</div></div></div>
+        <div style="min-width:0"><h3>${esc(p.displayName||p.name||p.id)}</h3>
+        <div class="muted small">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
         <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
-        <div class="bot-foot"><span class="tag">SkyBOT 插件</span><span class="sp"></span>
-        <button class="btn sm" onclick="installMarket('${esc(p.repo||'')}')">安装</button></div></div>`).join('')
-      ||'<p class="muted">市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）</p>';
+        <div class="bot-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
+        <button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button></div></div>`).join('')
+      ||'<p class="muted">'+(q?'没搜到匹配的插件，换个关键词试试。'
+        :(marketSource==='astrbot'?'AstrBot 市场暂时没有插件条目。'
+          :'市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）'))+'</p>';
   }catch(e){note.textContent='市场加载失败：'+e.message;}
 }
-async function installMarket(repo){
-  if(!repo){toast('这个插件没给仓库地址');return;}
+async function installMarket(link){
+  if(!link){toast('这个插件没给仓库或下载地址');return;}
   toast('正在安装…');
-  try{const r=await api('/api/plugins/install-link',{repo});toast('插件「'+r.name+'」已安装');}
+  try{const r=await api('/api/plugins/install-link',{repo:link});
+    toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));}
   catch(e){toast('安装失败：'+e.message);}
   refresh();
 }
@@ -1395,8 +1486,8 @@ function renderData(){
   document.getElementById('dataStats').innerHTML=
     statCard('累计消息',st.totalMessages,'今日 '+st.todayMessages+' 条')+
     statCard('累计模型调用',st.aiCalls,'成功率 '+st.aiOkRate+'%')+
-    statCard('数据目录',st.dataSizeMB+'<small> MB</small>','含知识库与插件')+
-    statCard('日志文件',st.logSizeMB+'<small> MB</small>','超过 5MB 自动轮转');
+    statCard('数据目录',fmtGB(st.dataSizeGB)+'<small> GB</small>','含知识库与插件')+
+    statCard('日志文件',fmtGB(st.logSizeGB)+'<small> GB</small>','日志自动轮转');
   document.getElementById('usageDesc').textContent=
     '累计模型用量约 '+st.tokens.toLocaleString()+' tokens（各提供商价格不同，这里只统计量）。';
 }
@@ -1473,7 +1564,7 @@ async function doAstrbotImport(){
 }
 async function cleanup(){
   const r=await api('/api/cleanup',{});
-  toast('已清理 '+r.freedMB+' MB 缓存');refresh();
+  toast('已清理 '+fmtGB(r.freedGB)+' GB 缓存');refresh();
 }
 
 /* ---------- 设置 ---------- */
@@ -1486,6 +1577,7 @@ function renderSettings(){
   document.getElementById('setPort').value=s.port;
   document.getElementById('setLan').value=s.lan?'1':'0';
   document.getElementById('setProxy').value=s.proxy||'';
+  document.getElementById('setMarketUrl').value=s.marketUrl||'';
   document.getElementById('setAutostart').checked=!!s.autostart;
   document.getElementById('setOpenBrowser').checked=s.openBrowser!==false;
   document.getElementById('setAutoUpdate').checked=s.autoCheckUpdate!==false;
@@ -1496,6 +1588,10 @@ function renderSettings(){
   document.getElementById('envInfo').innerHTML=`
     <div class="kv"><span>SkyBOT 版本</span><b>电脑版 v${S.version}</b></div>
     <div class="kv"><span>Python 环境</span><b>内置 ${st.pythonVersion} · 已就绪</b></div>
+    <div class="kv"><span>内存</span><b>已用 ${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB（可用 ${fmtGB(st.memoryFreeGB)} GB）</b></div>
+    <div class="kv"><span>存储</span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB（剩余 ${fmtGB(st.diskFreeGB)} GB）</b></div>
+    <div class="kv"><span>数据目录大小</span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
+    <div class="kv"><span>日志文件大小</span><b>${fmtGB(st.logSizeGB)} GB</b></div>
     <div class="kv"><span>数据目录</span><code class="inline" style="word-break:break-all">${esc(st.dataDir)}</code></div>
     <div class="kv"><span>插件目录</span><code class="inline">skybot-data/plugins</code></div>
     <div class="kv"><span>pip 库目录</span><code class="inline">skybot-data/pylibs</code></div>`;
@@ -1508,6 +1604,8 @@ async function saveSettings(silent){
     port:parseInt(document.getElementById('setPort').value||'7493'),
     lan:document.getElementById('setLan').value==='1',
     proxy:document.getElementById('setProxy').value.trim(),
+    marketUrl:document.getElementById('setMarketUrl').value.trim(),
+    marketSource:marketSource,
     autostart:document.getElementById('setAutostart').checked,
     openBrowser:document.getElementById('setOpenBrowser').checked,
     autoCheckUpdate:document.getElementById('setAutoUpdate').checked};
@@ -1530,14 +1628,52 @@ async function selfCheck(){
       `<div class="kv"><span>${esc(c.name)}</span><b style="color:${c.ok?'var(--green)':'var(--red)'}">${c.ok?'正常':'异常'}</b></div>`).join('');
   }catch(e){out.innerHTML='<p class="small" style="color:var(--red)">'+esc(e.message)+'</p>';}
 }
+let updatePollTimer=null;
 async function checkUpdate(){
   const desc=document.getElementById('updateDesc');
-  desc.textContent='正在检查…';
+  const btn=document.getElementById('downloadUpdateBtn');
+  desc.textContent='正在检查…';btn.style.display='none';
   try{const r=await api('/api/settings/check-update');
-    desc.innerHTML=r.hasUpdate
-      ?'有新版本 '+esc(r.latest)+'，<a href="'+esc(r.url)+'" target="_blank">去 GitHub 下载</a>（覆盖 exe 即可，数据在 skybot-data 里不受影响）'
-      :'当前已是最新版本（v'+esc(r.current)+'）。';
+    if(!r.hasUpdate){desc.textContent='当前已是最新版本（v'+r.current+'）。';return;}
+    if(r.asset){
+      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+'（'+r.asset.sizeMB+' MB）。点下面按钮直接在应用内下载，不用跳浏览器。';
+      btn.style.display='';
+    }else{
+      desc.textContent='有新版本 '+r.latest+'，但发布页里还没有 Windows 包（skybot-windows-*.exe），等发布后再来下载。';
+    }
   }catch(e){desc.textContent=e.message;}
+}
+async function downloadUpdate(){
+  const btn=document.getElementById('downloadUpdateBtn');
+  btn.disabled=true;
+  try{await api('/api/settings/download-update',{});}
+  catch(e){document.getElementById('updateDesc').textContent=e.message;btn.disabled=false;return;}
+  document.getElementById('updateProgress').style.display='';
+  clearInterval(updatePollTimer);
+  updatePollTimer=setInterval(pollUpdateStatus,500);
+  pollUpdateStatus();
+}
+async function pollUpdateStatus(){
+  let u;
+  try{u=(await api('/api/settings/update-status')).update;}catch(e){return;}
+  const bar=document.getElementById('updateBar');
+  const txt=document.getElementById('updateProgressText');
+  document.getElementById('updateProgress').style.display='';
+  bar.style.width=(u.percent||0)+'%';
+  const mb=n=>(n/1024/1024).toFixed(2);
+  if(u.status==='downloading'){
+    txt.textContent='正在下载 '+u.file+'：'+mb(u.downloaded)+' / '+mb(u.total)+' MB（'+(u.percent||0)+'% · '+u.speedMBps+' MB/s）';
+  }else if(u.status==='done'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.innerHTML=esc(u.message)+'<br>文件在：<code class="inline" style="word-break:break-all">'+esc(u.path)+'</code>'
+      +'<br>退出 SkyBOT 后用它覆盖旧 exe，再双击启动即可（数据在 skybot-data 里不受影响）。';
+    toast('更新包下载完成');
+  }else if(u.status==='error'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.textContent=u.message||'下载失败，请重试。';
+  }
 }
 async function resetAll(){
   if(!confirm('重置会清空全部配置与数据（会先自动备份）。确定重置？'))return;

@@ -187,3 +187,52 @@ code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;b
   .top-search{display:none}
   .content{padding:18px 16px 36px}
 }
+
+/* ---------- AstrBot 式排版（0.5.2）：电脑左栏分组 / 手机抽屉 ---------- */
+:root{--sidebar:248px}
+.sidebar{background:var(--card)}
+.nav-label{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.5px;padding:14px 12px 6px}
+.nav-item{border-radius:10px;padding:10px 12px}
+.nav-item.active{background:var(--blue-soft);color:var(--blue-deep);box-shadow:none;font-weight:600}
+html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(--blue-deep)}
+.side-settings{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+.side-ver{display:flex;align-items:center;gap:8px;padding:8px 12px 2px;color:var(--muted);font-size:12px}
+.side-ver .theme-btn{margin-left:auto}
+.hamburger{display:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--card);place-items:center;color:var(--text);flex:none}
+.hamburger svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.scrim{display:none;position:fixed;inset:0;background:rgba(10,25,45,.45);z-index:30}
+.scrim.show{display:block}
+.greeting{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 18px}
+.greeting h3{font-size:22px}
+.greeting .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.run-pill{margin:0 0 0 auto}
+@media(max-width:860px){
+  .app{flex-direction:row;height:100dvh}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:264px;max-width:82vw;z-index:40;
+    transform:translateX(-105%);transition:transform .25s ease;box-shadow:8px 0 32px rgba(10,25,45,.25);
+    padding:18px 14px 14px;border-right:1px solid var(--line)}
+  .sidebar.open{transform:none}
+  .logo h1,.logo small,.nav-item span,.nav-label,.side-foot .who{display:block}
+  .nav-item{justify-content:flex-start;padding:11px 12px}
+  .nav-item .badge{display:inline-block}
+  .logo{padding:2px 8px 14px}
+  .side-foot{display:flex}
+  nav{flex:1;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+  .main{flex:1;min-width:0;min-height:0}
+  .hamburger{display:grid}
+  .topbar{height:auto;padding:12px 14px;gap:10px}
+  .topbar .sub{display:none}
+  .top-search{display:none}
+  .content{padding:16px 14px 36px}
+  .content .grid{grid-template-columns:1fr !important}
+  .greeting h3{font-size:19px}
+  .run-pill{margin-left:0}
+  .card{padding:16px}
+  .row{flex-wrap:wrap}
+  .kv{flex-wrap:wrap}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{width:calc(100vw - 24px)}
+  .mask{padding:12px}
+  .tabs{width:100%}
+  input,select,textarea{font-size:16px}
+}

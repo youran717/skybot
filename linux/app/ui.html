@@ -1,0 +1,1740 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SkyBOT Linux / Termux 版</title>
+<style>
+
+:root{
+  --bg:#e9f3fe; --bg2:#dcecfb; --card:#ffffff; --card2:#f3f8ff;
+  --text:#16324f; --muted:#6b87a3; --line:#d7e6f5;
+  --blue:#2f8cff; --blue2:#57b6ff; --blue-soft:#e3f0ff; --blue-deep:#1668c4;
+  --green:#22b573; --amber:#f5a623; --red:#ef5b6b; --violet:#7c6cf0;
+  --shadow:0 8px 28px rgba(47,140,255,.10),0 2px 6px rgba(22,50,79,.05);
+  --radius:16px; --sidebar:236px;
+}
+html[data-theme="dark"]{
+  --bg:#0a1626; --bg2:#0d1d33; --card:#12253d; --card2:#0f2036;
+  --text:#e6f1fd; --muted:#93aec9; --line:#1f3a59;
+  --blue:#4da3ff; --blue2:#6fc2ff; --blue-soft:#17365c; --blue-deep:#8fc6ff;
+  --shadow:0 8px 28px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:linear-gradient(160deg,var(--bg),var(--bg2));color:var(--text);font-size:14px;overflow:hidden;transition:background .3s,color .3s}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,select,textarea{font-family:inherit;font-size:13.5px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none;width:100%}
+input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+::placeholder{color:var(--muted)}
+svg.ic{width:19px;height:19px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- 布局 ---------- */
+.app{display:flex;height:100vh}
+/* 左菜单 */
+.sidebar{width:var(--sidebar);flex:none;display:flex;flex-direction:column;background:var(--card);border-right:1px solid var(--line);padding:18px 14px 14px;z-index:20}
+.logo{display:flex;align-items:center;gap:11px;padding:2px 8px 16px}
+.logo-mark{width:42px;height:42px;border-radius:13px;background:linear-gradient(140deg,var(--blue2),var(--blue-deep));display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(47,140,255,.4)}
+.logo-mark svg{width:24px;height:24px;stroke:#fff}
+.logo h1{font-size:19px;letter-spacing:.5px;line-height:1.1}
+.logo h1 b{color:var(--blue)}
+.logo small{color:var(--muted);font-size:11px}
+.run-pill{margin:0 4px 14px;background:var(--blue-soft);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:9px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(34,181,115,.18);flex:none}
+.dot.off{background:var(--red);box-shadow:0 0 0 4px rgba(239,91,107,.18)}
+.run-pill .t{font-weight:600;font-size:13px}
+.run-pill .s{color:var(--muted);font-size:11.5px}
+.run-pill button{margin-left:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;color:var(--blue-deep)}
+nav{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+nav::-webkit-scrollbar{width:0}
+.nav-label{font-size:11px;color:var(--muted);padding:12px 12px 5px;letter-spacing:1px}
+.nav-item{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:11px;color:var(--muted);font-size:14px;font-weight:500;text-align:left;width:100%;transition:.15s;position:relative}
+.nav-item:hover{background:var(--card2);color:var(--text)}
+.nav-item.active{background:linear-gradient(90deg,var(--blue),var(--blue2));color:#fff;box-shadow:0 6px 16px rgba(47,140,255,.35)}
+.nav-item .badge{margin-left:auto;background:var(--blue-soft);color:var(--blue-deep);font-size:11px;font-weight:700;border-radius:20px;padding:1px 8px}
+.nav-item.active .badge{background:rgba(255,255,255,.25);color:#fff}
+.side-foot{border-top:1px solid var(--line);padding-top:12px;display:flex;align-items:center;gap:10px;padding-left:6px}
+.avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(140deg,#8fd0ff,#2f8cff);display:grid;place-items:center;color:#fff;font-weight:700;flex:none}
+.side-foot .n{font-weight:600;font-size:13px}
+.side-foot .r{color:var(--muted);font-size:11.5px}
+.theme-btn{margin-left:auto;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card2);display:grid;place-items:center;color:var(--blue-deep)}
+.theme-btn:hover{border-color:var(--blue)}
+
+/* 右内容 */
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.topbar{height:62px;flex:none;display:flex;align-items:center;gap:14px;padding:0 26px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px)}
+.topbar h2{font-size:18px}
+.topbar .sub{color:var(--muted);font-size:12.5px;margin-top:1px}
+.demo-tag{background:#fff4dd;color:#b97909;border:1px solid #f3ddae;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px}
+html[data-theme="dark"] .demo-tag{background:#3a2d10;color:#f5c86b;border-color:#5c4718}
+.top-search{margin-left:auto;width:260px;position:relative}
+.top-search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--muted)}
+.top-search input{padding-left:34px;border-radius:20px;background:var(--card)}
+.content{flex:1;overflow-y:auto;padding:24px 26px 40px;scroll-behavior:smooth}
+.page{display:none;animation:fade .25s ease}
+.page.show{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* 通用组件 */
+.btn{display:inline-flex;align-items:center;gap:7px;background:linear-gradient(90deg,var(--blue),var(--blue2));color:#fff;font-weight:600;font-size:13px;padding:9px 16px;border-radius:11px;box-shadow:0 5px 14px rgba(47,140,255,.32);transition:.15s}
+.btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.btn.ghost{background:var(--card);color:var(--blue-deep);border:1px solid var(--line);box-shadow:none}
+.btn.ghost:hover{border-color:var(--blue)}
+.btn.danger{background:var(--card);color:var(--red);border:1px solid var(--line);box-shadow:none}
+.btn.sm{padding:6px 12px;font-size:12.5px;border-radius:9px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px}
+.card h3{font-size:15px;display:flex;align-items:center;gap:8px}
+.card h3 svg{width:18px;height:18px;color:var(--blue)}
+.card .desc{color:var(--muted);font-size:12.5px;margin-top:4px;line-height:1.55}
+.sec-head{display:flex;align-items:center;gap:12px;margin:4px 0 16px;flex-wrap:wrap}
+.sec-head h3{font-size:16px}
+.sec-head p{color:var(--muted);font-size:12.5px;width:100%}
+.sec-head .sp{flex:1}
+.grid{display:grid;gap:16px}
+.g4{grid-template-columns:repeat(4,1fr)} .g3{grid-template-columns:repeat(3,1fr)} .g2{grid-template-columns:repeat(2,1fr)}
+@media(max-width:1180px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.g4,.g3,.g2{grid-template-columns:1fr}}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:20px;background:var(--blue-soft);color:var(--blue-deep)}
+.tag.green{background:rgba(34,181,115,.14);color:var(--green)}
+.tag.amber{background:rgba(245,166,35,.16);color:#c47f08}
+.tag.gray{background:var(--card2);color:var(--muted);border:1px solid var(--line)}
+.tag.red{background:rgba(239,91,107,.13);color:var(--red)}
+.switch{position:relative;width:42px;height:23px;flex:none}
+.switch input{opacity:0;width:0;height:0;position:absolute}
+.switch i{position:absolute;inset:0;background:var(--line);border-radius:20px;transition:.2s;cursor:pointer}
+.switch i:before{content:"";position:absolute;width:17px;height:17px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.switch input:checked+i{background:var(--blue)}
+.switch input:checked+i:before{transform:translateX(19px)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:var(--card2)}
+.tabs{display:flex;gap:4px;background:var(--card2);border:1px solid var(--line);padding:4px;border-radius:12px;width:fit-content;flex-wrap:wrap}
+.tabs button{padding:7px 16px;border-radius:9px;font-weight:600;font-size:13px;color:var(--muted)}
+.tabs button.active{background:var(--card);color:var(--blue-deep);box-shadow:0 2px 8px rgba(22,50,79,.1)}
+.field{margin-bottom:15px}
+.field label{display:block;font-weight:600;font-size:13px;margin-bottom:6px}
+.field .hint{color:var(--muted);font-size:12px;margin-top:5px;line-height:1.5}
+.row{display:flex;align-items:center;gap:10px}
+.sp{flex:1}
+.muted{color:var(--muted)} .small{font-size:12.5px}
+.progress{height:8px;background:var(--card2);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--blue2));border-radius:20px}
+
+/* 总览 */
+.stat .lab{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:7px}
+.stat .lab svg{width:16px;height:16px;color:var(--blue)}
+.stat .num{font-size:30px;font-weight:800;margin:8px 0 2px;letter-spacing:-.5px}
+.stat .num small{font-size:14px;color:var(--muted);font-weight:600}
+.stat .delta{font-size:12px;color:var(--green);font-weight:600}
+.chart{display:flex;align-items:flex-end;gap:10px;height:150px;padding-top:14px}
+.chart .bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:7px;height:100%;justify-content:flex-end}
+.chart .bar i{width:100%;max-width:34px;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,var(--blue2),var(--blue));min-height:6px;transition:height .5s}
+.chart .bar.today i{background:linear-gradient(180deg,#ffd166,var(--amber))}
+.chart .bar span{font-size:11px;color:var(--muted)}
+.plat-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.plat-row:last-child{border-bottom:none}
+.plat-ico{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px;flex:none}
+.msg-row{display:flex;gap:11px;padding:11px 0;border-bottom:1px solid var(--line)}
+.msg-row:last-child{border-bottom:none}
+.msg-row .who{font-weight:600;font-size:13px}
+.msg-row .txt{color:var(--muted);font-size:12.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.msg-row time{margin-left:auto;color:var(--muted);font-size:11.5px;flex:none}
+
+/* 机器人卡片 */
+.bot-card{display:flex;flex-direction:column;gap:0}
+.bot-head{display:flex;align-items:flex-start;gap:13px}
+.bot-head .plat-ico{width:48px;height:48px;border-radius:14px;font-size:16px}
+.bot-head h3{font-size:15.5px}
+.bot-meta{display:grid;grid-template-columns:1fr 1fr;gap:9px 14px;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:15px 0;font-size:12.5px}
+.bot-meta b{display:block;color:var(--muted);font-weight:500;font-size:11.5px;margin-bottom:2px}
+.bot-foot{display:flex;align-items:center;gap:9px;margin-top:auto}
+.add-card{border:2px dashed var(--line);background:transparent;box-shadow:none;display:grid;place-items:center;min-height:210px;color:var(--muted);text-align:center;transition:.15s;width:100%}
+.add-card:hover{border-color:var(--blue);color:var(--blue-deep);background:var(--card)}
+.add-card .plus{width:46px;height:46px;border-radius:50%;background:var(--blue-soft);display:grid;place-items:center;margin:0 auto 10px;color:var(--blue-deep)}
+.qr{width:172px;height:172px;margin:6px auto;border-radius:14px;border:1px solid var(--line);background:
+  repeating-conic-gradient(var(--text) 0% 25%,var(--card) 0% 50%) 0 0/22px 22px;position:relative;overflow:hidden}
+.qr:after{content:"";position:absolute;inset:auto 0 0;background:rgba(22,50,79,.82);color:#fff;font-size:12px;font-weight:600;text-align:center;padding:6px}
+
+/* 插件 / 人格 / 知识库 */
+.plug-ico{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#fff;flex:none}
+.plug-ico svg{width:23px;height:23px;stroke:#fff}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv span{color:var(--muted)}
+.logbox{background:#0b1c30;color:#bfe0ff;border-radius:14px;padding:16px 18px;font-family:Consolas,"Courier New",monospace;font-size:12.5px;line-height:1.85;height:420px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.logbox .ok{color:#5eeaa8}.logbox .warn{color:#ffd166}.logbox .err{color:#ff8b99}.logbox .tm{color:#5f87ad}
+code.inline{background:var(--blue-soft);color:var(--blue-deep);padding:1px 7px;border-radius:6px;font-family:Consolas,monospace;font-size:12.5px}
+.list-item{display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:13px;background:var(--card);margin-bottom:10px;width:100%;text-align:left;transition:.15s}
+.list-item:hover{border-color:var(--blue)}
+.list-item.active{border-color:var(--blue);background:var(--blue-soft)}
+.split{display:grid;grid-template-columns:320px 1fr;gap:16px;align-items:start}
+@media(max-width:960px){.split{grid-template-columns:1fr}}
+
+/* 弹窗 / 提示 */
+.mask{position:fixed;inset:0;background:rgba(10,30,55,.45);backdrop-filter:blur(3px);display:none;place-items:center;z-index:100;padding:20px}
+.mask.show{display:grid}
+.modal{background:var(--card);border-radius:20px;width:560px;max-width:100%;max-height:88vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.3);animation:fade .22s ease}
+.modal-head{display:flex;align-items:center;gap:12px;padding:20px 24px 0}
+.modal-head h3{font-size:17px}
+.modal-body{padding:18px 24px}
+.modal-foot{display:flex;justify-content:flex-end;gap:10px;padding:0 24px 22px}
+.x-btn{margin-left:auto;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--muted);background:var(--card2)}
+.x-btn:hover{color:var(--red)}
+#toast{position:fixed;bottom:28px;left:50%;transform:translate(-50%,80px);background:#16324f;color:#fff;padding:12px 22px;border-radius:13px;font-weight:600;font-size:13.5px;box-shadow:0 14px 36px rgba(0,0,0,.3);transition:.3s;z-index:200;opacity:0;max-width:90vw;text-align:center}
+#toast.show{transform:translate(-50%,0);opacity:1}
+@media(max-width:860px){
+  .sidebar{width:74px;padding:16px 10px}
+  .logo h1,.logo small,.nav-item span,.nav-label,.run-pill .tt,.side-foot .who,.nav-item .badge{display:none}
+  .nav-item{justify-content:center;padding:12px}
+  .run-pill{justify-content:center}.run-pill button{display:none}
+  .side-foot{flex-direction:column}
+  .theme-btn{margin:0}
+  .top-search{display:none}
+  .content{padding:18px 16px 36px}
+}
+
+/* ---------- 手机档（640px 以下）：菜单顶部横向条 + 卡片堆叠 ---------- */
+@media(max-width:640px){
+  .app{flex-direction:column;height:100dvh}
+  .sidebar{width:100%;flex:none;padding:10px 12px 8px;border-right:none;
+    border-bottom:1px solid var(--line);gap:8px}
+  .logo{padding:0 2px}
+  .logo-mark{width:34px;height:34px;border-radius:10px}
+  .logo h1{display:block;font-size:17px}
+  .logo small{display:block}
+  .run-pill{margin:0;padding:8px 10px}
+  .run-pill .tt{display:block}
+  .run-pill button{display:block}
+  nav{flex:none;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;
+    overflow-y:hidden;padding-bottom:4px;-webkit-overflow-scrolling:touch;
+    scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  .nav-label{display:none}
+  .nav-item{width:auto;flex:none;white-space:nowrap;padding:9px 12px;
+    justify-content:flex-start}
+  .nav-item span{display:inline}
+  .nav-item .badge{display:inline-block;margin-left:2px}
+  .side-foot{display:none}
+  .main{flex:1;min-height:0}
+  .topbar{height:auto;padding:12px 14px}
+  .topbar h2{font-size:17px}
+  .topbar .sub{display:none}
+  .content{padding:14px 12px 32px}
+  .content .grid{grid-template-columns:1fr !important}
+  .card{padding:15px}
+  .stat .num{font-size:25px}
+  .chart{height:120px}
+  .bot-meta{grid-template-columns:1fr}
+  .row{flex-wrap:wrap}
+  .kv{flex-wrap:wrap}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{width:calc(100vw - 24px)}
+  .mask{padding:12px}
+  .logbox{height:320px}
+  .tabs{width:100%}
+  input,select,textarea{font-size:16px} /* 防 iOS/安卓浏览器聚焦自动放大 */
+}
+
+/* ---------- AstrBot 式排版（0.5.2）：电脑左栏分组 / 手机抽屉 ---------- */
+:root{--sidebar:248px}
+.sidebar{background:var(--card)}
+.nav-label{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.5px;padding:14px 12px 6px}
+.nav-item{border-radius:10px;padding:10px 12px}
+.nav-item.active{background:var(--blue-soft);color:var(--blue-deep);box-shadow:none;font-weight:600}
+html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(--blue-deep)}
+.side-settings{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+.side-ver{display:flex;align-items:center;gap:8px;padding:8px 12px 2px;color:var(--muted);font-size:12px}
+.side-ver .theme-btn{margin-left:auto}
+.hamburger{display:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--card);place-items:center;color:var(--text);flex:none}
+.hamburger svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.scrim{display:none;position:fixed;inset:0;background:rgba(10,25,45,.45);z-index:30}
+.scrim.show{display:block}
+.greeting{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 18px}
+.greeting h3{font-size:22px}
+.greeting .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.run-pill{margin:0 0 0 auto}
+@media(max-width:860px){
+  .app{flex-direction:row;height:100dvh}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:264px;max-width:82vw;z-index:40;
+    transform:translateX(-105%);transition:transform .25s ease;box-shadow:8px 0 32px rgba(10,25,45,.25);
+    padding:18px 14px 14px;border-right:1px solid var(--line)}
+  .sidebar.open{transform:none}
+  .logo h1,.logo small,.nav-item span,.nav-label,.side-foot .who{display:block}
+  .nav-item{justify-content:flex-start;padding:11px 12px}
+  .nav-item .badge{display:inline-block}
+  .logo{padding:2px 8px 14px}
+  .side-foot{display:flex}
+  nav{flex:1;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+  .main{flex:1;min-width:0;min-height:0}
+  .hamburger{display:grid}
+  .topbar{height:auto;padding:12px 14px;gap:10px}
+  .topbar .sub{display:none}
+  .top-search{display:none}
+  .content{padding:16px 14px 36px}
+  .content .grid{grid-template-columns:1fr !important}
+  .greeting h3{font-size:19px}
+  .run-pill{margin-left:0}
+  .card{padding:16px}
+  .row{flex-wrap:wrap}
+  .kv{flex-wrap:wrap}
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{width:calc(100vw - 24px)}
+  .mask{padding:12px}
+  .tabs{width:100%}
+  input,select,textarea{font-size:16px}
+}
+
+.qr-real{display:grid;place-items:center;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;margin:6px auto}
+.chat-box{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:90px;white-space:pre-wrap;line-height:1.6;font-size:13.5px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-1 4-6 8-6 3 0 4 2 6 2"/><path d="M3 20c3-1.2 6-1.2 9 0s6 1.2 9 0"/><circle cx="16.5" cy="7.5" r="2.6"/><path d="M12 11c-.5-2 .5-4 2.5-4.5"/></svg></div>
+      <div><h1>Sky<b>BOT</b></h1><small>Linux · Termux</small></div>
+    </div>
+    <nav id="nav">
+      <div class="nav-label">系统</div>
+      <button class="nav-item active" data-page="overview"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg><span>总览</span></button>
+      <button class="nav-item" data-page="bots"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/><path d="M9.5 17.5h5"/></svg><span>机器人</span><span class="badge" id="badgeBots">6</span></button>
+      <button class="nav-item" data-page="providers"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l2.2 4.6L19 9l-3.5 3.4.8 4.9L12 15l-4.3 2.3.8-4.9L5 9l4.8-1.4z"/></svg><span>模型提供商</span></button>
+      <button class="nav-item" data-page="plugins"><svg class="ic" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg><span>插件</span><span class="badge" id="badgePlugins">0</span></button>
+      <button class="nav-item" data-page="profiles"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>配置文件</span></button>
+      <button class="nav-item" data-page="data"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>数据与日志</span></button>
+      <div class="nav-label">扩展功能</div>
+      <button class="nav-item" data-page="persona"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>人格设定</span></button>
+      <button class="nav-item" data-page="kb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg><span>知识库</span></button>
+      <button class="nav-item" data-page="tasks"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span>未来任务</span><span class="badge" id="badgeTasks">0</span></button>
+    </nav>
+    <div class="side-settings">
+      <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
+      <div class="side-ver"><span id="sideVersion">v0.5.2</span><span class="sp"></span>
+      <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
+      <span class="tag" id="versionTag">v0.5.2</span>
+      <div class="top-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
+      </div>
+    </header>
+    <div class="content" id="content">
+
+    <section class="page show" id="page-overview">
+      <div class="greeting"><div><h3 id="greetTitle">你好</h3><div class="sub">终端启动后全部机器人自动连接，网页只看状态和配置</div></div>
+        <div class="run-pill"><span class="dot off" id="runDot"></span><div class="tt"><div class="t" id="runText">正在启动</div><div class="s" id="runSub">全部机器人自动连接中</div></div></div></div>
+      <div class="grid g4" id="ovStats"></div>
+      <div class="grid g2" style="margin-top:16px;grid-template-columns:1.55fr 1fr">
+        <div class="card"><div class="row"><h3>近 7 天消息量</h3><span class="sp"></span><span class="tag">全部平台</span></div>
+          <div class="chart" id="chart"></div></div>
+        <div class="card"><div class="row"><h3>平台连接状态</h3><span class="sp"></span><button class="btn ghost sm" onclick="go('bots')">去管理</button></div>
+          <div style="margin-top:8px" id="platMini"></div></div>
+      </div>
+      <div class="grid g2" style="margin-top:16px;grid-template-columns:1.55fr 1fr">
+        <div class="card"><div class="row"><h3>最近消息</h3><span class="sp"></span><span class="tag green"><span class="dot" style="width:7px;height:7px"></span>实时</span></div>
+          <div style="margin-top:6px" id="recentMsgs"></div></div>
+        <div class="card"><h3>快捷操作</h3>
+          <div class="grid" style="gap:10px;margin-top:14px">
+            <button class="btn ghost" style="justify-content:flex-start" onclick="go('bots')">＋ 配置机器人（微信扫码 / QQ / Discord…）</button>
+            <button class="btn ghost" style="justify-content:flex-start" onclick="go('plugins')">＋ 安装 Python 插件</button>
+            <button class="btn ghost" style="justify-content:flex-start" onclick="go('tasks')">＋ 新建未来任务</button>
+            <button class="btn ghost" style="justify-content:flex-start" onclick="downloadBackup()">⇩ 一键备份全部数据</button>
+          </div>
+          <div style="margin-top:16px" id="ovDirs"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>试聊（走完整管线：指令 → 插件 → AI，不发到平台）</h3>
+        <div class="row" style="margin-top:13px;flex-wrap:wrap">
+          <input id="simInput" style="flex:1;min-width:240px" placeholder="如：/hello、你好、帮我写一首诗" onkeydown="if(event.key==='Enter')simulate()">
+          <button class="btn" onclick="simulate()">发送</button>
+        </div>
+        <div class="chat-box" id="simOut" style="margin-top:13px">回复会显示在这里。</div>
+      </div>
+    </section>
+
+    <section class="page" id="page-bots">
+      <div class="sec-head"><h3>机器人</h3><span class="tag green" id="botsOnlineTag">0 个在线</span><span class="sp"></span>
+        <button class="btn" onclick="openAddBot()">＋ 新增机器人</button>
+        <p>每个平台可建多个机器人，点「配置」填连接信息；开关控制启停，改完保存自动重连。密钥只存本机。</p></div>
+      <div class="grid g3" id="botGrid"></div>
+    </section>
+
+    <section class="page" id="page-providers">
+      <div class="sec-head"><h3>模型提供商</h3><span class="sp"></span>
+        <button class="btn" onclick="openProviderModal()">＋ 新增提供商</button>
+        <p>API Key 只填在这里。配置文件里只选已配好的模型，不重复填 Key。</p></div>
+      <div class="tabs" id="provTabs" style="margin-bottom:16px">
+        <button class="active" data-t="chat">对话模型</button><button data-t="embed">向量 / 重排</button><button data-t="media">语音与生图</button>
+      </div>
+      <div class="grid g2" id="provList"></div>
+      <div class="card" style="margin-top:16px;padding:6px 8px">
+        <table><thead><tr><th>可用模型</th><th>所属提供商</th><th>类型</th><th>状态</th><th></th></tr></thead>
+        <tbody id="modelRows"></tbody></table>
+      </div>
+    </section>
+
+    <section class="page" id="page-plugins">
+      <div class="sec-head"><h3>插件</h3><span class="tag">Python 插件</span><span class="sp"></span>
+        <button class="btn ghost" onclick="document.getElementById('pluginFile').click()">从文件安装</button>
+        <input type="file" id="pluginFile" accept=".zip" style="display:none" onchange="installPluginFile(this)">
+        <button class="btn" onclick="openPluginModal()">＋ 填链接导入</button>
+        <p>插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场；也可填 GitHub 仓库或 zip 链接导入，或从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。</p></div>
+      <div class="tabs" id="plugTabs" style="margin-bottom:16px">
+        <button class="active" data-t="installed">已安装</button><button data-t="market">插件市场</button><button data-t="pip">pip 库管理</button>
+      </div>
+      <div id="plug-installed"><div class="grid g3" id="plugGrid"></div></div>
+      <div id="plug-market" style="display:none">
+        <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
+          <div class="tabs" id="marketSourceTabs">
+            <button class="active" data-src="skybot">SkyBOT 市场</button><button data-src="astrbot">AstrBot 市场</button>
+          </div>
+          <input id="marketSearch" placeholder="搜索插件名 / 作者 / 简介" style="flex:1;min-width:180px;max-width:320px"
+                 onkeydown="if(event.key==='Enter')loadMarket()">
+          <button class="btn ghost sm" onclick="loadMarket()">搜索</button>
+        </div>
+        <div id="marketNote" class="muted small" style="margin-bottom:12px"></div>
+        <div class="grid g3" id="marketGrid"></div>
+      </div>
+      <div id="plug-pip" style="display:none">
+        <div class="card"><h3>pip 库管理</h3>
+          <p class="desc">插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。Linux 上带编译的库（如 pillow）要有对应平台的轮子，Termux 上很多装不上，优先用纯 Python 库。</p>
+          <div class="row" style="margin-top:14px;flex-wrap:wrap">
+            <input id="pipInput" style="flex:1;min-width:220px" placeholder="输入库名，如 requests、pillow、httpx==0.27">
+            <select id="pipMirror" style="width:190px">
+              <option value="https://pypi.tuna.tsinghua.edu.cn/simple">清华镜像（快）</option>
+              <option value="https://pypi.org/simple">PyPI 官方</option>
+              <option value="https://mirrors.aliyun.com/pypi/simple">阿里云镜像</option>
+            </select>
+            <button class="btn" onclick="pipInstall()">pip 安装</button>
+          </div>
+          <div class="row small muted" style="margin-top:10px;flex-wrap:wrap;gap:8px">常用：
+            <button class="tag" onclick="quickPip('requests')">requests</button>
+            <button class="tag" onclick="quickPip('pillow')">pillow</button>
+            <button class="tag" onclick="quickPip('httpx')">httpx</button>
+            <button class="tag" onclick="quickPip('beautifulsoup4')">beautifulsoup4</button>
+            <button class="tag" onclick="quickPip('openpyxl')">openpyxl</button>
+          </div>
+        </div>
+        <div class="card" style="margin-top:16px;padding:6px 8px">
+          <table><thead><tr><th>库名</th><th>版本</th><th>大小</th><th></th></tr></thead>
+          <tbody id="pipRows"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-profiles">
+      <div class="sec-head"><h3>配置文件</h3><span class="sp"></span>
+        <button class="btn" onclick="newProfile()">＋ 新建配置</button>
+        <p>一套配置 = 用哪个模型 + 哪个人格 + 唤醒规则。不同机器人可以绑不同配置（机器人页里选）。</p></div>
+      <div class="split"><div id="profileList"></div><div class="card" id="profileEditor"></div></div>
+    </section>
+
+    <section class="page" id="page-persona">
+      <div class="sec-head"><h3>人格设定</h3><span class="sp"></span>
+        <button class="btn" onclick="newPersona()">＋ 新建人格</button>
+        <p>决定机器人说话的样子：它是谁、怎么说话、什么不能说。</p></div>
+      <div class="split"><div id="personaList"></div><div class="card" id="personaEditor"></div></div>
+    </section>
+
+    <section class="page" id="page-kb">
+      <div class="sec-head"><h3>知识库</h3><span class="sp"></span>
+        <button class="btn" onclick="newKb()">＋ 新建知识库</button>
+        <p>把文档（txt/md/csv/json/docx）喂给机器人，回答时会先查这里。配了向量模型就用向量检索，没配用关键词检索。</p></div>
+      <div class="grid g3" id="kbGrid"></div>
+      <input type="file" id="kbFile" style="display:none" onchange="uploadKbFile(this)">
+      <div class="card" style="margin-top:16px"><h3>检索测试</h3>
+        <p class="desc">输入一句话，看看机器人会从知识库里捞出什么。</p>
+        <div class="row" style="margin-top:13px;flex-wrap:wrap">
+          <input id="kbQuery" style="flex:1;min-width:220px" placeholder="如：退款要走什么流程？">
+          <button class="btn" onclick="kbTest()">测试检索</button>
+        </div>
+        <div id="kbResult" style="margin-top:14px"></div>
+      </div>
+    </section>
+
+    <section class="page" id="page-tasks">
+      <div class="sec-head"><h3>未来任务</h3><span class="tag green" id="tasksTag">0 个启用中</span><span class="sp"></span>
+        <button class="btn" onclick="openTaskModal()">＋ 新建任务</button>
+        <p>到点自动执行：发消息，或让模型生成一段话再发出去。SkyBOT 进程运行期间自动执行。</p></div>
+      <div class="card" style="padding:6px 8px">
+        <table><thead><tr><th>任务</th><th>执行时间</th><th>发到哪里</th><th>下次执行</th><th>上次结果</th><th>启用</th><th></th></tr></thead>
+        <tbody id="taskRows"></tbody></table>
+      </div>
+      <div class="card" style="margin-top:16px"><h3>一句话建任务</h3>
+        <p class="desc">用大白话说，SkyBOT 自动拆成时间 + 内容，确认后再保存。</p>
+        <div class="row" style="margin-top:13px;flex-wrap:wrap">
+          <input id="taskSay" style="flex:1;min-width:240px" placeholder="如：每周五下午五点发周报提醒">
+          <button class="btn" onclick="parseTaskSay()">解析</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-data">
+      <div class="grid g4" id="dataStats"></div>
+      <div class="sec-head" style="margin-top:22px"><h3>运行日志</h3>
+        <span class="tag green"><span class="dot" style="width:7px;height:7px"></span>实时滚动</span><span class="sp"></span>
+        <input id="logSearch" style="width:200px" placeholder="过滤日志…" oninput="loadLogs()">
+        <select id="logLevel" style="width:110px" onchange="loadLogs()"><option value="">全部级别</option><option>INFO</option><option>WARN</option><option>ERROR</option></select>
+        <button class="btn ghost sm" onclick="exportLogs()">导出</button>
+        <button class="btn danger sm" onclick="document.getElementById('logbox').innerHTML=''">清屏</button>
+      </div>
+      <div class="logbox" id="logbox"></div>
+      <div class="card" style="margin-top:16px;border:1.5px solid var(--accent,#2f8cff)">
+        <h3>与 AstrBot 互通配置（导入 / 导出）</h3>
+        <p class="desc">把 SkyBOT 的配置文件、人格、模型提供商、机器人导出成 AstrBot 能用的
+        <code class="inline">cmd_config.json</code> 格式；也可以把 AstrBot 的
+        <code class="inline">data/cmd_config.json</code>（或单个配置文件）导进来，
+        自动对应提供商 / 人格 / 机器人。同名会自动改名，不会覆盖现有的；
+        导入的机器人先保持禁用，确认后再手动启用。</p>
+        <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap;align-items:center">
+          <button class="btn sm" onclick="exportAstrbot()">导出 AstrBot 配置 JSON</button>
+          <button class="btn ghost sm" onclick="document.getElementById('astrbotFile').click()">导入 AstrBot 配置…</button>
+          <input type="file" id="astrbotFile" accept=".json,application/json" style="display:none" onchange="previewAstrbotImport(this)">
+          <label class="small" style="display:flex;gap:6px;align-items:center;cursor:pointer">
+            <input type="checkbox" id="astrbotSecrets" onchange="document.getElementById('astrbotSecretWarn').style.display=this.checked?'block':'none'">
+            导出时包含真实密钥（API Key / Token）</label>
+        </div>
+        <p class="desc" id="astrbotSecretWarn" style="display:none;color:var(--red);margin-top:8px">
+          警告：勾选后导出的文件里有明文密钥，谁拿到谁就能用你的 Key 和机器人 Token。
+          只在自己两台机器之间搬配置时用，不要发给别人、不要传网盘公开链接。不勾选则密钥脱敏（留空），导入后补填。</p>
+      </div>
+      <div class="grid g3" style="margin-top:16px">
+        <div class="card"><h3>备份与恢复</h3><p class="desc">配置、人格、知识库、插件打包成一个文件，换电脑导入即恢复。备份里含密钥，自己保管好。</p>
+          <div class="row" style="margin-top:14px;gap:9px"><button class="btn sm" onclick="downloadBackup()">立即备份</button>
+          <button class="btn ghost sm" onclick="document.getElementById('restoreFile').click()">从备份恢复</button>
+          <input type="file" id="restoreFile" accept=".zip" style="display:none" onchange="restoreBackup(this)"></div></div>
+        <div class="card"><h3>数据清理</h3><p class="desc" id="cleanupDesc">清理 Python 缓存和旧日志。</p>
+          <div class="row" style="margin-top:14px"><button class="btn ghost sm" onclick="cleanup()">一键清理缓存</button></div></div>
+        <div class="card"><h3>用量统计</h3><p class="desc" id="usageDesc"></p>
+          <div class="row" style="margin-top:14px"><button class="btn ghost sm" onclick="go('providers')">看提供商</button></div></div>
+      </div>
+    </section>
+
+    <section class="page" id="page-settings">
+      <div class="split" style="grid-template-columns:1fr 1fr">
+        <div class="grid" style="align-content:start">
+          <div class="card"><h3>外观</h3>
+            <div class="kv" style="margin-top:8px"><span>深色模式</span><label class="switch"><input type="checkbox" id="darkSwitch" onchange="setTheme(this.checked?'dark':'light',true)"><i></i></label></div>
+            <div class="kv"><span>主题色</span><div class="row" style="gap:8px" id="accentRow"></div></div>
+            <div class="kv"><span>界面字号</span><select id="fontSizeSel" style="width:130px" onchange="saveSettings()">
+              <option value="standard">标准</option><option value="large">大一点</option><option value="small">小一点</option></select></div>
+          </div>
+          <div class="card"><h3>控制台</h3><div style="height:14px"></div>
+            <div class="grid g2">
+              <div class="field"><label>控制台端口</label><input id="setPort" type="number"></div>
+              <div class="field"><label>访问范围</label><select id="setLan">
+                <option value="0">仅本机</option><option value="1">局域网可访问</option></select></div>
+            </div>
+            <div class="field"><label>管理员密码（局域网访问时必填）</label>
+              <input id="setAdminPw" type="password" placeholder="留空不改">
+              <div class="hint" id="adminPwHint">仅本机可不设；开局域网前请先设密码。</div></div>
+            <div class="field"><label>网络代理（Telegram/Discord 连不上时填）</label>
+              <input id="setProxy" placeholder="如 http://127.0.0.1:7890，留空直连"></div>
+            <div class="field"><label>AstrBot 市场索引 URL（留空用官方源）</label>
+              <input id="setMarketUrl" placeholder="https://cloud.astrbot.app/api/v1/market/plugins.json">
+              <div class="hint">插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场。官方索引打不开时，这里可换成镜像或自己的索引 JSON 地址。</div></div>
+            <div class="kv"><span>开机自动启动（Linux 写 systemd 用户服务；Termux 需 Termux:Boot，见 README）</span><label class="switch"><input type="checkbox" id="setAutostart"><i></i></label></div>
+            <div class="kv"><span>启动时自动打开控制台（默认关，只在终端打印地址；Termux 需 Termux:API）</span><label class="switch"><input type="checkbox" id="setOpenBrowser"><i></i></label></div>
+            <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="saveSettings()">保存设置</button></div>
+          </div>
+        </div>
+        <div class="grid" style="align-content:start">
+          <div class="card"><h3>运行环境</h3><div style="margin-top:8px" id="envInfo"></div>
+            <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
+              <button class="btn ghost sm" onclick="openDataFolder()">打开数据文件夹</button>
+              <button class="btn ghost sm" onclick="selfCheck()">环境自检</button>
+            </div><div id="selfCheckOut" style="margin-top:10px"></div>
+          </div>
+          <div class="card"><h3>AstrBot 配置导入 / 导出</h3>
+            <p class="desc">和 AstrBot 互通配置文件、人格、模型提供商、机器人，入口在「数据与日志」页。</p>
+            <div class="row" style="margin-top:14px"><button class="btn sm" onclick="go('data')">去导入 / 导出</button></div>
+          </div>
+          <div class="card"><h3>更新</h3>
+            <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本，有的话直接在这里下载 Linux 包，不用跳浏览器。</p>
+            <div class="kv" style="margin-top:8px"><span>自动检查更新</span><label class="switch"><input type="checkbox" id="setAutoUpdate"><i></i></label></div>
+            <div id="updateProgress" style="display:none;margin-top:14px">
+              <div class="progress"><i id="updateBar" style="width:0%"></i></div>
+              <p class="desc" id="updateProgressText" style="margin-top:8px"></p>
+            </div>
+            <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
+              <button class="btn sm" onclick="checkUpdate()">检查更新</button>
+              <button class="btn sm" id="downloadUpdateBtn" style="display:none" onclick="downloadUpdate()">应用内下载更新</button>
+            </div>
+          </div>
+          <div class="card"><h3 style="color:var(--red)">危险区</h3>
+            <p class="desc">重置会清空全部配置与数据（会先自动备份一份到 backups 文件夹）。</p>
+            <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
+              <button class="btn danger sm" onclick="resetAll()">重置全部数据</button>
+              <button class="btn danger sm" onclick="quitApp()">退出并停止全部机器人</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="mask" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-head"><h3 id="modalTitle">配置</h3>
+      <button class="x-btn" onclick="closeModal()"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+/* SkyBOT Linux / Termux 版控制台 */
+let S=null;              // /api/state
+let provTab='chat', plugTab='installed';
+let curProfile=null, curPersona=null, kbUploadTarget=null, qrTimer=null;
+const TITLES={overview:['总览','一眼看清机器人现在跑得怎么样'],bots:['机器人','微信 / QQ / Discord / Telegram / Matrix 全部在这里管'],
+ providers:['模型提供商','Key 只填在这里，配置文件里只选模型'],plugins:['插件','Python 插件，装好启用即可'],
+ profiles:['配置文件','一套配置 = 模型 + 人格 + 唤醒规则'],persona:['人格设定','决定机器人说话的样子'],
+ kb:['知识库','把文档喂给机器人，回答时先查这里'],tasks:['未来任务','到点自动发消息或让模型生成'],
+ data:['数据与日志','运行日志、备份、用量都在这里'],settings:['系统设置','外观、控制台、运行环境']};
+const PLAT_NAME={wechat:'微信',qq:'QQ 个人号',qqofficial:'QQ 官方',discord:'Discord',telegram:'Telegram',matrix:'Matrix'};
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function api(path,body){
+  const opt={headers:{'X-Skybot':'1'}};
+  if(body!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body);}
+  const r=await fetch(path,opt);
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(data.error||('请求失败 HTTP '+r.status));
+  return data;
+}
+let toastTimer;
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2600);}
+function openModal(title,body,foot){document.getElementById('modalTitle').textContent=title;
+  document.getElementById('modalBody').innerHTML=body;
+  document.getElementById('modalFoot').innerHTML=foot||'';
+  document.getElementById('mask').classList.add('show');}
+function closeModal(){document.getElementById('mask').classList.remove('show');
+  const m=document.querySelector('.modal');if(m)m.style.width='';
+  if(qrTimer){clearInterval(qrTimer);qrTimer=null;}}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
+
+function go(page){
+  document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
+  document.querySelectorAll('.page').forEach(p=>p.classList.toggle('show',p.id==='page-'+page));
+  document.getElementById('pageTitle').textContent=TITLES[page][0];
+  document.getElementById('pageSub').textContent=TITLES[page][1];
+  document.getElementById('content').scrollTop=0;
+  closeDrawer();
+  if(page==='data')loadLogs();
+  if(page==='plugins'&&plugTab==='pip')loadPips();
+  if(page==='plugins'&&plugTab==='market')loadMarket();
+}
+document.querySelector('.sidebar').addEventListener('click',e=>{
+  const b=e.target.closest('.nav-item');if(b)go(b.dataset.page);});
+function toggleDrawer(){const sb=document.querySelector('.sidebar');const open=sb.classList.toggle('open');document.getElementById('scrim').classList.toggle('show',open);}
+function closeDrawer(){document.querySelector('.sidebar').classList.remove('open');const sc=document.getElementById('scrim');if(sc)sc.classList.remove('show');}
+function globalGo(){
+  const q=document.getElementById('globalSearch').value.trim().toLowerCase();
+  const map={'总览':'overview','机器人':'bots','微信':'bots','qq':'bots','discord':'bots','telegram':'bots','matrix':'bots',
+    '模型':'providers','提供商':'providers','插件':'plugins','pip':'plugins','配置':'profiles','人格':'persona',
+    '知识':'kb','任务':'tasks','日志':'data','数据':'data','设置':'settings','主题':'settings'};
+  for(const k in map)if(q.includes(k)){go(map[k]);return;}
+  toast('没找到这个页面，试试搜「机器人」「插件」「日志」');
+}
+
+/* ---------- 主题 ---------- */
+function setTheme(t,save){
+  document.documentElement.dataset.theme=t;
+  const sw=document.getElementById('darkSwitch');if(sw)sw.checked=(t==='dark');
+  if(save&&S){S.config.settings.theme=t;saveSettings(true);}
+}
+function toggleTheme(){setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark',true);}
+function applyAccent(color){
+  document.documentElement.style.setProperty('--blue',color);
+  document.documentElement.style.setProperty('--blue-deep',color);
+}
+
+/* ---------- 启停 ---------- */
+function fmtUptime(sec){
+  if(sec<60)return '已运行 '+sec+' 秒';
+  if(sec<3600)return '已运行 '+Math.floor(sec/60)+' 分钟';
+  return '已运行 '+Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
+}
+
+/* ---------- 渲染 ---------- */
+async function refresh(){
+  try{S=await api('/api/state');}catch(e){return;}
+  render();
+}
+function render(){
+  const cfg=S.config,st=S.stats;
+  document.getElementById('versionTag').textContent='v'+S.version;
+  const sv=document.getElementById('sideVersion');if(sv)sv.textContent='v'+S.version;
+  const gt=document.getElementById('greetTitle');if(gt){const h=new Date().getHours();gt.textContent=(h<6?'夜深了':h<12?'早上好':h<18?'下午好':'晚上好')+'，管理员';}
+  const dot=document.getElementById('runDot');
+  dot.className='dot'+(S.running?'':' off');
+  document.getElementById('runText').textContent=S.running?'SkyBOT 正在运行':'正在启动';
+  document.getElementById('runSub').textContent=S.running?fmtUptime(S.uptimeSec)+' · 全部机器人自动连接':'全部机器人自动连接中';
+  document.getElementById('badgeBots').textContent=cfg.bots.length;
+  document.getElementById('badgePlugins').textContent=S.plugins.length;
+  document.getElementById('badgeTasks').textContent=S.tasks.filter(t=>t.enabled).length;
+  applyAccent(cfg.settings.accent||'#2f8cff');
+  document.body.style.fontSize=cfg.settings.fontSize==='large'?'15.5px':cfg.settings.fontSize==='small'?'13px':'14px';
+  renderOverview();renderBots();renderProviders();renderPlugins();
+  renderProfiles();renderPersonas();renderKbs();renderTasks();renderData();renderSettings();
+}
+function statCard(lab,num,delta){return `<div class="card stat"><div class="lab">${lab}</div><div class="num">${num}</div><div class="delta">${delta}</div></div>`;}
+function fmtGB(v){return (Number(v)||0).toFixed(1);} /* 内存/存储统一 GB 一位小数 */
+function renderOverview(){
+  const st=S.stats,cfg=S.config;
+  document.getElementById('ovStats').innerHTML=
+    statCard('今日消息',st.todayMessages,'累计 '+st.totalMessages+' 条')+
+    statCard('在线机器人',st.onlineBots+'<small> / '+st.totalBots+'</small>',
+      st.onlineBots?'连接正常':'还没连上，看机器人页状态')+
+    statCard('活跃用户',st.users,'全部平台去重')+
+    statCard('模型调用',st.aiCalls+'<small> 次</small>','成功率 '+st.aiOkRate+'% · '+st.tokens+' tokens');
+  const max=Math.max(1,...st.days.map(d=>d.count));
+  document.getElementById('chart').innerHTML=st.days.map((d,i)=>
+    `<div class="bar${i===6?' today':''}"><b class="small">${d.count}</b><i style="height:${Math.max(4,d.count/max*100)}%"></i><span>${d.label}</span></div>`).join('');
+  document.getElementById('platMini').innerHTML=cfg.bots.map(b=>
+    `<div class="plat-row"><div class="plat-ico" style="background:${b.color}">${b.letter}</div>
+     <div style="min-width:0"><div style="font-weight:600">${esc(b.name)}</div>
+     <div class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px">${esc(b.status)}</div></div>
+     <span class="sp"></span><span class="tag ${b.connected?'green':'gray'}">${b.connected?'在线':(b.enabled?'待连接':'未启用')}</span></div>`).join('')
+    ||'<p class="muted small">还没有机器人</p>';
+  document.getElementById('recentMsgs').innerHTML=st.recent.length?st.recent.slice(0,6).map(m=>
+    `<div class="msg-row"><div class="avatar">${esc((PLAT_NAME[m.platform]||'?')[0])}</div>
+     <div style="min-width:0"><div class="who">${esc(m.user)} <span class="tag gray">${esc(PLAT_NAME[m.platform]||m.platform)}${m.group?' · 群聊':''}</span></div>
+     <div class="txt">${esc(m.text)}</div></div><time>${esc(m.time)}</time></div>`).join('')
+    :'<p class="muted small" style="padding:10px 0">还没有收到消息。连上机器人后，这里会实时显示。</p>';
+  document.getElementById('ovDirs').innerHTML=
+    `<div class="row small"><span class="muted">内存</span><span class="sp"></span><b>${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">存储</span><span class="sp"></span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB</b></div>
+     <div class="row small" style="margin-top:12px"><span class="muted">数据目录</span><span class="sp"></span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
+     <div class="muted small" style="margin-top:6px;word-break:break-all">${esc(st.dataDir)}</div>
+     <div class="row small" style="margin-top:12px"><span class="muted">日志文件</span><span class="sp"></span><b>${fmtGB(st.logSizeGB)} GB</b></div>`;
+}
+async function simulate(){
+  const input=document.getElementById('simInput'),out=document.getElementById('simOut');
+  const text=input.value.trim();if(!text)return;
+  out.textContent='思考中…';
+  try{const r=await api('/api/simulate',{text});
+    out.textContent=r.replies.length?r.replies.join('\n\n'):'（没有回复：群聊模式下要带唤醒词，或先配好模型）';
+  }catch(e){out.textContent='出错：'+e.message;}
+}
+
+/* ---------- 机器人 ---------- */
+function profileName(id){const p=S.config.profiles.find(x=>x.id===id);return p?p.name:'默认配置';}
+function renderBots(){
+  const bots=S.config.bots;
+  document.getElementById('botsOnlineTag').textContent=bots.filter(b=>b.connected).length+' 个在线';
+  document.getElementById('botGrid').innerHTML=bots.map(b=>`
+    <div class="card bot-card">
+      <div class="bot-head"><div class="plat-ico" style="background:${b.color}">${b.letter}</div>
+        <div style="min-width:0"><h3>${esc(b.name)}</h3><div class="muted small">${esc(b.platLabel)}</div></div>
+        <span class="sp"></span><span class="tag ${b.connected?'green':(b.enabled?'amber':'gray')}">${b.connected?'在线':(b.enabled?'待连接':'未启用')}</span></div>
+      <div class="bot-meta">
+        <div><b>状态</b>${esc(b.status)}</div>
+        <div><b>绑定配置</b>${esc(profileName(b.profileId))}</div>
+        <div style="grid-column:1/3"><b>说明</b>${esc(b.extra)}</div>
+        ${b.selfId?`<div style="grid-column:1/3"><b>账号</b>${esc(b.selfId)}</div>`:''}
+        ${b.platform==='wechat'?`<div style="grid-column:1/3"><b>微信登录态</b>${b.wxLoggedIn?'已保存（本机）':'未扫码'}</div>`:''}
+      </div>
+      <div class="bot-foot">
+        <label class="switch"><input type="checkbox" ${b.enabled?'checked':''} onchange="toggleBot('${b.id}',this.checked)"><i></i></label>
+        <span class="small muted">${b.enabled?'已启用':'已停用'}</span><span class="sp"></span>
+        ${b.platform==='wechat'?`<button class="btn ghost sm" onclick="wechatConnect('${b.id}')">${b.wxLoggedIn?'重新扫码':'扫码连接'}</button>`:''}
+        <button class="btn ghost sm" onclick="openBotModal('${b.id}')">配置</button>
+        <button class="btn danger sm" onclick="deleteBot('${b.id}')">删除</button>
+      </div>
+    </div>`).join('')+
+    `<button class="card add-card" onclick="openAddBot()"><div><div class="plus">＋</div>新增机器人<br><span class="small">微信 / QQ / Discord / Telegram / Matrix</span></div></button>`;
+}
+async function toggleBot(id,on){
+  const b=S.config.bots.find(x=>x.id===id);if(!b)return;
+  try{await api('/api/bots/save',{bot:{...b,enabled:on}});
+    toast(on?'已启用，正在连接':'已停用');
+    await refresh();
+  }catch(e){toast(e.message);refresh();}
+}
+async function deleteBot(id){
+  const b=S.config.bots.find(x=>x.id===id);
+  if(!confirm('删除机器人「'+b.name+'」？连接配置和登录态会一起删掉。'))return;
+  await api('/api/bots/delete',{id});toast('已删除');refresh();
+}
+function openAddBot(){
+  const plats=Object.keys(PLAT_NAME);
+  openModal('新增机器人',
+    '<p class="muted small" style="margin-bottom:14px">选一个平台，填好连接信息保存即可。</p>'+
+    plats.map(p=>`<button class="list-item" onclick="openBotModal(null,'${p}')"><b>${PLAT_NAME[p]}</b></button>`).join(''),
+    '<button class="btn ghost" onclick="closeModal()">取消</button>');
+}
+const BOT_FIELDS={
+ wechat:[['name','机器人名字','text','微信机器人']],
+ qq:[['name','机器人名字','text','QQ 个人号'],
+     ['onebotReverse','反向 WebSocket 监听（对方程序连过来）','switch',''],
+     ['onebotPort','反向监听端口','number','7494'],
+     ['onebotForward','正向 WebSocket 地址（可选，填了就主动连过去）','text','ws://127.0.0.1:3001'],
+     ['onebotToken','Access Token（可选，和对方程序填一样）','password','']],
+ qqofficial:[['name','机器人名字','text','QQ 官方机器人'],
+     ['appId','AppID','text','QQ 开放平台的 AppID'],
+     ['appSecret','AppSecret','password','只存本机'],
+     ['sandbox','沙箱环境','switch','']],
+ discord:[['name','机器人名字','text','Discord 机器人'],
+     ['token','Bot Token','password','开发者后台 Bot 页复制']],
+ telegram:[['name','机器人名字','text','Telegram 机器人'],
+     ['token','Bot Token','password','@BotFather 给的 token']],
+ matrix:[['name','机器人名字','text','Matrix 机器人'],
+     ['homeserver','homeserver 地址','text','如 matrix.org 或 https://matrix.example.com'],
+     ['token','access token','password','客户端设置里复制']],
+};
+const BOT_HINT={
+ wechat:'保存后点卡片上的「扫码连接」，用微信扫二维码确认。登录态只存本机。',
+ qq:'SkyBOT 不是 OneBot，只是适配 OneBot v11 协议。在 LLBot / NapCat 里加反向 WS，地址填 ws://本机IP:端口。',
+ qqofficial:'在 QQ 开放平台创建机器人拿到 AppID/AppSecret；把本机出口 IP 加进 IP 白名单；开通单聊/群聊能力。群里必须 @ 它才触发。',
+ discord:'discord.com/developers 建应用 → Bot 页拿 Token，并打开 MESSAGE CONTENT INTENT 才能读普通频道消息。连上后配置里会给邀请链接。',
+ telegram:'找 @BotFather 建机器人拿 Token。国内网络连不上时去系统设置填代理。',
+ matrix:'用机器人账号在任意 Matrix 客户端登录，复制 access token 填这里。被邀请进房间会自动加入。',
+};
+function openBotModal(id,platform){
+  const b=id?S.config.bots.find(x=>x.id===id):null;
+  const plat=b?b.platform:platform;
+  const fields=BOT_FIELDS[plat];
+  const profileOpts=S.config.profiles.map(p=>
+    `<option value="${p.id}" ${b&&b.profileId===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
+  let body=`<p class="muted small" style="margin-bottom:14px">${BOT_HINT[plat]}</p>`;
+  for(const [key,label,type,ph] of fields){
+    const val=key==='name'?(b?b.name:''):(b?(b.cfg[key]??''): '');
+    const has=b&&b.cfg['has_'+key];
+    if(type==='switch'){
+      body+=`<div class="kv"><span>${label}</span><label class="switch"><input type="checkbox" id="bf_${key}" ${val?'checked':''}><i></i></label></div>`;
+    }else{
+      body+=`<div class="field"><label>${label}</label><input id="bf_${key}" type="${type}" value="${esc(val)}" placeholder="${has?'已保存，留空不改':esc(ph)}"></div>`;
+    }
+  }
+  body+=`<div class="field"><label>绑定配置文件</label><select id="bf_profile">${profileOpts}</select>
+    <div class="hint">模型和人格在配置文件里选，这里不用填 Key。</div></div>`;
+  if(b&&b.inviteUrl)body+=`<div class="field"><label>邀请 Bot 进服务器</label><input readonly value="${esc(b.inviteUrl)}" onclick="this.select()"></div>`;
+  if(b&&plat==='wechat'&&b.wxLoggedIn)
+    body+=`<button class="btn danger sm" onclick="wechatDisconnect('${b.id}')">断开微信并清除登录态</button>`;
+  openModal((b?'配置 · ':'新增 · ')+PLAT_NAME[plat],body,
+    `<button class="btn ghost" onclick="closeModal()">取消</button>
+     <button class="btn" onclick="saveBot('${id||''}','${plat}')">保存</button>`);
+}
+async function saveBot(id,plat){
+  const cfg={};let name='';
+  for(const [key,label,type] of BOT_FIELDS[plat]){
+    const el=document.getElementById('bf_'+key);
+    const val=type==='switch'?el.checked:(type==='number'?parseInt(el.value||'0'):el.value.trim());
+    if(key==='name')name=val;else cfg[key]=val;
+  }
+  try{
+    await api('/api/bots/save',{bot:{id:id||undefined,platform:plat,name,
+      enabled:id?S.config.bots.find(x=>x.id===id).enabled:true,
+      profileId:document.getElementById('bf_profile').value,cfg}});
+    closeModal();toast('已保存，正在重连');refresh();
+  }catch(e){toast(e.message);}
+}
+async function wechatConnect(id){
+  try{
+    await api('/api/bots/wechat-connect',{id});
+    openModal('微信扫码连接','<div id="qrBox" style="text-align:center"><p class="muted">正在申请二维码…</p></div>',
+      '<button class="btn ghost" onclick="closeModal()">关闭</button>');
+    const poll=async()=>{
+      await refresh();
+      const b=S.config.bots.find(x=>x.id===id);
+      const box=document.getElementById('qrBox');
+      if(!box){clearInterval(qrTimer);qrTimer=null;return;}
+      if(b.connected){
+        box.innerHTML='<p style="font-size:16px;font-weight:700;color:var(--green)">已连接</p><p class="muted small" style="margin-top:8px">'+esc(b.status)+'</p>';
+        clearInterval(qrTimer);qrTimer=null;toast('微信已连接');return;
+      }
+      let html='';
+      if(b.qrContent){
+        const r=await api('/api/qr?content='+encodeURIComponent(b.qrContent));
+        html='<div class="qr-real">'+r.svg+'</div>';
+      }
+      html+='<p class="muted small" style="margin-top:10px">'+esc(b.status)+'</p>';
+      if(b.status.includes('数字')){
+        html+=`<div class="row" style="margin-top:12px;justify-content:center">
+          <input id="wxVerify" style="width:160px;text-align:center" placeholder="微信里显示的数字">
+          <button class="btn" onclick="wechatVerify('${id}')">提交</button></div>`;
+      }
+      box.innerHTML=html;
+    };
+    poll();qrTimer=setInterval(poll,2000);
+  }catch(e){toast(e.message);}
+}
+async function wechatVerify(id){
+  const code=document.getElementById('wxVerify').value.trim();
+  if(!code)return;
+  try{await api('/api/bots/wechat-verify',{id,code});toast('已提交，正在验证');}
+  catch(e){toast(e.message);}
+}
+async function wechatDisconnect(id){
+  if(!confirm('断开微信并清除本机登录态？下次要重新扫码。'))return;
+  await api('/api/bots/wechat-disconnect',{id});closeModal();toast('已断开');refresh();
+}
+
+/* ---------- 提供商 ---------- */
+document.getElementById('provTabs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  provTab=b.dataset.t;
+  document.querySelectorAll('#provTabs button').forEach(x=>x.classList.toggle('active',x===b));
+  renderProviders();
+});
+const PROV_TYPE={chat:'对话',embed:'向量',media:'语音/生图'};
+function renderProviders(){
+  const list=S.config.providers.filter(p=>p.type===provTab);
+  document.getElementById('provList').innerHTML=list.length?list.map(p=>`
+    <div class="card"><div class="row"><h3>${esc(p.name)}</h3>
+      <span class="tag ${p.enabled?'green':'gray'}">${p.enabled?'已启用':'未启用'}</span>
+      ${p.hasKey?'<span class="tag">Key 已填</span>':'<span class="tag amber">没填 Key</span>'}
+      <span class="sp"></span>
+      <button class="btn ghost sm" onclick="testProvider('${p.id}')">试聊</button>
+      <button class="btn ghost sm" onclick="openProviderModal('${p.id}')">配置</button>
+      <button class="btn danger sm" onclick="deleteProvider('${p.id}')">删除</button></div>
+      <p class="desc">${esc(p.baseUrl)}</p>
+      <p class="desc">模型：${esc((p.models||[]).join('、')||'（点配置获取模型列表）')}</p></div>`).join('')
+    :'<div class="card"><p class="muted">这个类型还没有提供商，点右上角新增。</p></div>';
+  const rows=[];
+  for(const p of S.config.providers)for(const m of p.models||[])
+    rows.push(`<tr><td><b>${esc(m)}</b></td><td>${esc(p.name)}</td><td>${PROV_TYPE[p.type]||p.type}</td>
+      <td><span class="tag ${p.enabled?'green':'gray'}">${p.enabled?'可用':'未启用'}</span></td>
+      <td><button class="btn ghost sm" onclick="testProvider('${p.id}','${esc(m)}')">测试</button></td></tr>`);
+  document.getElementById('modelRows').innerHTML=rows.join('')||'<tr><td colspan="5" class="muted">还没有模型</td></tr>';
+}
+function openProviderModal(id){
+  const p=id?S.config.providers.find(x=>x.id===id):null;
+  openModal(p?'配置提供商':'新增提供商',`
+    <div class="field"><label>名称</label><input id="pf_name" value="${esc(p?p.name:'')}" placeholder="如 DeepSeek / 我的中转"></div>
+    <div class="field"><label>类型</label><select id="pf_type">
+      <option value="chat" ${p&&p.type==='chat'?'selected':''}>对话模型</option>
+      <option value="embed" ${p&&p.type==='embed'?'selected':''}>向量 / 重排</option>
+      <option value="media" ${p&&p.type==='media'?'selected':''}>语音与生图</option></select></div>
+    <div class="field"><label>接口地址（OpenAI 兼容）</label><input id="pf_url" value="${esc(p?p.baseUrl:'')}" placeholder="https://api.deepseek.com">
+      <div class="hint">填到域名或 /v1 都行，程序会自动补。</div></div>
+    <div class="field"><label>API Key</label><input id="pf_key" type="password" placeholder="${p&&p.hasKey?'已保存，留空不改':'sk-…（本地 Ollama 可留空）'}">
+      <div class="hint">只存本机 skybot-data/config.json，不写日志。</div></div>
+    <div class="field"><label>模型列表（一行一个）</label><textarea id="pf_models" rows="4">${esc(p?(p.models||[]).join('\n'):'')}</textarea></div>
+    <div class="kv"><span>启用</span><label class="switch"><input type="checkbox" id="pf_enabled" ${!p||p.enabled?'checked':''}><i></i></label></div>`,
+    `<button class="btn ghost" onclick="fetchModels('${id||''}')">获取模型列表</button>
+     <button class="btn ghost" onclick="closeModal()">取消</button>
+     <button class="btn" onclick="saveProvider('${id||''}')">保存</button>`);
+}
+async function fetchModels(id){
+  toast('正在获取模型列表…');
+  try{
+    const r=await api('/api/providers/models',{id:id||undefined,
+      baseUrl:document.getElementById('pf_url').value.trim(),
+      apiKey:document.getElementById('pf_key').value.trim()});
+    document.getElementById('pf_models').value=r.models.join('\n');
+    toast('拿到 '+r.models.length+' 个模型');
+  }catch(e){toast('获取失败：'+e.message);}
+}
+async function saveProvider(id){
+  try{
+    await api('/api/providers/save',{provider:{id:id||undefined,
+      name:document.getElementById('pf_name').value.trim(),
+      type:document.getElementById('pf_type').value,
+      baseUrl:document.getElementById('pf_url').value.trim(),
+      apiKey:document.getElementById('pf_key').value.trim(),
+      models:document.getElementById('pf_models').value,
+      enabled:document.getElementById('pf_enabled').checked}});
+    closeModal();toast('提供商已保存');refresh();
+  }catch(e){toast(e.message);}
+}
+async function deleteProvider(id){
+  if(!confirm('删除这个提供商？绑定它的配置文件会失去模型。'))return;
+  await api('/api/providers/delete',{id});toast('已删除');refresh();
+}
+async function testProvider(id,model){
+  toast('正在试聊…');
+  try{const r=await api('/api/providers/test',{id,model});
+    toast('模型回复「'+r.reply+'」（'+r.seconds+' 秒）');
+  }catch(e){toast('试聊失败：'+e.message);}
+}
+
+/* ---------- 插件 ---------- */
+document.getElementById('plugTabs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  plugTab=b.dataset.t;
+  document.querySelectorAll('#plugTabs button').forEach(x=>x.classList.toggle('active',x===b));
+  for(const t of ['installed','market','pip'])
+    document.getElementById('plug-'+t).style.display=t===plugTab?'':'none';
+  if(plugTab==='pip')loadPips();
+  if(plugTab==='market')loadMarket();
+});
+const PLUG_COLORS=['#2f8cff','#f5a623','#7c6cf0','#17b8a6','#ef5b6b','#22b573'];
+function renderPlugins(){
+  document.getElementById('plugGrid').innerHTML=S.plugins.length?S.plugins.map((p,i)=>`
+    <div class="card bot-card"><div class="bot-head">
+      <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
+      <div style="min-width:0"><h3>${esc(p.displayName||p.name)}</h3><div class="muted small">v${esc(p.version)} · ${esc(p.author||'未知作者')}</div></div></div>
+      <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        <span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span>
+        ${(p.requirements||[]).map(x=>`<span class="tag gray">依赖 ${esc(x)}</span>`).join('')}
+        ${(p.permissions||[]).map(x=>`<span class="tag gray">${esc(x)}</span>`).join('')}</div>
+      <div class="bot-foot" style="margin-top:14px;flex-wrap:wrap;gap:8px">
+        <label class="switch"><input type="checkbox" ${p.enabled?'checked':''} onchange="togglePlugin('${p.id}',this.checked)"><i></i></label>
+        <span class="small muted">${p.enabled?'已启用':'已停用'}</span><span class="sp"></span>
+        ${p.hasPages?`<button class="btn sm" onclick="openPluginPanel('${p.id}')">扩展面板</button>`:''}
+        ${p.hasSchema?`<button class="btn ghost sm" onclick="openPluginConfig('${p.id}')">配置</button>`:''}
+        <button class="btn danger sm" onclick="deletePlugin('${p.id}')">卸载</button>
+      </div></div>`).join('')
+    :'<div class="card"><p class="muted">还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。</p></div>';
+}
+function openPluginPanel(id){
+  const p=S.plugins.find(x=>x.id===id);if(!p||!p.hasPages)return;
+  const pages=p.pages||[];
+  const sel=pages.length>1?`<div class="field"><label>面板页面</label>
+    <select onchange="switchPluginPage('${id}',this.value)">${pages.map(pg=>
+      `<option value="${esc(pg.name)}">${esc(pg.title||pg.name)}</option>`).join('')}</select></div>`:'';
+  openModal('扩展面板 · '+(p.displayName||p.name),
+    sel+`<iframe id="plugPanelFrame" sandbox="allow-scripts allow-same-origin allow-forms"
+      src="/plugin-pages/${encodeURIComponent(id)}/${encodeURIComponent(pages[0].name)}/"
+      style="width:100%;height:520px;border:1px solid var(--border,#d7e6f5);border-radius:12px;background:#fff"></iframe>`,
+    `<button class="btn ghost" onclick="closeModal()">关闭</button>`);
+  const m=document.querySelector('.modal');if(m)m.style.width='880px';
+}
+function switchPluginPage(id,page){
+  document.getElementById('plugPanelFrame').src=
+    '/plugin-pages/'+encodeURIComponent(id)+'/'+encodeURIComponent(page)+'/';
+}
+let plugCfgId='';
+async function openPluginConfig(id){
+  try{
+    const r=await api('/api/plugins/config?id='+encodeURIComponent(id));
+    plugCfgId=id;
+    const fields=renderSchemaFields(r.schema||{},r.config||{},'');
+    openModal('插件配置 · '+r.name,
+      fields||'<p class="muted">这个插件没有可配置项（没带 _conf_schema.json）。</p>',
+      `<button class="btn ghost" onclick="closeModal()">取消</button>
+       <button class="btn" onclick="savePluginConfig()">保存配置</button>`);
+  }catch(e){toast('读插件配置失败：'+e.message);}
+}
+function renderSchemaFields(schema,config,prefix){
+  return Object.keys(schema).map(key=>{
+    const spec=schema[key]||{},path=prefix?prefix+'.'+key:key;
+    const val=config?config[key]:undefined;
+    const label=esc(spec.description||key);
+    const hint=spec.hint?`<div class="hint">${esc(spec.hint)}</div>`:'';
+    const typ=spec.type||'string';
+    if(typ==='object'&&spec.items){
+      return `<div class="field"><label>${label}</label>${hint}
+        <div style="border:1px solid var(--border,#d7e6f5);border-radius:12px;padding:12px">
+        ${renderSchemaFields(spec.items,val||{},path)}</div></div>`;
+    }
+    if(spec.options&&spec.options.length){
+      const opts=spec.options.map(o=>{
+        const v=(o&&typeof o==='object')?(o.value!==undefined?o.value:o.label):o;
+        const t=(o&&typeof o==='object')?(o.label||o.value):o;
+        return `<option value="${esc(v)}" ${String(val)===String(v)?'selected':''}>${esc(t)}</option>`;}).join('');
+      return `<div class="field"><label>${label}</label>
+        <select data-cfg-path="${esc(path)}" data-cfg-type="${esc(typ)}">${opts}</select>${hint}</div>`;
+    }
+    if(typ==='bool'){
+      return `<div class="field"><label>${label}</label>
+        <label class="switch"><input type="checkbox" data-cfg-path="${esc(path)}"
+        data-cfg-type="bool" ${val?'checked':''}><i></i></label>${hint}</div>`;
+    }
+    if(typ==='int'||typ==='float'){
+      return `<div class="field"><label>${label}</label>
+        <input type="number" step="${typ==='int'?'1':'any'}" data-cfg-path="${esc(path)}"
+        data-cfg-type="${typ}" value="${esc(val===undefined?'':val)}">${hint}</div>`;
+    }
+    if(typ==='text'){
+      return `<div class="field"><label>${label}</label>
+        <textarea rows="4" data-cfg-path="${esc(path)}" data-cfg-type="text">${esc(val||'')}</textarea>${hint}</div>`;
+    }
+    if(typ==='list'||typ==='dict'||typ==='template_list'){
+      return `<div class="field"><label>${label}</label>
+        <textarea rows="4" data-cfg-path="${esc(path)}" data-cfg-type="${typ}">${esc(JSON.stringify(val===undefined?(typ==='dict'?{}:[]):val,null,1))}</textarea>
+        <div class="hint">${typ==='template_list'?'模板列表，填 JSON 数组。':'填 JSON。'}${spec.hint?' '+esc(spec.hint):''}</div></div>`;
+    }
+    return `<div class="field"><label>${label}</label>
+      <input data-cfg-path="${esc(path)}" data-cfg-type="${esc(typ)}"
+      value="${esc(val===undefined?'':val)}" placeholder="${typ==='file'?'填文件路径':''}">${hint}</div>`;
+  }).join('');
+}
+async function savePluginConfig(){
+  const config={};
+  try{
+    document.querySelectorAll('[data-cfg-path]').forEach(el=>{
+      const path=el.dataset.cfgPath.split('.'),typ=el.dataset.cfgType;
+      let v;
+      if(typ==='bool')v=el.checked;
+      else if(typ==='int')v=parseInt(el.value||'0',10);
+      else if(typ==='float')v=parseFloat(el.value||'0');
+      else if(typ==='list'||typ==='dict'||typ==='template_list'){
+        v=JSON.parse(el.value||(typ==='dict'?'{}':'[]'));
+      }else v=el.value;
+      let cur=config;
+      path.forEach((k,i)=>{if(i===path.length-1)cur[k]=v;
+        else{cur[k]=cur[k]||{};cur=cur[k];}});
+    });
+  }catch(e){toast('配置 JSON 格式不对：'+e.message);return;}
+  try{
+    await api('/api/plugins/config',{id:plugCfgId,config});
+    closeModal();toast('插件配置已保存，运行中的插件已同步');refresh();
+  }catch(e){toast('保存失败：'+e.message);}
+}
+async function togglePlugin(id,on){
+  await api('/api/plugins/toggle',{id,enabled:on});
+  toast(on?'插件已启用':'插件已停用');refresh();
+}
+async function deletePlugin(id){
+  if(!confirm('卸载插件 '+id+'？插件文件和它的配置会删掉。'))return;
+  await api('/api/plugins/delete',{id});toast('已卸载');refresh();
+}
+function fileToBase64(file){return new Promise((res,rej)=>{
+  const r=new FileReader();
+  r.onload=()=>res(r.result.split(',')[1]);
+  r.onerror=rej;r.readAsDataURL(file);});}
+async function installPluginFile(input){
+  const f=input.files[0];if(!f)return;
+  toast('正在安装插件…');
+  try{const r=await api('/api/plugins/install-zip',{dataBase64:await fileToBase64(f)});
+    toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));
+  }catch(e){toast('安装失败：'+e.message);}
+  input.value='';refresh();
+}
+function openPluginModal(){
+  openModal('填链接导入插件',`
+    <div class="field"><label>GitHub 仓库或 zip 链接</label>
+    <input id="plugRepo" placeholder="https://github.com/作者/仓库 或 https://…/插件.zip">
+    <div class="hint">填仓库地址会先下最新 Release 里的 zip，没有 Release 就下仓库源码（metadata.yaml + main.py）；也可直接填 zip 下载链接。插件市场里也能切换 SkyBOT / AstrBot 市场直接安装。声明的依赖会自动 pip 装。</div></div>`,
+    `<button class="btn ghost" onclick="closeModal()">取消</button>
+     <button class="btn" onclick="installPluginGithub()">下载并导入</button>`);
+}
+async function installPluginGithub(){
+  const repo=document.getElementById('plugRepo').value.trim();if(!repo)return;
+  toast('正在下载插件…');
+  try{const r=await api('/api/plugins/install-link',{repo});
+    closeModal();toast('插件「'+r.name+'」已导入'+(r.note?'（'+r.note+'）':''));
+  }catch(e){toast('导入失败：'+e.message);}
+  refresh();
+}
+let marketSource='skybot';
+document.getElementById('marketSourceTabs').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  marketSource=b.dataset.src;
+  document.querySelectorAll('#marketSourceTabs button').forEach(x=>x.classList.toggle('active',x===b));
+  loadMarket();
+});
+async function loadMarket(){
+  const note=document.getElementById('marketNote'),grid=document.getElementById('marketGrid');
+  const q=(document.getElementById('marketSearch').value||'').trim();
+  note.textContent=marketSource==='astrbot'
+    ?'正在加载 AstrBot 官方插件市场…'
+    :'正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
+  grid.innerHTML='';
+  try{
+    const r=await api('/api/plugins/market?source='+marketSource
+      +'&q='+encodeURIComponent(q)+'&limit=60');
+    note.textContent=(r.note||'')+' 共 '+r.total+' 个'
+      +(r.total>(r.items||[]).length?'，先显示前 '+(r.items||[]).length+' 个，可搜索缩小范围。':'。');
+    grid.innerHTML=(r.items||[]).map((p,i)=>`
+      <div class="card bot-card"><div class="bot-head">
+        <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
+        <div style="min-width:0"><h3>${esc(p.displayName||p.name||p.id)}</h3>
+        <div class="muted small">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
+        <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
+        <div class="bot-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
+        <button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button></div></div>`).join('')
+      ||'<p class="muted">'+(q?'没搜到匹配的插件，换个关键词试试。'
+        :(marketSource==='astrbot'?'AstrBot 市场暂时没有插件条目。'
+          :'市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）'))+'</p>';
+  }catch(e){note.textContent='市场加载失败：'+e.message;}
+}
+async function installMarket(link){
+  if(!link){toast('这个插件没给仓库或下载地址');return;}
+  toast('正在安装…');
+  try{const r=await api('/api/plugins/install-link',{repo:link});
+    toast('插件「'+r.name+'」已安装'+(r.note?'（'+r.note+'）':''));}
+  catch(e){toast('安装失败：'+e.message);}
+  refresh();
+}
+async function loadPips(){
+  try{const r=await api('/api/pip/list');renderPips(r.packages);}catch(e){}
+}
+function renderPips(pkgs){
+  document.getElementById('pipRows').innerHTML=pkgs.length?pkgs.map(p=>
+    `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.version)}</td><td>${p.size} MB</td>
+     <td><button class="btn danger sm" onclick="pipRemove('${esc(p.name)}')">卸载</button></td></tr>`).join('')
+    :'<tr><td colspan="4" class="muted">还没装过库</td></tr>';
+}
+async function pipInstall(){
+  const spec=document.getElementById('pipInput').value.trim();if(!spec)return;
+  toast('pip 正在安装 '+spec+'，稍等…');
+  try{const r=await api('/api/pip/install',{spec,
+      mirror:document.getElementById('pipMirror').value});
+    renderPips(r.packages);toast(spec+' 安装完成');
+  }catch(e){toast(e.message);}
+}
+function quickPip(n){document.getElementById('pipInput').value=n;pipInstall();}
+async function pipRemove(name){
+  if(!confirm('卸载库 '+name+'？依赖它的插件可能用不了。'))return;
+  const r=await api('/api/pip/uninstall',{name});
+  renderPips(r.packages);toast(r.ok?'已卸载':'没找到这个库');
+}
+
+/* ---------- 配置文件 ---------- */
+function modelOptions(selProv,selModel){
+  let html='';
+  for(const p of S.config.providers.filter(x=>x.type==='chat'))
+    for(const m of p.models||[])
+      html+=`<option value="${p.id}|${esc(m)}" ${p.id===selProv&&m===selModel?'selected':''}>${esc(m)}（${esc(p.name)}）</option>`;
+  return html||'<option value="">（先去模型提供商页配好模型）</option>';
+}
+function renderProfiles(){
+  const profiles=S.config.profiles;
+  if(!curProfile||!profiles.find(p=>p.id===curProfile))curProfile=profiles[0].id;
+  document.getElementById('profileList').innerHTML=profiles.map(p=>`
+    <button class="list-item ${p.id===curProfile?'active':''}" onclick="curProfile='${p.id}';renderProfiles()">
+      <div style="min-width:0"><div style="font-weight:600">${esc(p.name)}</div>
+      <div class="muted small">${esc(p.model||'未选模型')} · ${esc(personaName(p.personaId))}</div></div>
+      <span class="sp"></span><span class="tag gray">${S.config.bots.filter(b=>b.profileId===p.id).length} 个机器人</span>
+    </button>`).join('');
+  const p=profiles.find(x=>x.id===curProfile);
+  document.getElementById('profileEditor').innerHTML=`
+    <div class="row"><h3>${esc(p.name)}</h3><span class="sp"></span>
+      <button class="btn ghost sm" onclick="copyProfile()">复制</button>
+      <button class="btn danger sm" onclick="deleteProfile()">删除</button></div>
+    <div style="height:16px"></div>
+    <div class="grid g2">
+      <div class="field"><label>配置名称</label><input id="pr_name" value="${esc(p.name)}"></div>
+      <div class="field"><label>对话模型</label><select id="pr_model">${modelOptions(p.providerId,p.model)}</select>
+        <div class="hint">只选已配好的模型，Key 在「模型提供商」里填。</div></div>
+      <div class="field"><label>备用模型（主模型失败时自动切）</label><select id="pr_backup">
+        <option value="">不设备用</option>${modelOptions(p.backupProviderId,p.backupModel)}</select></div>
+      <div class="field"><label>人格设定</label><select id="pr_persona">
+        ${S.config.personas.map(x=>`<option value="${x.id}" ${x.id===p.personaId?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>唤醒词</label><input id="pr_wake" value="${esc(p.wakeWords||'')}">
+        <div class="hint">多个用逗号隔开；私聊不用唤醒词也能回。</div></div>
+      <div class="field"><label>管理员 ID</label><input id="pr_admin" value="${esc(p.adminIds||'')}" placeholder="如 10001, 10002"></div>
+      <div class="field"><label>上下文轮数</label><select id="pr_rounds">
+        ${[0,5,10,20,40].map(n=>`<option value="${n}" ${p.contextRounds===n?'selected':''}>${n===0?'不带上下文':n+' 轮'}</option>`).join('')}</select></div>
+      <div class="field"><label>回复风格</label><select id="pr_style">
+        ${['自然口语','简洁直接','详细完整'].map(x=>`<option ${p.style===x?'selected':''}>${x}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label>关键词回复（每行一条：关键词=回复）</label>
+      <textarea id="pr_keywords" rows="3" placeholder="在吗=在的，有什么事？">${esc((p.keywordReplies||[]).map(k=>k.k+'='+k.v).join('\n'))}</textarea></div>
+    <div class="field"><label>入群欢迎语（QQ 个人号，留空不发）</label><input id="pr_welcome" value="${esc(p.welcome||'')}"></div>
+    <div class="kv"><span>群聊只回 @ 我的消息（或带唤醒词）</span><label class="switch"><input type="checkbox" id="pr_groupAt" ${p.groupOnlyAt?'checked':''}><i></i></label></div>
+    <div class="kv"><span>启用知识库检索</span><label class="switch"><input type="checkbox" id="pr_kb" ${p.kbEnabled?'checked':''}><i></i></label></div>
+    <div class="kv"><span>启用语音回复（需配语音提供商，暂未接通）</span><label class="switch"><input type="checkbox" id="pr_voice" ${p.voiceEnabled?'checked':''}><i></i></label></div>
+    <div class="kv"><span>生图（/画图 指令，需配生图提供商）</span><label class="switch"><input type="checkbox" id="pr_image" ${p.imageEnabled?'checked':''}><i></i></label></div>
+    <div class="row" style="margin-top:18px;justify-content:flex-end;gap:10px">
+      <button class="btn ghost" onclick="chatTest()">试聊一句</button>
+      <button class="btn" onclick="saveProfile()">保存并生效</button></div>
+    <div class="chat-box" id="profileChatOut" style="margin-top:14px;display:none"></div>`;
+}
+function personaName(id){const p=S.config.personas.find(x=>x.id===id);return p?p.name:'默认助手';}
+async function saveProfile(){
+  const [prov,model]=(document.getElementById('pr_model').value||'|').split('|');
+  const [bprov,bmodel]=(document.getElementById('pr_backup').value||'|').split('|');
+  const keywords=document.getElementById('pr_keywords').value.split('\n')
+    .map(l=>l.trim()).filter(l=>l.includes('='))
+    .map(l=>({k:l.split('=')[0].trim(),v:l.split('=').slice(1).join('=').trim()}));
+  try{
+    await api('/api/profiles/save',{profile:{id:curProfile,
+      name:document.getElementById('pr_name').value.trim()||'未命名配置',
+      providerId:prov,model,backupProviderId:bprov||'',backupModel:bmodel||'',
+      personaId:document.getElementById('pr_persona').value,
+      wakeWords:document.getElementById('pr_wake').value,
+      adminIds:document.getElementById('pr_admin').value,
+      contextRounds:parseInt(document.getElementById('pr_rounds').value),
+      style:document.getElementById('pr_style').value,
+      keywordReplies:keywords,
+      welcome:document.getElementById('pr_welcome').value,
+      groupOnlyAt:document.getElementById('pr_groupAt').checked,
+      kbEnabled:document.getElementById('pr_kb').checked,
+      voiceEnabled:document.getElementById('pr_voice').checked,
+      imageEnabled:document.getElementById('pr_image').checked}});
+    toast('配置已保存，立即生效');refresh();
+  }catch(e){toast(e.message);}
+}
+async function newProfile(){
+  const r=await api('/api/profiles/save',{profile:{name:'未命名配置'}});
+  curProfile=r.id;toast('已新建配置文件');refresh();
+}
+async function copyProfile(){
+  const p=S.config.profiles.find(x=>x.id===curProfile);
+  const copy={...p,name:p.name+' 副本'};delete copy.id;
+  const r=await api('/api/profiles/save',{profile:copy});
+  curProfile=r.id;toast('已复制');refresh();
+}
+async function deleteProfile(){
+  try{await api('/api/profiles/delete',{id:curProfile});curProfile=null;toast('已删除');refresh();}
+  catch(e){toast(e.message);}
+}
+async function chatTest(){
+  const out=document.getElementById('profileChatOut');
+  out.style.display='';out.textContent='思考中…';
+  try{const r=await api('/api/chat-test',{profileId:curProfile,text:'你好，介绍一下你自己'});
+    out.textContent=r.reply;
+  }catch(e){out.textContent='试聊失败：'+e.message;}
+}
+
+/* ---------- 人格 ---------- */
+function renderPersonas(){
+  const personas=S.config.personas;
+  if(!curPersona||!personas.find(p=>p.id===curPersona))curPersona=personas[0].id;
+  document.getElementById('personaList').innerHTML=personas.map(p=>`
+    <button class="list-item ${p.id===curPersona?'active':''}" onclick="curPersona='${p.id}';renderPersonas()">
+      <div class="avatar">${esc(p.name[0]||'助')}</div>
+      <div style="min-width:0"><div style="font-weight:600">${esc(p.name)}</div>
+      <div class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px">${esc(p.prompt||'')}</div></div>
+    </button>`).join('');
+  const p=personas.find(x=>x.id===curPersona);
+  const usedBy=S.config.profiles.filter(x=>x.personaId===p.id).map(x=>x.name).join('、');
+  document.getElementById('personaEditor').innerHTML=`
+    <div class="row"><div class="avatar" style="width:46px;height:46px;font-size:18px">${esc(p.name[0]||'助')}</div>
+      <div><h3>${esc(p.name)}</h3><div class="muted small">${usedBy?'被「'+esc(usedBy)+'」使用':'还没被配置文件使用'}</div></div>
+      <span class="sp"></span>
+      <button class="btn ghost sm" onclick="exportPersona()">导出</button>
+      <button class="btn danger sm" onclick="deletePersona()">删除</button></div>
+    <div style="height:16px"></div>
+    <div class="field"><label>人格名称</label><input id="pe_name" value="${esc(p.name)}"></div>
+    <div class="field"><label>系统提示词</label><textarea id="pe_prompt" rows="6">${esc(p.prompt||'')}</textarea>
+      <div class="hint">这段话每次对话都会发给模型，决定它的身份和语气。</div></div>
+    <div class="grid g2">
+      <div class="field"><label>开场白（新会话第一句）</label><input id="pe_opening" value="${esc(p.opening||'')}"></div>
+      <div class="field"><label>温度（越低越稳，越高越活泼）</label>
+        <div class="row"><input type="range" id="pe_temp" min="0" max="100" value="${Math.round((p.temperature??0.7)*100)}"
+          style="padding:0;border:none;background:none" oninput="this.nextElementSibling.textContent=(this.value/100).toFixed(1)">
+        <b style="width:34px;text-align:right">${(p.temperature??0.7).toFixed(1)}</b></div></div>
+    </div>
+    <div class="field"><label>示例对话（可选，帮模型学语气）</label>
+      <textarea id="pe_examples" rows="3">${esc(p.examples||'')}</textarea></div>
+    <div class="row" style="justify-content:flex-end;gap:10px">
+      <button class="btn ghost" onclick="personaChatTest()">试聊一句</button>
+      <button class="btn" onclick="savePersona()">保存人格</button></div>
+    <div class="chat-box" id="personaChatOut" style="margin-top:14px;display:none"></div>`;
+}
+async function savePersona(){
+  try{
+    await api('/api/personas/save',{persona:{id:curPersona,
+      name:document.getElementById('pe_name').value.trim()||'未命名人格',
+      prompt:document.getElementById('pe_prompt').value,
+      opening:document.getElementById('pe_opening').value,
+      temperature:document.getElementById('pe_temp').value/100,
+      examples:document.getElementById('pe_examples').value}});
+    toast('人格已保存，新会话立即生效');refresh();
+  }catch(e){toast(e.message);}
+}
+async function newPersona(){
+  const r=await api('/api/personas/save',{persona:{name:'未命名人格',prompt:'',temperature:0.7}});
+  curPersona=r.id;toast('已新建人格，填好提示词保存即可');refresh();
+}
+async function deletePersona(){
+  try{await api('/api/personas/delete',{id:curPersona});curPersona=null;toast('已删除');refresh();}
+  catch(e){toast(e.message);}
+}
+function exportPersona(){
+  const p=S.config.personas.find(x=>x.id===curPersona);
+  downloadBlob(new Blob([JSON.stringify(p,null,1)],{type:'application/json'}),p.name+'.json');
+  toast('人格已导出为 .json');
+}
+async function personaChatTest(){
+  const out=document.getElementById('personaChatOut');
+  out.style.display='';out.textContent='思考中…';
+  try{const r=await api('/api/chat-test',{personaId:curPersona,text:'你好，介绍一下你自己'});
+    out.textContent=r.reply;
+  }catch(e){out.textContent='试聊失败：'+e.message;}
+}
+
+/* ---------- 知识库 ---------- */
+function renderKbs(){
+  document.getElementById('kbGrid').innerHTML=S.kbs.length?S.kbs.map((kb,i)=>`
+    <div class="card bot-card"><div class="bot-head">
+      <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg></div>
+      <div><h3>${esc(kb.name)}</h3><div class="muted small">${kb.docs.length} 篇文档 · ${kb.chunks} 个片段</div></div></div>
+      <div style="margin:12px 0">${kb.docs.map(d=>`<div class="kv"><span>${esc(d.name)}</span><b>${d.chunks} 片段</b></div>`).join('')||'<p class="muted small">还没有文档，点上传文件喂给它。</p>'}</div>
+      <div class="bot-foot">
+        <button class="btn ghost sm" onclick="kbUploadTarget='${kb.id}';document.getElementById('kbFile').click()">上传文件</button>
+        <span class="sp"></span>
+        <button class="btn danger sm" onclick="deleteKb('${kb.id}')">删除</button>
+      </div></div>`).join('')
+    :'<div class="card"><p class="muted">还没有知识库，点右上角新建，再上传文档。</p></div>';
+}
+async function newKb(){
+  const name=prompt('知识库名字','我的知识库');if(!name)return;
+  await api('/api/kb/save',{name});toast('已新建知识库');refresh();
+}
+async function deleteKb(id){
+  if(!confirm('删除这个知识库？里面的文档片段会一起删掉。'))return;
+  await api('/api/kb/delete',{id});toast('已删除');refresh();
+}
+async function uploadKbFile(input){
+  const f=input.files[0];if(!f||!kbUploadTarget)return;
+  toast('正在切分文档…');
+  try{const r=await api('/api/kb/upload',{kbId:kbUploadTarget,name:f.name,
+      dataBase64:await fileToBase64(f)});
+    toast('已加入，切成 '+r.chunks+' 个片段');
+  }catch(e){toast('上传失败：'+e.message);}
+  input.value='';refresh();
+}
+async function kbTest(){
+  const q=document.getElementById('kbQuery').value.trim();if(!q)return;
+  const box=document.getElementById('kbResult');box.innerHTML='<p class="muted small">检索中…</p>';
+  try{const r=await api('/api/kb/search',{query:q});
+    box.innerHTML=r.results.length?r.results.map(h=>
+      `<div class="card" style="margin-bottom:10px;padding:14px"><div class="row">
+       <span class="tag">${esc(h.kb)}</span><span class="tag gray">${esc(h.doc)}</span>
+       <span class="sp"></span><span class="muted small">相关度 ${h.score}</span></div>
+       <p class="small" style="margin-top:9px;line-height:1.6">${esc(h.text.slice(0,300))}</p></div>`).join('')
+      :'<p class="muted small">没捞到相关内容，换个问法或先上传文档。</p>';
+  }catch(e){box.innerHTML='<p class="small" style="color:var(--red)">'+esc(e.message)+'</p>';}
+}
+
+/* ---------- 未来任务 ---------- */
+function scheduleText(sch){
+  if(!sch)return '';
+  if(sch.type==='daily')return '每天 '+sch.time;
+  if(sch.type==='weekly')return '每周'+'一二三四五六日'[sch.weekday||0]+' '+sch.time;
+  if(sch.type==='interval')return '每 '+sch.intervalMin+' 分钟';
+  if(sch.type==='once')return sch.onceAt;
+  return sch.type;
+}
+function renderTasks(){
+  document.getElementById('tasksTag').textContent=S.tasks.filter(t=>t.enabled).length+' 个启用中';
+  document.getElementById('taskRows').innerHTML=S.tasks.length?S.tasks.map(t=>{
+    const bot=S.config.bots.find(b=>b.id===(t.action||{}).botId);
+    return `<tr><td><b>${esc(t.name)}</b><div class="muted small">${esc((t.action||{}).text||'')}</div></td>
+      <td>${esc(scheduleText(t.schedule))}</td>
+      <td>${bot?esc(bot.name):'未选机器人'}${(t.action||{}).target?' · '+esc(t.action.target):''}</td>
+      <td>${esc(t.nextRun||'—')}</td>
+      <td>${t.lastResult?esc(t.lastResult):'<span class="muted">还没跑过</span>'}</td>
+      <td><label class="switch"><input type="checkbox" ${t.enabled?'checked':''} onchange="toggleTask('${t.id}',this.checked)"><i></i></label></td>
+      <td style="white-space:nowrap"><button class="btn ghost sm" onclick="runTaskNow('${t.id}')">立即执行</button>
+      <button class="btn ghost sm" onclick='openTaskModal(${JSON.stringify(t.id)})'>编辑</button>
+      <button class="btn danger sm" onclick="deleteTask('${t.id}')">删除</button></td></tr>`;
+  }).join(''):'<tr><td colspan="7" class="muted">还没有任务，点右上角新建，或用下面一句话建。</td></tr>';
+}
+function openTaskModal(id,preset){
+  const t=id?S.tasks.find(x=>x.id===id):(preset||null);
+  const sch=(t&&t.schedule)||{type:'daily',time:'08:00'};
+  const act=(t&&t.action)||{type:'send',text:''};
+  openModal(id?'编辑任务':'新建任务',`
+    <div class="field"><label>任务名</label><input id="tf_name" value="${esc(t?t.name:'')}" placeholder="如 早安推送"></div>
+    <div class="grid g2">
+      <div class="field"><label>执行方式</label><select id="tf_type" onchange="taskTypeChange()">
+        <option value="daily" ${sch.type==='daily'?'selected':''}>每天</option>
+        <option value="weekly" ${sch.type==='weekly'?'selected':''}>每周</option>
+        <option value="interval" ${sch.type==='interval'?'selected':''}>每隔一段时间</option>
+        <option value="once" ${sch.type==='once'?'selected':''}>只执行一次</option></select></div>
+      <div class="field" id="tf_timeWrap"><label>时间</label><input id="tf_time" type="time" value="${esc(sch.time||'08:00')}"></div>
+      <div class="field" id="tf_weekWrap" style="display:none"><label>星期</label><select id="tf_weekday">
+        ${'一二三四五六日'.split('').map((w,i)=>`<option value="${i}" ${sch.weekday===i?'selected':''}>周${w}</option>`).join('')}</select></div>
+      <div class="field" id="tf_intervalWrap" style="display:none"><label>间隔（分钟）</label>
+        <input id="tf_interval" type="number" value="${sch.intervalMin||60}"></div>
+      <div class="field" id="tf_onceWrap" style="display:none"><label>日期时间</label>
+        <input id="tf_once" type="datetime-local" value="${esc((sch.onceAt||'').replace(' ','T'))}"></div>
+    </div>
+    <div class="grid g2">
+      <div class="field"><label>用哪个机器人发</label><select id="tf_bot">
+        ${S.config.bots.map(b=>`<option value="${b.id}" ${act.botId===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>发到哪里（群号/用户ID/频道ID）</label><input id="tf_target" value="${esc(act.target||'')}">
+        <div class="hint">QQ 群填群号，私聊填 QQ 号；Discord/Telegram 填频道或会话 ID。</div></div>
+    </div>
+    <div class="kv"><span>发到群聊（QQ 个人号区分群/私聊）</span>
+      <label class="switch"><input type="checkbox" id="tf_group" ${act.group?'checked':''}><i></i></label></div>
+    <div class="field" style="margin-top:14px"><label>内容</label>
+      <select id="tf_actionType" style="margin-bottom:8px">
+        <option value="send" ${act.type==='send'?'selected':''}>直接发这段文字</option>
+        <option value="ai" ${act.type==='ai'?'selected':''}>让模型生成（下面填提示词）</option></select>
+      <textarea id="tf_text" rows="3" placeholder="如：早上好，今天也要加油">${esc(act.text||'')}</textarea></div>`,
+    `<button class="btn ghost" onclick="closeModal()">取消</button>
+     <button class="btn" onclick="saveTask('${id||''}')">保存任务</button>`);
+  taskTypeChange();
+}
+function taskTypeChange(){
+  const type=document.getElementById('tf_type').value;
+  document.getElementById('tf_timeWrap').style.display=(type==='daily'||type==='weekly')?'':'none';
+  document.getElementById('tf_weekWrap').style.display=type==='weekly'?'':'none';
+  document.getElementById('tf_intervalWrap').style.display=type==='interval'?'':'none';
+  document.getElementById('tf_onceWrap').style.display=type==='once'?'':'none';
+}
+async function saveTask(id){
+  const type=document.getElementById('tf_type').value;
+  const schedule={type,time:document.getElementById('tf_time').value||'08:00',
+    weekday:parseInt(document.getElementById('tf_weekday').value),
+    intervalMin:parseInt(document.getElementById('tf_interval').value||'60'),
+    onceAt:(document.getElementById('tf_once').value||'').replace('T',' ')};
+  try{
+    await api('/api/tasks/save',{task:{id:id||undefined,
+      name:document.getElementById('tf_name').value.trim()||'未命名任务',
+      enabled:true,schedule,
+      action:{type:document.getElementById('tf_actionType').value,
+        botId:document.getElementById('tf_bot').value,
+        target:document.getElementById('tf_target').value.trim(),
+        group:document.getElementById('tf_group').checked,
+        text:document.getElementById('tf_text').value}}});
+    closeModal();toast('任务已保存');refresh();
+  }catch(e){toast(e.message);}
+}
+async function toggleTask(id,on){
+  const t=S.tasks.find(x=>x.id===id);
+  await api('/api/tasks/save',{task:{...t,enabled:on}});
+  toast(on?'任务已启用':'任务已停用');refresh();
+}
+async function deleteTask(id){
+  if(!confirm('删除这个任务？'))return;
+  await api('/api/tasks/delete',{id});toast('已删除');refresh();
+}
+async function runTaskNow(id){
+  toast('正在执行…');
+  try{const r=await api('/api/tasks/run-now',{id});toast('执行结果：'+r.result);}
+  catch(e){toast(e.message);}
+  refresh();
+}
+async function parseTaskSay(){
+  const text=document.getElementById('taskSay').value.trim();if(!text)return;
+  try{const r=await api('/api/tasks/parse',{text});
+    openTaskModal(null,r.task);
+    toast('已解析，请确认机器人和发送目标');
+  }catch(e){toast(e.message);}
+}
+
+/* ---------- 数据与日志 ---------- */
+function renderData(){
+  const st=S.stats;
+  document.getElementById('dataStats').innerHTML=
+    statCard('累计消息',st.totalMessages,'今日 '+st.todayMessages+' 条')+
+    statCard('累计模型调用',st.aiCalls,'成功率 '+st.aiOkRate+'%')+
+    statCard('数据目录',fmtGB(st.dataSizeGB)+'<small> GB</small>','含知识库与插件')+
+    statCard('日志文件',fmtGB(st.logSizeGB)+'<small> GB</small>','日志自动轮转');
+  document.getElementById('usageDesc').textContent=
+    '累计模型用量约 '+st.tokens.toLocaleString()+' tokens（各提供商价格不同，这里只统计量）。';
+}
+async function loadLogs(){
+  const q=document.getElementById('logSearch').value;
+  const level=document.getElementById('logLevel').value;
+  try{
+    const r=await api('/api/logs?q='+encodeURIComponent(q)+'&level='+level);
+    const box=document.getElementById('logbox');
+    const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<60;
+    box.innerHTML=r.logs.map(l=>{
+      const cls=l.level==='ERROR'?'err':l.level==='WARN'?'warn':'';
+      return `<div><span class="tm">[${esc(l.time)}]</span> <span class="${cls}">[${l.level}] ${esc(l.text)}</span></div>`;
+    }).join('')||'<div class="tm">没有符合条件的日志</div>';
+    if(atBottom)box.scrollTop=box.scrollHeight;
+  }catch(e){}
+}
+function downloadBlob(blob,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+async function downloadRaw(path,fallbackName){
+  const r=await fetch(path,{headers:{'X-Skybot':'1'}});
+  if(!r.ok){toast('下载失败');return;}
+  const disp=r.headers.get('Content-Disposition')||'';
+  const m=disp.match(/filename\*=UTF-8''([^;]+)/);
+  downloadBlob(await r.blob(),m?decodeURIComponent(m[1]):fallbackName);
+}
+function exportLogs(){downloadRaw('/api/logs/export','skybot-log.txt');toast('日志已导出');}
+function downloadBackup(){downloadRaw('/api/backup','skybot-backup.zip');toast('备份已生成（里面含密钥，自己保管好）');}
+async function restoreBackup(input){
+  const f=input.files[0];if(!f)return;
+  if(!confirm('从备份恢复会覆盖现在的配置，确定？')){input.value='';return;}
+  try{await api('/api/restore',{dataBase64:await fileToBase64(f)});
+    toast('备份已恢复');refresh();
+  }catch(e){toast('恢复失败：'+e.message);}
+  input.value='';
+}
+/* ---------- AstrBot 配置导入导出 ---------- */
+let astrbotImportText='';
+function exportAstrbot(){
+  const withSecrets=document.getElementById('astrbotSecrets').checked;
+  if(withSecrets&&!confirm('导出的文件将包含明文 API Key 和机器人 Token，谁拿到谁就能用。确定要包含密钥导出吗？'))return;
+  downloadRaw('/api/astrbot/export?secrets='+(withSecrets?'1':'0'),'skybot-astrbot-config.json');
+  toast(withSecrets?'已导出（含密钥，自己保管好）':'已导出（密钥已脱敏）');
+}
+async function previewAstrbotImport(input){
+  const f=input.files[0];input.value='';if(!f)return;
+  try{
+    astrbotImportText=await f.text();
+    const r=await api('/api/astrbot/import-preview',{text:astrbotImportText});
+    const p=r.preview,c=p.counts;
+    const list=(title,arr)=>arr.length?`<div class="kv"><span>${title} ${arr.length} 项</span><span style="text-align:right">${arr.map(esc).join('、')}</span></div>`:'';
+    openModal('导入预览：'+f.name,
+      `<p class="muted small" style="margin-bottom:12px">将导入提供商 ${c.providers} 个、人格 ${c.personas} 个、配置文件 ${c.profiles} 个、机器人 ${c.bots} 个。同名自动改名，不覆盖现有配置。</p>`
+      +list('模型提供商',p.providers)+list('人格',p.personas)
+      +list('配置文件',p.profiles)+list('机器人（先禁用）',p.bots)
+      +(p.renames.length?`<p class="small" style="margin-top:10px">改名：${p.renames.map(esc).join('；')}</p>`:'')
+      +(p.warnings.length?`<p class="small" style="margin-top:10px;color:var(--red)">${p.warnings.map(esc).join('<br>')}</p>`:'')
+      +(p.secretsPresent?'<p class="small" style="margin-top:10px">文件里带密钥，将一并导入到本机配置。</p>':''),
+      '<button class="btn ghost" onclick="closeModal()">取消</button>'
+      +'<button class="btn" onclick="doAstrbotImport()">确认导入</button>');
+  }catch(e){toast('导入预览失败：'+e.message);}
+}
+async function doAstrbotImport(){
+  try{
+    const r=await api('/api/astrbot/import',{text:astrbotImportText});
+    const c=r.summary.counts;
+    closeModal();astrbotImportText='';
+    toast(`导入完成：提供商 ${c.providers}、人格 ${c.personas}、配置文件 ${c.profiles}、机器人 ${c.bots}（机器人先禁用）`);
+    refresh();
+  }catch(e){toast('导入失败：'+e.message);}
+}
+async function cleanup(){
+  const r=await api('/api/cleanup',{});
+  toast('已清理 '+fmtGB(r.freedGB)+' GB 缓存');refresh();
+}
+
+/* ---------- 设置 ---------- */
+const ACCENTS=[['浅蓝','#2f8cff'],['青绿','#17b8a6'],['紫','#7c6cf0'],['粉','#f06ba8'],['橙','#f5a623']];
+function renderSettings(){
+  const s=S.config.settings,st=S.stats;
+  if(document.activeElement.id.startsWith('set'))return; // 正在输入别覆盖
+  document.getElementById('darkSwitch').checked=document.documentElement.dataset.theme==='dark';
+  document.getElementById('fontSizeSel').value=s.fontSize||'standard';
+  document.getElementById('setPort').value=s.port;
+  document.getElementById('setLan').value=s.lan?'1':'0';
+  document.getElementById('setProxy').value=s.proxy||'';
+  document.getElementById('setMarketUrl').value=s.marketUrl||'';
+  document.getElementById('setAutostart').checked=!!s.autostart;
+  document.getElementById('setOpenBrowser').checked=s.openBrowser!==false;
+  document.getElementById('setAutoUpdate').checked=s.autoCheckUpdate!==false;
+  document.getElementById('adminPwHint').textContent=s.hasAdminPassword
+    ?'已设管理员密码，填新密码可更换。':'还没设密码；开局域网前请先设密码。';
+  document.getElementById('accentRow').innerHTML=ACCENTS.map(([name,color])=>
+    `<button title="${name}" onclick="setAccent('${color}')" style="width:24px;height:24px;border-radius:50%;background:${color};border:2px solid #fff;${s.accent===color?'box-shadow:0 0 0 2px '+color:''}"></button>`).join('');
+  document.getElementById('envInfo').innerHTML=`
+    <div class="kv"><span>SkyBOT 版本</span><b>Linux / Termux 版 v${S.version}</b></div>
+    <div class="kv"><span>Python 环境</span><b>系统 ${st.pythonVersion} · 已就绪</b></div>
+    <div class="kv"><span>内存</span><b>已用 ${fmtGB(st.memoryUsedGB)} / ${fmtGB(st.memoryTotalGB)} GB（可用 ${fmtGB(st.memoryFreeGB)} GB）</b></div>
+    <div class="kv"><span>存储</span><b>已用 ${fmtGB(st.diskUsedGB)} / ${fmtGB(st.diskTotalGB)} GB（剩余 ${fmtGB(st.diskFreeGB)} GB）</b></div>
+    <div class="kv"><span>数据目录大小</span><b>${fmtGB(st.dataSizeGB)} GB</b></div>
+    <div class="kv"><span>日志文件大小</span><b>${fmtGB(st.logSizeGB)} GB</b></div>
+    <div class="kv"><span>数据目录</span><code class="inline" style="word-break:break-all">${esc(st.dataDir)}</code></div>
+    <div class="kv"><span>插件目录</span><code class="inline">skybot-data/plugins</code></div>
+    <div class="kv"><span>pip 库目录</span><code class="inline">skybot-data/pylibs</code></div>`;
+}
+function setAccent(color){S.config.settings.accent=color;applyAccent(color);saveSettings(true);renderSettings();}
+async function saveSettings(silent){
+  const s=S.config.settings;
+  const payload={theme:s.theme,accent:s.accent,
+    fontSize:document.getElementById('fontSizeSel').value,
+    port:parseInt(document.getElementById('setPort').value||'7493'),
+    lan:document.getElementById('setLan').value==='1',
+    proxy:document.getElementById('setProxy').value.trim(),
+    marketUrl:document.getElementById('setMarketUrl').value.trim(),
+    autostart:document.getElementById('setAutostart').checked,
+    openBrowser:document.getElementById('setOpenBrowser').checked,
+    autoCheckUpdate:document.getElementById('setAutoUpdate').checked};
+  const pw=document.getElementById('setAdminPw').value;
+  if(pw)payload.adminPassword=pw;
+  if(payload.lan&&!s.hasAdminPassword&&!pw){
+    toast('开局域网访问前请先设管理员密码');return;
+  }
+  try{const r=await api('/api/settings/save',{settings:payload});
+    document.getElementById('setAdminPw').value='';
+    if(!silent)toast('设置已保存。'+(r.note||''));
+    refresh();
+  }catch(e){toast(e.message);}
+}
+async function selfCheck(){
+  const out=document.getElementById('selfCheckOut');
+  out.innerHTML='<p class="muted small">自检中…</p>';
+  try{const r=await api('/api/settings/selfcheck');
+    out.innerHTML=r.checks.map(c=>
+      `<div class="kv"><span>${esc(c.name)}</span><b style="color:${c.ok?'var(--green)':'var(--red)'}">${c.ok?'正常':'异常'}</b></div>`).join('');
+  }catch(e){out.innerHTML='<p class="small" style="color:var(--red)">'+esc(e.message)+'</p>';}
+}
+let updatePollTimer=null;
+async function checkUpdate(){
+  const desc=document.getElementById('updateDesc');
+  const btn=document.getElementById('downloadUpdateBtn');
+  desc.textContent='正在检查…';btn.style.display='none';
+  try{const r=await api('/api/settings/check-update');
+    if(!r.hasUpdate){desc.textContent='当前已是最新版本（v'+r.current+'）。';return;}
+    if(r.asset){
+      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+'（'+r.asset.sizeMB+' MB）。点下面按钮直接在应用内下载，不用跳浏览器。';
+      btn.style.display='';
+    }else{
+      desc.textContent='有新版本 '+r.latest+'，但发布页里还没有 Linux 包（skybot-linux-*.tar.gz），等发布后再来下载。';
+    }
+  }catch(e){desc.textContent=e.message;}
+}
+async function downloadUpdate(){
+  const btn=document.getElementById('downloadUpdateBtn');
+  btn.disabled=true;
+  try{await api('/api/settings/download-update',{});}
+  catch(e){document.getElementById('updateDesc').textContent=e.message;btn.disabled=false;return;}
+  document.getElementById('updateProgress').style.display='';
+  clearInterval(updatePollTimer);
+  updatePollTimer=setInterval(pollUpdateStatus,500);
+  pollUpdateStatus();
+}
+async function pollUpdateStatus(){
+  let u;
+  try{u=(await api('/api/settings/update-status')).update;}catch(e){return;}
+  const bar=document.getElementById('updateBar');
+  const txt=document.getElementById('updateProgressText');
+  document.getElementById('updateProgress').style.display='';
+  bar.style.width=(u.percent||0)+'%';
+  const mb=n=>(n/1024/1024).toFixed(2);
+  if(u.status==='downloading'){
+    txt.textContent='正在下载 '+u.file+'：'+mb(u.downloaded)+' / '+mb(u.total)+' MB（'+(u.percent||0)+'% · '+u.speedMBps+' MB/s）';
+  }else if(u.status==='done'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.innerHTML=esc(u.message)+'<br>文件在：<code class="inline" style="word-break:break-all">'+esc(u.path)+'</code>'
+      +'<br>终端里执行：<code class="inline" style="word-break:break-all">tar -xzf "'+esc(u.path)+'" -C ~/skybot --strip-components=1</code>，然后重启 SkyBOT（先 Ctrl+C 停掉，再运行 skybot）。';
+    toast('更新包下载完成');
+  }else if(u.status==='error'){
+    clearInterval(updatePollTimer);
+    document.getElementById('downloadUpdateBtn').disabled=false;
+    txt.textContent=u.message||'下载失败，请重试。';
+  }
+}
+async function openDataFolder(){
+  try{const r=await api('/api/settings/open-folder',{});
+    toast(r.opened?'已打开数据文件夹':(r.note||('数据目录：'+r.path)));
+  }catch(e){toast(e.message);}
+}
+async function resetAll(){
+  if(!confirm('重置会清空全部配置与数据（会先自动备份）。确定重置？'))return;
+  if(!confirm('再确认一次：机器人、提供商、人格、知识库都会恢复默认。'))return;
+  await api('/api/reset',{});toast('已重置');refresh();
+}
+async function quitApp(){
+  if(!confirm('退出 SkyBOT 并停止全部机器人？'))return;
+  try{await api('/api/quit',{});}catch(e){}
+  document.body.innerHTML='<div style="display:grid;place-items:center;height:100vh;font-family:sans-serif"><div style="text-align:center"><h2>SkyBOT 已退出</h2><p style="color:#6b87a3">可以关闭这个窗口了。终端里重新运行 skybot 即可再启动。</p></div></div>';
+}
+
+/* ---------- 启动 ---------- */
+(async function init(){
+  await refresh();
+  if(S&&S.config.settings.theme)setTheme(S.config.settings.theme,false);
+  if(S&&S.config.settings.pipMirror)
+    document.getElementById('pipMirror').value=S.config.settings.pipMirror;
+  setInterval(async()=>{
+    const active=document.querySelector('.page.show');
+    await refresh();
+    if(active&&active.id==='page-data')loadLogs();
+  },5000);
+})();
+
+</script>
+</body>
+</html>
