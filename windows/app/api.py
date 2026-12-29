@@ -1,0 +1,768 @@
+# -*- coding: utf-8 -*-
+"""SkyBOT 本机控制台 HTTP 接口。仅本机默认；局域网模式要管理员密码。"""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import sys
+import threading
+import time
+import urllib.parse
+import zipfile
+from datetime import datetime
+
+import astrbot_io
+import platforms
+from main import VERSION, PLATFORM_META, uid
+
+try:
+    import qrcodegen
+except Exception:
+    qrcodegen = None
+
+
+def qr_svg(content):
+    if not qrcodegen or not content:
+        return ""
+    qr = qrcodegen.QrCode.encode_text(content, qrcodegen.QrCode.Ecc.MEDIUM)
+    size = qr.get_size()
+    border = 2
+    dim = size + border * 2
+    parts = []
+    for y in range(size):
+        for x in range(size):
+            if qr.get_module(x, y):
+                parts.append("M%d,%dh1v1h-1z" % (x + border, y + border))
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" '
+            'width="220" height="220"><rect width="100%%" height="100%%" fill="#fff"/>'
+            '<path d="%s" fill="#000"/></svg>' % (dim, dim, "".join(parts)))
+
+
+def extract_text(name, data):
+    ext = os.path.splitext(name)[1].lower()
+    if ext in (".txt", ".md", ".csv", ".json", ".log", ".text"):
+        return data.decode("utf-8", "replace")
+    if ext == ".docx":
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        xml = re.sub(r"</w:p>", "\n", xml)
+        return re.sub(r"<[^>]+>", "", xml)
+    raise IOError("暂时只支持 txt / md / csv / json / docx，PDF 请先转成文本再上传")
+
+
+def chunk_text(text, size=600, overlap=80):
+    text = re.sub(r"\n{3,}", "\n\n", text.strip())
+    chunks, i = [], 0
+    while i < len(text):
+        chunks.append(text[i:i + size])
+        i += size - overlap
+    return [c for c in chunks if c.strip()]
+
+
+class Api:
+    def __init__(self, core, ui_html):
+        self.core = core
+        self.ui_html = ui_html
+
+    # ---------- 鉴权 ----------
+    def need_login(self, handler):
+        s = self.core.config["settings"]
+        if not s.get("lan") or not s.get("adminPassHash"):
+            return False
+        ip = handler.client_address[0]
+        if ip in ("127.0.0.1", "::1"):
+            return False
+        cookie = handler.headers.get("Cookie", "")
+        m = re.search(r"skybot_session=([A-Za-z0-9_-]+)", cookie)
+        return not (m and m.group(1) in self.core.sessions)
+
+    def login(self, password):
+        s = self.core.config["settings"]
+        h = hashlib.sha256((s.get("adminSalt", "") + password).encode()).hexdigest()
+        if s.get("adminPassHash") and secrets.compare_digest(h, s["adminPassHash"]):
+            token = secrets.token_urlsafe(24)
+            self.core.sessions.add(token)
+            return token
+        return None
+
+    # ---------- 路由 ----------
+    def handle(self, handler, method, path, query, body):
+        core = self.core
+        if path == "/api/ping":
+            return 200, {"app": "skybot", "version": VERSION}
+        if path == "/api/login" and method == "POST":
+            token = self.login(body.get("password", ""))
+            if token:
+                return 200, {"ok": True}, {"Set-Cookie":
+                                           "skybot_session=%s; Path=/; HttpOnly" % token}
+            return 401, {"error": "密码不对"}
+        if self.need_login(handler):
+            return 401, {"error": "需要管理员密码登录", "needLogin": True}
+        if method == "POST" and handler.headers.get("X-Skybot") != "1":
+            return 403, {"error": "请求来源不对"}
+
+        cfg = core.config
+        try:
+            if path == "/api/state":
+                return 200, core.public_state()
+            if path == "/api/run" and method == "POST":
+                if body.get("running"):
+                    core.start_all()
+                else:
+                    core.stop_all()
+                return 200, {"ok": True, "running": core.running}
+            if path == "/api/quit" and method == "POST":
+                core.stop_all()
+                core.log("用户从控制台退出 SkyBOT")
+                threading.Timer(0.5, lambda: os._exit(0)).start()
+                return 200, {"ok": True}
+            if path == "/api/logs":
+                level = query.get("level", [""])[0]
+                q = query.get("q", [""])[0].lower()
+                rows = [l for l in core.logs
+                        if (not level or l["level"] == level)
+                        and (not q or q in l["text"].lower())]
+                return 200, {"logs": rows[-400:]}
+            if path == "/api/logs/export":
+                text = ""
+                if os.path.exists(core.log_path):
+                    with open(core.log_path, encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                return 200, ("__raw__", text.encode(), "text/plain; charset=utf-8",
+                             "skybot-log.txt")
+            if path == "/api/qr":
+                return 200, {"svg": qr_svg(query.get("content", [""])[0])}
+
+            # ---------- 机器人 ----------
+            if path == "/api/bots/save" and method == "POST":
+                bot = body.get("bot") or {}
+                existing = core.find_bot(bot.get("id", ""))
+                if existing:
+                    old_cfg = existing.get("cfg", {})
+                    for k, v in (bot.get("cfg") or {}).items():
+                        if k.startswith("has_"):
+                            continue
+                        if k in ("token", "appSecret", "onebotToken") and v == "" \
+                                and old_cfg.get(k):
+                            continue  # 空 = 不改密钥
+                        old_cfg[k] = v
+                    existing["cfg"] = old_cfg
+                    existing["name"] = bot.get("name") or existing["name"]
+                    existing["enabled"] = bool(bot.get("enabled"))
+                    existing["profileId"] = bot.get("profileId") or existing["profileId"]
+                    target = existing
+                else:
+                    plat = bot.get("platform")
+                    if plat not in PLATFORM_META:
+                        return 400, {"error": "平台不对"}
+                    target = {"id": uid("bot_"), "platform": plat,
+                              "name": bot.get("name") or PLATFORM_META[plat][0],
+                              "enabled": bool(bot.get("enabled", True)),
+                              "profileId": bot.get("profileId") or "profile_default",
+                              "cfg": {k: v for k, v in (bot.get("cfg") or {}).items()
+                                      if not k.startswith("has_")},
+                              "wx": {}}
+                    if plat == "qq" and not target["cfg"].get("onebotPort"):
+                        used = [int(b["cfg"].get("onebotPort") or 0)
+                                for b in cfg["bots"] if b["platform"] == "qq"]
+                        target["cfg"]["onebotPort"] = max([7473] + used) + 1
+                        target["cfg"].setdefault("onebotReverse", True)
+                    cfg["bots"].append(target)
+                core.save_config()
+                core.restart_bot(target["id"])
+                core.log("机器人配置已保存：%s" % target["name"])
+                return 200, {"ok": True, "id": target["id"]}
+            if path == "/api/bots/delete" and method == "POST":
+                bot = core.find_bot(body.get("id", ""))
+                if not bot:
+                    return 404, {"error": "机器人不存在"}
+                rt = core.runtimes.pop(bot["id"], None)
+                if rt:
+                    rt.stop()
+                cfg["bots"] = [b for b in cfg["bots"] if b["id"] != bot["id"]]
+                core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/bots/wechat-connect" and method == "POST":
+                bot = core.find_bot(body.get("id", ""))
+                if not bot or bot["platform"] != "wechat":
+                    return 404, {"error": "微信机器人不存在"}
+                if not core.running:
+                    core.start_all()
+                bot["enabled"] = True
+                core.save_config()
+                rt = core.runtimes.get(bot["id"])
+                if not rt or not isinstance(rt, platforms.WeixinBot):
+                    rt = core._start_bot(bot)
+                rt.connect_qr()
+                return 200, {"ok": True}
+            if path == "/api/bots/wechat-verify" and method == "POST":
+                rt = core.runtimes.get(body.get("id", ""))
+                if rt and hasattr(rt, "submit_verify"):
+                    rt.submit_verify(body.get("code", ""))
+                    return 200, {"ok": True}
+                return 400, {"error": "微信连接流程没在跑"}
+            if path == "/api/bots/wechat-disconnect" and method == "POST":
+                bot = core.find_bot(body.get("id", ""))
+                rt = core.runtimes.get(body.get("id", ""))
+                if rt and hasattr(rt, "disconnect"):
+                    rt.disconnect()
+                elif bot:
+                    bot["wx"] = {}
+                    core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/bots/send-test" and method == "POST":
+                rt = core.runtimes.get(body.get("id", ""))
+                if not rt or not rt.connected:
+                    return 400, {"error": "机器人没在线"}
+                ok = rt.send_text(body.get("target", ""), body.get("text", "SkyBOT 测试消息"),
+                                  {"group": bool(body.get("group"))})
+                return 200, {"ok": ok}
+
+            # ---------- 提供商 ----------
+            if path == "/api/providers/save" and method == "POST":
+                prov = body.get("provider") or {}
+                existing = core.provider_by_id(prov.get("id", ""))
+                models = prov.get("models") or []
+                if isinstance(models, str):
+                    models = [m.strip() for m in re.split(r"[,，\n]", models) if m.strip()]
+                if existing:
+                    existing.update({"name": prov.get("name") or existing["name"],
+                                     "type": prov.get("type") or existing["type"],
+                                     "baseUrl": prov.get("baseUrl", ""),
+                                     "models": models,
+                                     "enabled": bool(prov.get("enabled", True))})
+                    if prov.get("apiKey"):
+                        existing["apiKey"] = prov["apiKey"]
+                    target = existing
+                else:
+                    target = {"id": uid("prov_"), "name": prov.get("name") or "未命名提供商",
+                              "type": prov.get("type") or "chat",
+                              "baseUrl": prov.get("baseUrl", ""),
+                              "apiKey": prov.get("apiKey", ""), "models": models,
+                              "enabled": bool(prov.get("enabled", True))}
+                    cfg["providers"].append(target)
+                core.save_config()
+                return 200, {"ok": True, "id": target["id"]}
+            if path == "/api/providers/delete" and method == "POST":
+                cfg["providers"] = [p for p in cfg["providers"]
+                                    if p["id"] != body.get("id")]
+                core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/providers/models" and method == "POST":
+                prov = core.provider_by_id(body.get("id", ""))
+                if not prov:
+                    # 用表单里还没保存的地址/Key 试
+                    prov = {"baseUrl": body.get("baseUrl", ""),
+                            "apiKey": body.get("apiKey", "")}
+                models = core.fetch_models(prov)
+                if body.get("id") and core.provider_by_id(body["id"]):
+                    core.provider_by_id(body["id"])["models"] = models
+                    core.save_config()
+                return 200, {"models": models}
+            if path == "/api/providers/test" and method == "POST":
+                prov = core.provider_by_id(body.get("id", ""))
+                if not prov:
+                    return 404, {"error": "提供商不存在"}
+                model = body.get("model") or (prov["models"][0] if prov["models"] else "")
+                t0 = time.time()
+                text = core.ai_chat(prov, model,
+                                    [{"role": "user", "content": "只回复两个字：在的"}])
+                return 200, {"ok": True, "reply": text,
+                             "seconds": round(time.time() - t0, 2)}
+
+            # ---------- 配置文件 / 人格 ----------
+            if path == "/api/profiles/save" and method == "POST":
+                prof = body.get("profile") or {}
+                existing = next((p for p in cfg["profiles"] if p["id"] == prof.get("id")), None)
+                if existing:
+                    existing.update({k: v for k, v in prof.items() if k != "id"})
+                    target = existing
+                else:
+                    target = dict(cfg["profiles"][0]) if cfg["profiles"] else {}
+                    target.update(prof)
+                    target["id"] = uid("profile_")
+                    target.setdefault("name", "未命名配置")
+                    cfg["profiles"].append(target)
+                core.save_config()
+                return 200, {"ok": True, "id": target["id"]}
+            if path == "/api/profiles/delete" and method == "POST":
+                if len(cfg["profiles"]) <= 1:
+                    return 400, {"error": "至少保留一个配置文件"}
+                cfg["profiles"] = [p for p in cfg["profiles"] if p["id"] != body.get("id")]
+                core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/personas/save" and method == "POST":
+                per = body.get("persona") or {}
+                existing = next((p for p in cfg["personas"] if p["id"] == per.get("id")), None)
+                if existing:
+                    existing.update({k: v for k, v in per.items() if k != "id"})
+                    target = existing
+                else:
+                    target = {"id": uid("persona_"), "name": per.get("name") or "未命名人格",
+                              "prompt": per.get("prompt", ""), "opening": per.get("opening", ""),
+                              "temperature": per.get("temperature", 0.7),
+                              "examples": per.get("examples", "")}
+                    cfg["personas"].append(target)
+                core.save_config()
+                return 200, {"ok": True, "id": target["id"]}
+            if path == "/api/personas/delete" and method == "POST":
+                if len(cfg["personas"]) <= 1:
+                    return 400, {"error": "至少保留一个人格"}
+                cfg["personas"] = [p for p in cfg["personas"] if p["id"] != body.get("id")]
+                core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/chat-test" and method == "POST":
+                prof = next((p for p in cfg["profiles"]
+                             if p["id"] == body.get("profileId")), cfg["profiles"][0])
+                persona = core.persona_by_id(body.get("personaId") or prof.get("personaId")) or {}
+                prov = core.provider_by_id(prof.get("providerId"))
+                if not prov:
+                    return 400, {"error": "还没配好模型提供商"}
+                messages = []
+                if persona.get("prompt"):
+                    messages.append({"role": "system", "content": persona["prompt"]})
+                messages.append({"role": "user", "content": body.get("text", "你好")})
+                text = core.ai_chat(prov, prof.get("model"), messages,
+                                    float(persona.get("temperature", 0.7)))
+                return 200, {"reply": text}
+            if path == "/api/simulate" and method == "POST":
+                # 本机模拟一条消息走完整管线（试聊/自检用，不发到任何平台）
+                bot = core.find_bot(body.get("botId", "")) or (cfg["bots"][0] if cfg["bots"] else None)
+                if not bot:
+                    return 400, {"error": "没有机器人"}
+                rt = core.runtimes.get(bot["id"]) or platforms.BOT_CLASSES[bot["platform"]](core, bot)
+                collector = []
+                replies = core._handle(rt, {
+                    "platform": bot["platform"], "group": bool(body.get("group")),
+                    "chat_id": "simulate", "user_id": "simulate", "msg_id": "",
+                    "text": body.get("text", ""), "mentioned": True,
+                    "kind": "text", "extra": {}}, reply_collector=collector)
+                return 200, {"replies": replies}
+
+            # ---------- 知识库 ----------
+            if path == "/api/kb/save" and method == "POST":
+                kb = next((k for k in core.kbs if k["id"] == body.get("id")), None)
+                if kb:
+                    kb["name"] = body.get("name") or kb["name"]
+                else:
+                    kb = {"id": uid("kb_"), "name": body.get("name") or "未命名知识库",
+                          "docs": []}
+                    core.kbs.append(kb)
+                core.save_kbs()
+                return 200, {"ok": True, "id": kb["id"]}
+            if path == "/api/kb/delete" and method == "POST":
+                core.kbs = [k for k in core.kbs if k["id"] != body.get("id")]
+                core.save_kbs()
+                return 200, {"ok": True}
+            if path == "/api/kb/upload" and method == "POST":
+                kb = next((k for k in core.kbs if k["id"] == body.get("kbId")), None)
+                if not kb:
+                    return 404, {"error": "知识库不存在"}
+                data = base64.b64decode(body.get("dataBase64", ""))
+                text = extract_text(body.get("name", "doc.txt"), data)
+                chunks = [{"text": c} for c in chunk_text(text)]
+                embed_prov = next((p for p in cfg["providers"]
+                                   if p.get("type") == "embed" and p.get("enabled")
+                                   and p.get("models")), None)
+                if embed_prov and chunks:
+                    try:
+                        vecs = []
+                        for i in range(0, len(chunks), 32):
+                            vecs += core.embed_texts(
+                                embed_prov, embed_prov["models"][0],
+                                [c["text"] for c in chunks[i:i + 32]])
+                        for c, v in zip(chunks, vecs):
+                            c["vec"] = v
+                    except Exception as e:
+                        core.log("知识库向量化失败，先用关键词检索：" + platforms.cut(e), "WARN")
+                kb["docs"] = [d for d in kb["docs"] if d["name"] != body.get("name")]
+                kb["docs"].append({"name": body.get("name", "doc"), "chunks": chunks})
+                core.save_kbs()
+                core.log("知识库「%s」已加入文档 %s（%d 个片段）"
+                         % (kb["name"], body.get("name"), len(chunks)))
+                return 200, {"ok": True, "chunks": len(chunks)}
+            if path == "/api/kb/search" and method == "POST":
+                return 200, {"results": core.kb_search(body.get("query", ""), 5)}
+
+            # ---------- 未来任务 ----------
+            if path == "/api/tasks/save" and method == "POST":
+                task = body.get("task") or {}
+                existing = next((t for t in cfg["tasks"] if t["id"] == task.get("id")), None)
+                if existing:
+                    existing.update({k: v for k, v in task.items()
+                                     if k not in ("id", "nextRun")})
+                    target = existing
+                else:
+                    target = dict(task)
+                    target["id"] = uid("task_")
+                    target.setdefault("enabled", True)
+                    cfg["tasks"].append(target)
+                target.pop("nextRun", None)
+                nxt = core.task_next_run(target)
+                target["nextRunTs"] = nxt.timestamp() if nxt else None
+                core.save_config()
+                return 200, {"ok": True, "id": target["id"]}
+            if path == "/api/tasks/delete" and method == "POST":
+                cfg["tasks"] = [t for t in cfg["tasks"] if t["id"] != body.get("id")]
+                core.save_config()
+                return 200, {"ok": True}
+            if path == "/api/tasks/parse" and method == "POST":
+                return 200, {"task": parse_task_text(body.get("text", ""))}
+            if path == "/api/tasks/run-now" and method == "POST":
+                task = next((t for t in cfg["tasks"] if t["id"] == body.get("id")), None)
+                if not task:
+                    return 404, {"error": "任务不存在"}
+                core._run_task(task)
+                core.save_config()
+                return 200, {"ok": True, "result": task.get("lastResult")}
+
+            # ---------- 插件 ----------
+            if path == "/api/plugins/toggle" and method == "POST":
+                entry = cfg["plugins"].setdefault(body.get("id"),
+                                                   {"enabled": True, "config": {}})
+                entry["enabled"] = bool(body.get("enabled"))
+                core.save_config()
+                core.load_plugins()
+                return 200, {"ok": True}
+            if path == "/api/plugins/delete" and method == "POST":
+                meta = core.plugin_meta.get(body.get("id"))
+                if not meta:
+                    return 404, {"error": "插件不存在"}
+                shutil.rmtree(meta["_dir"], ignore_errors=True)
+                cfg["plugins"].pop(body.get("id"), None)
+                core.save_config()
+                core.load_plugins()
+                return 200, {"ok": True}
+            if path == "/api/plugins/install-zip" and method == "POST":
+                data = base64.b64decode(body.get("dataBase64", ""))
+                return 200, self._install_plugin_zip(data)
+            if path == "/api/plugins/install-github" and method == "POST":
+                return 200, self._install_plugin_github(body.get("repo", ""))
+            if path == "/api/plugins/market":
+                url = (cfg["settings"].get("marketUrl") or "").strip()
+                if not url:
+                    return 200, {"items": [], "note": "还没填插件市场 index.json 地址"
+                                                      "（系统设置里填），也可以从文件/GitHub 安装"}
+                code, raw = platforms.http_req("GET", url, timeout=20)
+                if code >= 400:
+                    return 400, {"error": "市场地址打不开 HTTP %d" % code}
+                data = json.loads(raw.decode("utf-8", "replace"))
+                items = data.get("plugins") if isinstance(data, dict) else data
+                return 200, {"items": items or []}
+            if path == "/api/plugins/reload" and method == "POST":
+                core.load_plugins()
+                return 200, {"ok": True}
+
+            # ---------- pip ----------
+            if path == "/api/pip/list":
+                return 200, {"packages": core.pip_list()}
+            if path == "/api/pip/install" and method == "POST":
+                spec = (body.get("spec") or "").strip()
+                if not re.fullmatch(r"[A-Za-z0-9_.\-]+(\[[A-Za-z0-9_,\-]+\])?"
+                                    r"([<>=!~]=?[A-Za-z0-9_.\*]+)?", spec):
+                    return 400, {"error": "库名格式不对，如 requests 或 httpx==0.27"}
+                mirror = body.get("mirror") or cfg["settings"].get("pipMirror")
+                args = ["install", "--target", core.pylibs_dir, "--upgrade", spec]
+                if mirror:
+                    args += ["-i", mirror]
+                core.log("pip 正在安装 %s …" % spec)
+                code, out = core.pip_run(args)
+                if code != 0:
+                    core.log("pip 安装失败：" + platforms.cut(out[-400:], 400), "ERROR")
+                    return 400, {"error": "pip 安装失败（中文提示：检查网络/镜像源/库名）",
+                                 "detail": out[-800:]}
+                core.log("pip 已安装 %s" % spec)
+                core.load_plugins()
+                return 200, {"ok": True, "packages": core.pip_list()}
+            if path == "/api/pip/uninstall" and method == "POST":
+                ok = core.pip_uninstall(body.get("name", ""))
+                return 200, {"ok": ok, "packages": core.pip_list()}
+
+            # ---------- 数据 ----------
+            if path == "/api/backup":
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.writestr("config.json", json.dumps(cfg, ensure_ascii=False, indent=1))
+                    z.writestr("kb.json", json.dumps(core.kbs, ensure_ascii=False))
+                    z.writestr("stats.json", json.dumps(core.stats, ensure_ascii=False))
+                    for root, dirs, files in os.walk(core.plugins_dir):
+                        for f in files:
+                            p = os.path.join(root, f)
+                            z.write(p, "plugins/" + os.path.relpath(p, core.plugins_dir))
+                name = "skybot-backup-%s.zip" % datetime.now().strftime("%Y%m%d%H%M")
+                core.log("已生成备份 %s（里面含密钥，自己保管好）" % name)
+                return 200, ("__raw__", buf.getvalue(), "application/zip", name)
+            if path == "/api/restore" and method == "POST":
+                data = base64.b64decode(body.get("dataBase64", ""))
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    names = z.namelist()
+                    if "config.json" not in names:
+                        return 400, {"error": "这不是 SkyBOT 备份包（缺 config.json）"}
+                    core.stop_all()
+                    core.config = json.loads(z.read("config.json").decode("utf-8"))
+                    if "kb.json" in names:
+                        core.kbs = json.loads(z.read("kb.json").decode("utf-8"))
+                        core.save_kbs()
+                    for n in names:
+                        if n.startswith("plugins/") and not n.endswith("/"):
+                            dest = os.path.normpath(os.path.join(core.data_dir, n))
+                            if dest.startswith(core.data_dir):
+                                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                                with open(dest, "wb") as f:
+                                    f.write(z.read(n))
+                core.save_config()
+                core._apply_proxy()
+                core.load_plugins()
+                core.log("备份已恢复")
+                return 200, {"ok": True}
+            if path == "/api/cleanup" and method == "POST":
+                freed = 0
+                for root, dirs, files in os.walk(core.data_dir):
+                    if "__pycache__" in root:
+                        for f in files:
+                            p = os.path.join(root, f)
+                            freed += os.path.getsize(p)
+                            os.remove(p)
+                for i in (1, 2, 3):
+                    p = "%s.%d" % (core.log_path, i)
+                    if os.path.exists(p):
+                        freed += os.path.getsize(p)
+                        os.remove(p)
+                return 200, {"ok": True, "freedMB": round(freed / 1024 / 1024, 2)}
+            if path == "/api/reset" and method == "POST":
+                # 先备份再重置
+                backup = os.path.join(core.data_dir, "backups",
+                                      "before-reset-%s.zip"
+                                      % datetime.now().strftime("%Y%m%d%H%M%S"))
+                with zipfile.ZipFile(backup, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.write(core.config_path, "config.json")
+                    if os.path.exists(core.kb_path):
+                        z.write(core.kb_path, "kb.json")
+                core.stop_all()
+                from main import default_config
+                core.config = default_config()
+                prov = core.config["providers"][0]
+                core.config["profiles"][0]["providerId"] = prov["id"]
+                core.config["profiles"][0]["model"] = prov["models"][0]
+                core.kbs = []
+                core.save_config()
+                core.save_kbs()
+                core.load_plugins()
+                core.log("已重置全部配置（重置前备份在 backups 文件夹）", "WARN")
+                return 200, {"ok": True}
+
+            # ---------- AstrBot 配置导入导出 ----------
+            if path == "/api/astrbot/export":
+                include = query.get("secrets", ["0"])[0] in ("1", "true", "yes")
+                data = astrbot_io.export_astrbot(cfg, include_secrets=include)
+                core.log("已导出 AstrBot 兼容配置（%s）"
+                         % ("含密钥，自己保管好" if include else "密钥已脱敏"),
+                         "WARN" if include else "INFO")
+                return 200, ("__raw__",
+                             json.dumps(data, ensure_ascii=False, indent=2).encode(),
+                             "application/json; charset=utf-8",
+                             "skybot-astrbot-config.json")
+            if path in ("/api/astrbot/import-preview", "/api/astrbot/import") \
+                    and method == "POST":
+                text = body.get("text") or ""
+                if not text and body.get("dataBase64"):
+                    text = base64.b64decode(body["dataBase64"]).decode(
+                        "utf-8-sig", "replace")
+                try:
+                    plan = astrbot_io.plan_import(
+                        astrbot_io.parse_import_text(text), cfg)
+                except ValueError as e:
+                    return 400, {"error": str(e)}
+                if path.endswith("import-preview"):
+                    return 200, {"preview": plan["summary"]}
+                summary = astrbot_io.apply_import(plan, cfg, uid)
+                core.save_config()
+                c = summary["counts"]
+                core.log("已导入 AstrBot 配置：提供商 %d、人格 %d、配置文件 %d、"
+                         "机器人 %d（机器人先禁用，手动启用）"
+                         % (c["providers"], c["personas"], c["profiles"], c["bots"]))
+                return 200, {"ok": True, "summary": summary}
+
+            # ---------- 设置 ----------
+            if path == "/api/settings/save" and method == "POST":
+                s = cfg["settings"]
+                incoming = body.get("settings") or {}
+                for k in ("theme", "accent", "fontSize", "port", "lan", "autostart",
+                          "openBrowser", "proxy", "pipMirror", "marketUrl",
+                          "autoCheckUpdate"):
+                    if k in incoming:
+                        s[k] = incoming[k]
+                if incoming.get("adminPassword"):
+                    s["adminSalt"] = secrets.token_hex(8)
+                    s["adminPassHash"] = hashlib.sha256(
+                        (s["adminSalt"] + incoming["adminPassword"]).encode()).hexdigest()
+                if incoming.get("clearAdminPassword"):
+                    s["adminPassHash"] = ""
+                    s["adminSalt"] = ""
+                core.save_config()
+                core._apply_proxy()
+                self._apply_autostart(bool(s.get("autostart")))
+                return 200, {"ok": True,
+                             "note": "端口/局域网改动要重启 SkyBOT 才生效"}
+            if path == "/api/settings/open-folder" and method == "POST":
+                if sys.platform.startswith("win"):
+                    os.startfile(core.data_dir)  # noqa
+                else:
+                    import subprocess
+                    subprocess.Popen(["xdg-open", core.data_dir])
+                return 200, {"ok": True}
+            if path == "/api/settings/selfcheck":
+                checks = []
+                checks.append(("数据目录可写", os.access(core.data_dir, os.W_OK)))
+                checks.append(("Python 环境", True))
+                try:
+                    code, out = core.pip_run(["--version"], timeout=30)
+                    checks.append(("pip 可用", code == 0))
+                except Exception:
+                    checks.append(("pip 可用", False))
+                checks.append(("插件目录", os.path.isdir(core.plugins_dir)))
+                checks.append(("已加载插件处理器 %d 个" % len(core.plugin_handlers), True))
+                online = sum(1 for r in core.runtimes.values() if r.connected)
+                checks.append(("在线机器人 %d 个" % online, True))
+                return 200, {"checks": [{"name": n, "ok": bool(o)} for n, o in checks]}
+            if path == "/api/settings/check-update":
+                try:
+                    resp = platforms.http_json(
+                        "GET", "https://api.github.com/repos/youran717/skybot/releases/latest",
+                        None, {"Accept": "application/vnd.github+json"}, 15)
+                    latest = resp.get("tag_name", "")
+                    return 200, {"current": VERSION, "latest": latest,
+                                 "url": resp.get("html_url", ""),
+                                 "hasUpdate": bool(latest) and VERSION not in latest}
+                except Exception as e:
+                    return 400, {"error": "检查更新失败：" + platforms.cut(e, 100)}
+
+            return 404, {"error": "接口不存在：" + path}
+        except Exception as e:
+            core.log("接口 %s 出错：%s" % (path, platforms.cut(repr(e), 200)), "ERROR")
+            return 500, {"error": str(e)}
+
+    def _apply_autostart(self, enable):
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            import winreg
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                 r"Software\Microsoft\Windows\CurrentVersion\Run",
+                                 0, winreg.KEY_SET_VALUE)
+            exe = os.environ.get("SKYBOT_EXE", "")
+            if enable and exe:
+                winreg.SetValueEx(key, "SkyBOT", 0, winreg.REG_SZ, '"%s"' % exe)
+            else:
+                try:
+                    winreg.DeleteValue(key, "SkyBOT")
+                except FileNotFoundError:
+                    pass
+            winreg.CloseKey(key)
+        except Exception as e:
+            self.core.log("开机自启设置失败：" + platforms.cut(e), "WARN")
+
+    def _install_plugin_zip(self, data):
+        core = self.core
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = z.namelist()
+            # 允许包内多一层目录
+            prefix = ""
+            if "plugin.json" not in names:
+                cands = [n for n in names if n.endswith("/plugin.json")
+                         and n.count("/") == 1]
+                if not cands:
+                    raise IOError("插件包里没有 plugin.json，不是 SkyBOT 插件包")
+                prefix = cands[0][:-len("plugin.json")]
+            meta = json.loads(z.read(prefix + "plugin.json").decode("utf-8"))
+            pid = meta.get("id") or ""
+            if not re.fullmatch(r"[a-z0-9][a-z0-9\-]*", pid):
+                raise IOError("plugin.json 的 id 不合法（小写字母数字连字符）")
+            dest = os.path.join(core.plugins_dir, pid)
+            if os.path.isdir(dest):
+                shutil.rmtree(dest)
+            os.makedirs(dest)
+            for n in names:
+                if not n.startswith(prefix) or n.endswith("/"):
+                    continue
+                rel = n[len(prefix):]
+                target = os.path.normpath(os.path.join(dest, rel))
+                if not target.startswith(dest):
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as f:
+                    f.write(z.read(n))
+        core.config["plugins"].setdefault(pid, {"enabled": True, "config": {}})
+        core.config["plugins"][pid]["enabled"] = True
+        core.save_config()
+        deps = meta.get("dependencies") or []
+        dep_note = ""
+        for dep in deps:
+            if re.fullmatch(r"[A-Za-z0-9_.\-]+([<>=!~]=?[A-Za-z0-9_.\*]+)?", dep):
+                code, out = core.pip_run(
+                    ["install", "--target", core.pylibs_dir, dep] +
+                    (["-i", core.config["settings"]["pipMirror"]]
+                     if core.config["settings"].get("pipMirror") else []))
+                if code != 0:
+                    dep_note = "依赖 %s 安装失败，去 pip 页手动装" % dep
+        core.load_plugins()
+        core.log("插件已安装：%s v%s" % (meta.get("name", pid), meta.get("version", "")))
+        return {"ok": True, "id": pid, "name": meta.get("name", pid), "note": dep_note}
+
+    def _install_plugin_github(self, repo):
+        m = re.search(r"github\.com/([\w.\-]+)/([\w.\-]+)", repo or "")
+        if m:
+            owner, name = m.group(1), m.group(2).replace(".git", "")
+        elif re.fullmatch(r"[\w.\-]+/[\w.\-]+", (repo or "").strip()):
+            owner, name = repo.strip().split("/")
+        else:
+            raise IOError("仓库地址格式不对，填 https://github.com/作者/skybot-plugin-xxx")
+        resp = platforms.http_json(
+            "GET", "https://api.github.com/repos/%s/%s/releases/latest" % (owner, name),
+            None, {"Accept": "application/vnd.github+json"}, 20)
+        assets = resp.get("assets") or []
+        asset = next((a for a in assets
+                      if a["name"].startswith("skybot-plugin-") and a["name"].endswith(".zip")),
+                     next((a for a in assets if a["name"].endswith(".zip")), None))
+        if not asset:
+            raise IOError("这个仓库最新 Release 里没有插件 zip 包")
+        code, raw = platforms.http_req("GET", asset["browser_download_url"], timeout=60)
+        if code >= 400:
+            raise IOError("下载插件包失败 HTTP %d" % code)
+        return self._install_plugin_zip(raw)
+
+
+def parse_task_text(text):
+    """一句话建任务的粗解析：每天/每周X/明天 HH:MM + 内容。"""
+    text = (text or "").strip()
+    schedule = {"type": "daily", "time": "08:00"}
+    cn = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+          "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
+    m = re.search(r"(每天|每日)?\s*(上午|下午|晚上|早上)?\s*"
+                  r"(\d{1,2}|十[一二]?|[一二两三四五六七八九])[:：点](\d{2})?", text)
+    if m:
+        hh = int(m.group(3)) if m.group(3).isdigit() else cn[m.group(3)]
+        if m.group(2) in ("下午", "晚上") and hh < 12:
+            hh += 12
+        schedule["time"] = "%02d:%02d" % (hh % 24, int(m.group(4) or 0))
+    week = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
+    mw = re.search(r"每周([一二三四五六日天])", text)
+    if mw:
+        schedule = {"type": "weekly", "weekday": week[mw.group(1)],
+                    "time": schedule["time"]}
+    elif "明天" in text:
+        d = datetime.now().date().toordinal() + 1
+        from datetime import date
+        schedule = {"type": "once",
+                    "onceAt": "%s %s" % (date.fromordinal(d).isoformat(), schedule["time"])}
+    elif "每小时" in text:
+        schedule = {"type": "interval", "intervalMin": 60}
+    content = re.sub(r"(每天|每日|每周[一二三四五六日天]|明天|每小时|上午|下午|晚上|早上|"
+                     r"(\d{1,2}|十[一二]?|[一二两三四五六七八九])[:：点]\d{0,2}|"
+                     r"在.+?(群|频道)里?|发|提醒我?)", "", text).strip(" ，,。")
+    return {"name": content[:20] or "新任务", "schedule": schedule,
+            "action": {"type": "send", "text": content or text}}

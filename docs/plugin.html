@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>插件开发 — SkyBOT</title>
+<meta name="description" content="SkyBOT Python 插件开发文档：插件格式、命名规范、Star 基类、event 与 ctx 接口、示例代码、打包导入和插件市场发布。">
+<style>
+:root{--bg:#f4f9ff;--card:#fff;--text:#10233b;--muted:#5b718c;--line:#dbe9f7;--blue:#2f9bff;--blue2:#1677d8;--soft:#e8f4ff;--code:#0a1a2e;--warn:#fff7e6;--warn-line:#f3d19a;--shadow:0 18px 45px rgba(31,110,190,.13)}
+[data-theme=dark]{--bg:#07111f;--card:#0d1d31;--text:#eef6ff;--muted:#9db4cc;--line:#1d3552;--soft:#10263f;--warn:#2a2111;--warn-line:#6b5320;--shadow:0 18px 45px rgba(0,0,0,.35)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
+a{color:inherit;text-decoration:none}.wrap{max-width:1120px;margin:auto;padding:0 20px}
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+nav{height:64px;display:flex;align-items:center;gap:26px}.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px}
+.mark{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#38bdf8,#2563eb);display:inline-block;position:relative;flex:none}.mark:after{content:"";position:absolute;left:7px;top:13px;width:20px;height:11px;border-radius:999px;background:#fff;box-shadow:6px -5px 0 -2px #fff}
+.links{display:flex;gap:22px;margin-left:auto;color:var(--muted);font-size:15px}.links a:hover,.links a.active{color:var(--blue)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 22px;border-radius:14px;font-weight:700;border:1px solid var(--line);background:var(--card);transition:.2s}
+.btn:hover{transform:translateY(-2px)}.btn.primary{background:linear-gradient(135deg,var(--blue),var(--blue2));color:#fff;border:0;box-shadow:0 12px 28px rgba(47,155,255,.32)}
+.icon-btn{margin-left:6px;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;font-size:17px}
+.hero{padding:58px 0 34px;background:radial-gradient(700px 320px at 50% -90px,rgba(47,155,255,.28),transparent)}
+.badge{display:inline-block;padding:5px 13px;border-radius:99px;background:var(--soft);color:var(--blue2);font-size:13px;font-weight:700}
+[data-theme=dark] .badge{color:#8fc9ff}
+h1{font-size:clamp(34px,5vw,54px);line-height:1.18;margin:16px 0 12px;letter-spacing:-.5px}h1 .blue{color:var(--blue)}
+.hero p{max-width:760px;margin:0;color:var(--muted);font-size:18px}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:34px;align-items:start;padding:26px 0 70px}
+.toc{position:sticky;top:88px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;box-shadow:0 8px 26px rgba(31,110,190,.06)}
+.toc b{display:block;margin-bottom:10px}.toc a{display:block;padding:7px 10px;border-radius:10px;color:var(--muted);font-size:15px}.toc a:hover{background:var(--soft);color:var(--blue2)}
+article{min-width:0}section{scroll-margin-top:88px;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px;margin-bottom:20px;box-shadow:0 8px 26px rgba(31,110,190,.06)}
+h2{font-size:28px;line-height:1.3;margin:0 0 14px}h3{font-size:20px;margin:26px 0 8px}h3:first-of-type{margin-top:18px}
+p{margin:10px 0;color:var(--muted)}p strong,li strong{color:var(--text)}ul,ol{margin:10px 0;padding-left:24px;color:var(--muted)}li{margin:6px 0}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;background:var(--soft);color:var(--blue2);padding:2px 6px;border-radius:7px;overflow-wrap:anywhere}
+[data-theme=dark] code{color:#8fc9ff}
+pre{background:var(--code);color:#cfe8ff;border-radius:18px;padding:20px 22px;overflow:auto;font:14px/1.7 ui-monospace,Menlo,Consolas,monospace;margin:16px 0}
+pre code{background:none;color:inherit;padding:0;border-radius:0}
+.table-wrap{overflow:auto;margin:16px 0;border:1px solid var(--line);border-radius:16px}
+table{width:100%;border-collapse:collapse;min-width:560px;background:var(--card)}th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--line);font-size:15px}th{background:var(--soft)}tr:last-child td{border-bottom:0}td{color:var(--muted)}td:first-child{color:var(--text)}
+.note,.warn{border-radius:16px;padding:16px 18px;margin:16px 0}.note{background:var(--soft);color:var(--muted)}.warn{background:var(--warn);border:1px solid var(--warn-line);color:var(--muted)}
+.note strong,.warn strong{color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:16px}.mini{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:18px}.mini h3{margin-top:0}.mini p{margin-bottom:0}
+.cta{display:flex;gap:14px;flex-wrap:wrap;margin-top:22px}
+footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);font-size:14px}.foot{display:flex;gap:20px;flex-wrap:wrap;align-items:center}.foot .sp{flex:1}
+@media(max-width:860px){.links{display:none}.layout{grid-template-columns:1fr}.toc{position:static}.toc a{display:inline-block;margin:2px}.grid{grid-template-columns:1fr}section{padding:24px 20px}.hero{padding-top:42px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><nav>
+<a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>SkyBOT</a>
+<div class="links"><a href="index.html#features">功能</a><a href="index.html#plugins">插件</a><a class="active" href="plugin.html">插件开发</a><a href="index.html#start">快速开始</a><a href="index.html#faq">常见问题</a><a href="index.html#download">下载</a></div>
+<button class="icon-btn" id="themeBtn" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
+<a class="btn primary" style="padding:9px 18px" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
+</nav></div></header>
+
+<main class="wrap">
+<div class="hero">
+<span class="badge">Python 插件 · API v1</span>
+<h1>给 SkyBOT <span class="blue">写一个插件</span></h1>
+<p>SkyBOT 的外部插件用 Python 写，解释器已经内置在 App 里，不用另外装环境，也不用编译。一个 zip 包、一个清单文件、一个入口文件，就能开始。</p>
+</div>
+
+<div class="layout">
+<aside class="toc" aria-label="本页目录">
+<b>本页目录</b>
+<a href="#format">插件包格式</a>
+<a href="#naming">命名规范</a>
+<a href="#manifest">plugin.json</a>
+<a href="#write">写插件</a>
+<a href="#event">event 接口</a>
+<a href="#context">ctx 接口</a>
+<a href="#example">完整示例</a>
+<a href="#package">打包与导入</a>
+<a href="#market">发布到市场</a>
+<a href="#notes">注意事项</a>
+</aside>
+
+<article>
+<section id="format">
+<h2>插件包格式</h2>
+<p>插件是一个 zip，包内根目录放两个文件。可以再带其他 <code>.py</code> 模块和数据文件。</p>
+<pre><code>skybot-plugin-hello-1.0.0.zip
+├── plugin.json   插件清单
+└── main.py       入口代码（entry 可改名）</code></pre>
+<p>插件跑在独立进程里。报错只记日志，执行超过 10 秒会被重启，不会把 App 弄崩。</p>
+<div class="warn"><strong>先说清：</strong>插件等于在本机运行代码，权限只是声明与提示，不是安全沙箱。只安装你信任来源的插件。</div>
+</section>
+
+<section id="naming">
+<h2>命名规范</h2>
+<p>自己用不强制。想进插件市场，必须按这个规范来，市场靠它检测：</p>
+<ul>
+<li>GitHub 仓库名：<code>skybot-plugin-xxxx</code>，全小写连字符，例如 <code>skybot-plugin-weather</code>。</li>
+<li>给仓库加 Topic：<code>skybot-plugin</code>。</li>
+<li>插件包文件名：<code>skybot-plugin-xxxx-版本号.zip</code>，例如 <code>skybot-plugin-weather-1.0.0.zip</code>。</li>
+<li><code>plugin.json</code> 的 <code>id</code> 写 <code>xxxx</code>，只用小写字母、数字和连字符；<code>name</code> 写中文显示名。</li>
+</ul>
+<p>不符合规范时，App 会用中文提示，用户确认后仍可安装，不硬拦自用插件。</p>
+</section>
+
+<section id="manifest">
+<h2>plugin.json</h2>
+<pre><code>{
+  "id": "hello",
+  "name": "你好示例",
+  "version": "1.0.0",
+  "author": "你的名字",
+  "description": "一句话说明这个插件干什么",
+  "entry": "main.py",
+  "apiVersion": 1,
+  "permissions": ["message.receive", "message.reply", "log", "config"],
+  "repo": "https://github.com/你/skybot-plugin-hello"
+}</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>字段</th><th>必填</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>是</td><td>插件唯一 id，小写字母、数字、连字符</td></tr>
+<tr><td><code>name</code></td><td>是</td><td>中文显示名</td></tr>
+<tr><td><code>version</code></td><td>是</td><td>版本号，例如 <code>1.0.0</code></td></tr>
+<tr><td><code>author</code></td><td>否</td><td>作者</td></tr>
+<tr><td><code>description</code></td><td>否</td><td>一句话说明</td></tr>
+<tr><td><code>entry</code></td><td>否</td><td>入口文件，默认 <code>main.py</code></td></tr>
+<tr><td><code>apiVersion</code></td><td>否</td><td>插件 API 版本，当前为 1</td></tr>
+<tr><td><code>permissions</code></td><td>否</td><td>声明要用的能力，没声明的能力会被忽略</td></tr>
+<tr><td><code>repo</code></td><td>否</td><td>仓库链接</td></tr>
+</tbody></table></div>
+<h3>权限</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>权限</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>message.receive</code></td><td>收消息</td></tr>
+<tr><td><code>message.reply</code></td><td>回复消息</td></tr>
+<tr><td><code>log</code></td><td>写日志</td></tr>
+<tr><td><code>config</code></td><td>读写自身配置</td></tr>
+<tr><td><code>ai</code></td><td>调用 AI</td></tr>
+<tr><td><code>network</code></td><td>访问网络</td></tr>
+<tr><td><code>file</code></td><td>访问文件</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="write">
+<h2>写插件</h2>
+<p>写法对齐 AstrBot 风格：继承 <code>Star</code>，用装饰器注册处理器。</p>
+<pre><code>from skybot import Star, command, keyword, on_message
+
+
+class Main(Star):
+    @command("hello")
+    async def hello(self, event):
+        # 用户发 /hello 或 hello 时触发
+        self.context.log("hello 被触发")
+        yield event.plain_result("你好，我是 Python 插件！")
+
+    @keyword("天气")
+    def weather(self, event):
+        # 消息包含「天气」时触发，同步函数直接 return 文本
+        return "今天晴（示例）"
+
+    @on_message
+    def all_messages(self, event):
+        # 每条消息都调用，返回 None 表示不处理
+        return None</code></pre>
+<div class="grid">
+<div class="mini"><h3><code>@command</code></h3><p>注册指令。用户发送对应指令时触发，例如 <code>/hello</code>。</p></div>
+<div class="mini"><h3><code>@keyword</code></h3><p>注册关键词。消息包含指定文字时触发。</p></div>
+<div class="mini"><h3><code>@on_message</code></h3><p>每条消息都调用。返回 <code>None</code> 表示不处理。</p></div>
+<div class="mini"><h3>返回方式</h3><p>普通函数直接 <code>return</code> 文本；也可以用 async 函数，或 async 生成器 <code>yield</code> 多条回复。</p></div>
+</div>
+<h3>最简单的写法</h3>
+<p>不想写类，也可以直接在模块里定义 <code>on_message(event, ctx)</code>：</p>
+<pre><code>def on_message(event, ctx):
+    if event.text == "在吗":
+        return "在的"
+    return None</code></pre>
+<div class="note"><strong>处理顺序：</strong>内置指令 → Python 插件（按安装顺序，第一个回复的胜出）→ AI。返回 <code>None</code> 时，消息继续走其他插件和 AI。</div>
+</section>
+
+<section id="event">
+<h2>event 接口</h2>
+<p><code>event</code> 是当前消息事件，处理器参数里拿到。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>属性或方法</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>event.text</code> / <code>event.message_str</code></td><td>消息文本</td></tr>
+<tr><td><code>event.platform</code></td><td><code>qq</code> / <code>wechat</code> / <code>qqofficial</code> / <code>discord</code></td></tr>
+<tr><td><code>event.chat_type</code></td><td><code>private</code> 私聊 / <code>group</code> 群聊</td></tr>
+<tr><td><code>event.sender_id</code></td><td>发送者 id，例如 QQ 号或微信用户 id</td></tr>
+<tr><td><code>event.group_id</code></td><td>群号，私聊为 0</td></tr>
+<tr><td><code>event.bot_id</code> / <code>event.bot_name</code></td><td>哪个机器人收到的消息，用于多机器人隔离</td></tr>
+<tr><td><code>event.is_group()</code> / <code>event.is_private()</code></td><td>判断群聊或私聊</td></tr>
+<tr><td><code>event.plain_result(文本)</code></td><td>生成一条回复，配合 <code>yield</code> 使用</td></tr>
+<tr><td><code>event.stop_event()</code></td><td>阻止后续插件和 AI 处理这条消息</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="context">
+<h2>ctx 接口</h2>
+<p>类写法里用 <code>self.context</code>，模块级写法里用参数 <code>ctx</code>。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>方法或属性</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>ctx.log(文本)</code></td><td>写日志到 App 日志页，需要 <code>log</code> 权限</td></tr>
+<tr><td><code>ctx.config(key, 默认值)</code></td><td>读自身配置，需要 <code>config</code> 权限；按插件隔离持久化</td></tr>
+<tr><td><code>ctx.set_config(key, value)</code></td><td>写自身配置</td></tr>
+<tr><td><code>ctx.ai(prompt)</code></td><td>调用当前配置文件里的对话模型，返回回复文本；需要 <code>ai</code> 权限</td></tr>
+<tr><td><code>ctx.reply(文本)</code></td><td>回复当前消息，可以多次调用</td></tr>
+<tr><td><code>ctx.plugin_id</code></td><td>插件自身 id</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="example">
+<h2>完整示例</h2>
+<p>这是 App 内置示例插件的真实写法：发 <code>/hello</code> 回复并计数，消息包含「你好」时也会回复。</p>
+<h3>main.py</h3>
+<pre><code>from skybot import Star, command, keyword
+
+
+class Main(Star):
+    @command("hello")
+    async def hello(self, event):
+        self.context.log("hello 指令被触发")
+        count = int(self.context.config("count", "0")) + 1
+        self.context.set_config("count", str(count))
+        yield event.plain_result(f"你好，我是 Python 插件！这是第 {count} 次打招呼。")
+
+    @keyword("你好")
+    def greet(self, event):
+        return "你好呀（来自 Python 插件）"</code></pre>
+<h3>plugin.json</h3>
+<pre><code>{
+  "id": "hello",
+  "name": "你好示例",
+  "version": "1.0.0",
+  "author": "SkyBOT",
+  "description": "示例 Python 插件：发 /hello 或包含「你好」时回复",
+  "entry": "main.py",
+  "apiVersion": 1,
+  "permissions": ["message.receive", "message.reply", "log", "config"],
+  "repo": "https://github.com/youran717/skybot-plugin-hello"
+}</code></pre>
+<p>仓库里的示例源码在 <code>examples/hello-python/</code>，App 插件页也可以一键安装示例。</p>
+</section>
+
+<section id="package">
+<h2>打包与导入</h2>
+<ol>
+<li>把 <code>plugin.json</code> 和 <code>main.py</code> 放在同一个文件夹根目录。</li>
+<li>压缩成 zip。想进市场时，文件名用 <code>skybot-plugin-xxxx-版本号.zip</code>。</li>
+<li>打开 SkyBOT 插件页，在「已安装」右下角点加号按钮。</li>
+<li>选择 zip 文件导入。安装前 App 会显示来源、作者、版本和权限，确认后再安装。</li>
+<li>启用插件，发一条触发消息测试；没反应就去日志页看插件日志。</li>
+</ol>
+<div class="note"><strong>注意 zip 结构：</strong><code>plugin.json</code> 和入口文件要在 zip 根目录，不要再套一层文件夹。</div>
+</section>
+
+<section id="market">
+<h2>发布到市场</h2>
+<ol>
+<li>在 GitHub 新建仓库，名字用 <code>skybot-plugin-xxxx</code>。</li>
+<li>给仓库加 Topic：<code>skybot-plugin</code>。</li>
+<li>把插件源码和说明放进仓库。</li>
+<li>发布 Release，并上传 <code>skybot-plugin-xxxx-版本号.zip</code> 作为附件。</li>
+<li>用户在 App 插件市场里就能刷到，点安装会下载 Release 里的插件包。</li>
+</ol>
+<p>市场默认通过 GitHub 公开 API 搜索 <code>topic:skybot-plugin</code> 的仓库，无需登录。列表会显示仓库名、作者、简介、星标和更新时间。仓库还没有 Release 插件包时，App 会提示该插件还没发布安装包。</p>
+<h3>其他安装方式</h3>
+<ul>
+<li><strong>手动填仓库链接：</strong>在插件页填 <code>https://github.com/作者/skybot-plugin-xxxx</code>，App 下载最新 Release 里的 <code>skybot-plugin-*.zip</code>。</li>
+<li><strong>index.json 市场清单：</strong>填任意 HTTPS 的 <code>index.json</code> 地址刷新安装。清单条目要带插件信息、<code>download_url</code>，强烈建议再带 <code>sha256</code> 校验包完整性。</li>
+</ul>
+</section>
+
+<section id="notes">
+<h2>注意事项</h2>
+<div class="grid">
+<div class="mini"><h3>内置 pip</h3><p>插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源；plugin.json 写 <code>dependencies</code> 安装插件时自动装依赖。带编译的库如 numpy 在安卓上装不了。</p></div>
+<div class="mini"><h3>单次执行 10 秒</h3><p>插件执行超过 10 秒会被重启。网络请求要设超时，别让一条消息卡太久。</p></div>
+<div class="mini"><h3>权限要声明</h3><p>收消息、回复、日志、配置、AI、网络、文件都要在 <code>permissions</code> 里声明，没声明的能力会被忽略。</p></div>
+<div class="mini"><h3>权限不是沙箱</h3><p>插件等于在本机运行代码。发布时写清用途，用户也只应安装信任来源的插件。</p></div>
+<div class="mini"><h3>报错不崩 App</h3><p>插件跑在独立进程里，异常会记日志。开发时先看 App 日志页，再改包重新导入。</p></div>
+<div class="mini"><h3>多机器人隔离</h3><p>用 <code>event.bot_id</code> 和 <code>event.bot_name</code> 区分消息来自哪个机器人，避免几个机器人互相串话。</p></div>
+</div>
+<div class="cta">
+<a class="btn primary" href="index.html#download">下载 SkyBOT</a>
+<a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">在 GitHub 看源码</a>
+<a class="btn" href="index.html#plugins">回官网插件区</a>
+</div>
+</section>
+</article>
+</div>
+</main>
+
+<footer><div class="wrap foot">
+<span><b>SkyBOT</b> · 手机上就能跑的 AI 机器人</span><span class="sp"></span>
+<a href="index.html">官网首页</a>
+<a href="plugin.html">插件开发</a>
+<a href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
+<a href="https://github.com/youran717/skybot/releases" target="_blank" rel="noopener">下载</a>
+<span>MIT License</span>
+</div></footer>
+
+<script>
+const root=document.documentElement,btn=document.getElementById('themeBtn');
+const saved=localStorage.getItem('skybot-theme');
+if(saved)root.dataset.theme=saved;
+else if(matchMedia('(prefers-color-scheme: dark)').matches)root.dataset.theme='dark';
+btn.onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';localStorage.setItem('skybot-theme',root.dataset.theme)};
+</script>
+</body>
+</html>

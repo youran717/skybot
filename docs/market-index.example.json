@@ -1,0 +1,23 @@
+{
+  "name": "示例插件市场",
+  "plugins": [
+    {
+      "id": "hello",
+      "name": "示例插件",
+      "version": "1.0.0",
+      "author": "Sky Bot 示例",
+      "description": "Python 插件示例：/示例、/你好 指令和「晚安」关键词回复",
+      "apiVersion": 1,
+      "permissions": [
+        "message.receive",
+        "message.reply",
+        "log",
+        "config"
+      ],
+      "repo": "https://github.com/your-name/skybot-plugin-hello",
+      "download_url": "https://github.com/your-name/skybot-plugin-hello/releases/download/v1.0.0/skybot-plugin-hello-1.0.0.zip",
+      "sha256": "",
+      "entry": "main.py"
+    }
+  ]
+}

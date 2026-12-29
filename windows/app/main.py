@@ -1,0 +1,1185 @@
+# -*- coding: utf-8 -*-
+"""SkyBOT Windows 免安装版主程序（纯标准库）。
+
+双击 exe -> 解压到同目录 skybot-data -> 本机 HTTP 控制台 + Edge/浏览器 app 窗口。
+配置、密钥、日志、插件、知识库全在 skybot-data 里，只存本机，密钥不进日志。
+"""
+import argparse
+import asyncio
+import base64
+import collections
+import hashlib
+import importlib.util
+import inspect
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+import zipfile
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, APP_DIR)
+import platforms  # noqa: E402
+import pluginapi  # noqa: E402
+
+sys.modules.setdefault("skybot", pluginapi)
+VERSION = "0.2.3-test"
+DEFAULT_PORT = 6185
+
+PLATFORM_META = {
+    "wechat": ("微信机器人", "微信 · ClawBot 扫码登录", "微",
+               "linear-gradient(140deg,#3ddc84,#1faa59)",
+               "官方扫码连接，掉线后重新扫码即可。"),
+    "qq": ("QQ 个人号", "QQ · 兼容 OneBot v11 协议", "Q",
+           "linear-gradient(140deg,#57b6ff,#1668c4)",
+           "SkyBOT 不是 OneBot，只是适配 OneBot v11 协议；对接 LLBot / NapCat 等程序。"),
+    "qqofficial": ("QQ 官方机器人", "QQ 官方 Bot", "官",
+                   "linear-gradient(140deg,#8fd0ff,#2f8cff)",
+                   "走 QQ 开放平台，群里 @ 触发、私聊直接发；要在开放平台把本机出口 IP 加白名单。"),
+    "discord": ("Discord 机器人", "Discord", "D",
+                "linear-gradient(140deg,#8b9cf9,#5865f2)",
+                "填 Bot Token 连接；普通频道消息要在开发者后台开 MESSAGE CONTENT INTENT。"),
+    "telegram": ("Telegram 机器人", "Telegram", "T",
+                 "linear-gradient(140deg,#7fd4f7,#229ed9)",
+                 "长轮询模式，不需要公网域名；国内网络可能要开代理。"),
+    "matrix": ("Matrix 机器人", "Matrix", "M",
+               "linear-gradient(140deg,#5ad1c8,#0f8b8d)",
+               "填 homeserver 地址和 access token 后连接。"),
+}
+SECRET_KEYS = {"apiKey", "token", "appSecret", "onebotToken", "adminPassword"}
+
+
+def now_str():
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def uid(prefix=""):
+    return prefix + secrets.token_hex(4)
+
+
+def default_config():
+    bots = []
+    port = 7474
+    for plat in ("wechat", "qq", "qqofficial", "discord", "telegram", "matrix"):
+        cfg = {}
+        if plat == "qq":
+            cfg = {"onebotReverse": True, "onebotPort": port,
+                   "onebotForward": "", "onebotToken": ""}
+            port += 1
+        bots.append({"id": uid("bot_"), "platform": plat,
+                     "name": PLATFORM_META[plat][0], "enabled": False,
+                     "profileId": "profile_default", "cfg": cfg, "wx": {}})
+    return {
+        "version": VERSION,
+        "running": False,
+        "settings": {
+            "theme": "light", "accent": "#2f8cff", "fontSize": "standard",
+            "port": DEFAULT_PORT, "lan": False,
+            "adminPassHash": "", "adminSalt": "",
+            "autostart": False, "openBrowser": True, "proxy": "",
+            "pipMirror": "https://pypi.tuna.tsinghua.edu.cn/simple",
+            "marketUrl": "", "autoCheckUpdate": True,
+        },
+        "bots": bots,
+        "providers": [
+            {"id": uid("prov_"), "name": "DeepSeek", "type": "chat",
+             "baseUrl": "https://api.deepseek.com", "apiKey": "",
+             "models": ["deepseek-chat", "deepseek-reasoner"], "enabled": True},
+            {"id": uid("prov_"), "name": "OpenAI 兼容（中转）", "type": "chat",
+             "baseUrl": "https://api.openai.com/v1", "apiKey": "",
+             "models": ["gpt-4o-mini"], "enabled": True},
+            {"id": uid("prov_"), "name": "通义千问", "type": "chat",
+             "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+             "apiKey": "", "models": ["qwen-max", "qwen-plus"], "enabled": False},
+            {"id": uid("prov_"), "name": "本地 Ollama", "type": "chat",
+             "baseUrl": "http://127.0.0.1:11434/v1", "apiKey": "",
+             "models": ["llama3.1", "qwen2.5:7b"], "enabled": True},
+        ],
+        "profiles": [{
+            "id": "profile_default", "name": "默认配置", "providerId": "",
+            "model": "", "backupProviderId": "", "backupModel": "",
+            "personaId": "persona_default", "wakeWords": "小天, sky, /",
+            "adminIds": "", "contextRounds": 20, "style": "自然口语",
+            "groupOnlyAt": True, "kbEnabled": True, "voiceEnabled": False,
+            "imageEnabled": True, "keywordReplies": [], "welcome": "",
+        }],
+        "personas": [{
+            "id": "persona_default", "name": "默认助手",
+            "prompt": "你是一个友善、靠谱的 AI 助手。说话自然口语化，先给结论再给细节；"
+                      "不懂就直说不懂，不要编造。遇到群聊时简短一点，私聊可以展开聊。",
+            "opening": "你好呀，有什么可以帮你的？", "temperature": 0.7,
+            "examples": "用户：今天好累\n助手：辛苦啦，先歇会儿。想聊聊天还是让我帮你处理点事？",
+        }],
+        "tasks": [],
+        "plugins": {},
+    }
+
+
+class Core:
+    def __init__(self, data_dir):
+        self.data_dir = data_dir
+        self.config_path = os.path.join(data_dir, "config.json")
+        self.stats_path = os.path.join(data_dir, "stats.json")
+        self.kb_path = os.path.join(data_dir, "kb.json")
+        self.log_path = os.path.join(data_dir, "logs", "skybot.log")
+        self.plugins_dir = os.path.join(data_dir, "plugins")
+        self.pylibs_dir = os.path.join(data_dir, "pylibs")
+        for d in (data_dir, os.path.join(data_dir, "logs"), self.plugins_dir,
+                  self.pylibs_dir, os.path.join(data_dir, "backups")):
+            os.makedirs(d, exist_ok=True)
+        if self.pylibs_dir not in sys.path:
+            sys.path.insert(0, self.pylibs_dir)
+        # embeddable Python 不跑 site，手动处理 pylibs 里的 .pth
+        try:
+            for name in os.listdir(self.pylibs_dir):
+                if name.endswith(".pth"):
+                    with open(os.path.join(self.pylibs_dir, name),
+                              encoding="utf-8", errors="replace") as f:
+                        for line in f:
+                            line = line.strip()
+                            if line and not line.startswith(("import ", "#")):
+                                pth = os.path.join(self.pylibs_dir, line)
+                                if os.path.isdir(pth) and pth not in sys.path:
+                                    sys.path.insert(0, pth)
+        except Exception:
+            pass
+        self.lock = threading.RLock()
+        self.logs = collections.deque(maxlen=1200)
+        self.config = self._load_json(self.config_path, None)
+        self.first_run = self.config is None
+        if self.first_run:
+            self.config = default_config()
+            # 默认配置绑第一个对话提供商
+            prov = self.config["providers"][0]
+            self.config["profiles"][0]["providerId"] = prov["id"]
+            self.config["profiles"][0]["model"] = prov["models"][0]
+            self.save_config()
+            self._install_hello_plugin()
+        self.stats = self._load_json(self.stats_path, {
+            "totalMessages": 0, "aiCalls": 0, "aiOk": 0, "tokens": 0,
+            "perDay": {}, "users": [], "recent": [], "startedAt": time.time()})
+        self.kbs = self._load_json(self.kb_path, [])
+        self.runtimes = {}       # bot_id -> BaseBot
+        self.running = False
+        self.run_started = 0
+        self.history = {}        # (bot_id, chat_id) -> [{role, content}]
+        self.plugin_handlers = []  # [{plugin_id, kind, arg, fn, ctx}]
+        self.plugin_meta = {}      # id -> plugin.json + dir
+        self.sessions = set()
+        self._save_timer = None
+        self._apply_proxy()
+        self.scan_plugins()
+        self.load_plugins()
+
+    # ---------------- 基础 ----------------
+    def _load_json(self, path, default):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return default
+
+    def _write_json(self, path, obj):
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+
+    def save_config(self):
+        with self.lock:
+            self._write_json(self.config_path, self.config)
+
+    def save_config_soon(self):
+        if self._save_timer:
+            self._save_timer.cancel()
+        self._save_timer = threading.Timer(2, self.save_config)
+        self._save_timer.daemon = True
+        self._save_timer.start()
+
+    def save_stats(self):
+        with self.lock:
+            self._write_json(self.stats_path, self.stats)
+
+    def save_kbs(self):
+        with self.lock:
+            self._write_json(self.kb_path, self.kbs)
+
+    def _secret_values(self):
+        vals = []
+
+        def walk(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    if k in SECRET_KEYS and isinstance(v, str) and len(v) >= 6:
+                        vals.append(v)
+                    elif k == "wx" and isinstance(v, dict) and v.get("token"):
+                        vals.append(v["token"])
+                    else:
+                        walk(v)
+            elif isinstance(o, list):
+                for x in o:
+                    walk(x)
+        walk(self.config)
+        return vals
+
+    def log(self, msg, level="INFO"):
+        msg = str(msg)
+        for s in self._secret_values():
+            if s in msg:
+                msg = msg.replace(s, "***")
+        line = {"time": now_str(), "level": level, "text": msg,
+                "ts": time.time()}
+        self.logs.append(line)
+        try:
+            if os.path.exists(self.log_path) and os.path.getsize(self.log_path) > 5 * 1024 * 1024:
+                for i in (2, 1):
+                    src = "%s.%d" % (self.log_path, i)
+                    if os.path.exists(src):
+                        os.replace(src, "%s.%d" % (self.log_path, i + 1))
+                os.replace(self.log_path, self.log_path + ".1")
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write("[%s] [%s] %s\n" % (line["time"], level, msg))
+        except Exception:
+            pass
+        print("[%s] %s" % (level, msg), flush=True)
+
+    def _apply_proxy(self):
+        platforms.PROXY = (self.config["settings"].get("proxy") or "").strip()
+
+    # ---------------- 启停 ----------------
+    def start_all(self):
+        with self.lock:
+            self.running = True
+            self.run_started = time.time()
+            self.config["running"] = True
+            self.save_config()
+            for bot in self.config["bots"]:
+                if bot.get("enabled"):
+                    self._start_bot(bot)
+            self.log("服务已启动（%d 个机器人启用）"
+                     % sum(1 for b in self.config["bots"] if b.get("enabled")))
+
+    def stop_all(self):
+        with self.lock:
+            self.running = False
+            self.config["running"] = False
+            self.save_config()
+            for rt in list(self.runtimes.values()):
+                try:
+                    rt.stop()
+                except Exception:
+                    pass
+            self.runtimes = {}
+            self.log("服务已停止，全部机器人已断开（登录态保留）")
+
+    def _start_bot(self, bot):
+        old = self.runtimes.pop(bot["id"], None)
+        if old:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        cls = platforms.BOT_CLASSES.get(bot["platform"])
+        if not cls:
+            return None
+        rt = cls(self, bot)
+        self.runtimes[bot["id"]] = rt
+        rt.start()
+        return rt
+
+    def restart_bot(self, bot_id):
+        bot = self.find_bot(bot_id)
+        if not bot:
+            return
+        if self.running and bot.get("enabled"):
+            self._start_bot(bot)
+        else:
+            old = self.runtimes.pop(bot_id, None)
+            if old:
+                old.stop()
+
+    def find_bot(self, bot_id):
+        for b in self.config["bots"]:
+            if b["id"] == bot_id:
+                return b
+        return None
+
+    def welcome_text(self, rt):
+        prof = self.profile_for(rt.bot)
+        return (prof.get("welcome") or "").strip() if prof else ""
+
+    # ---------------- 配置查询 ----------------
+    def profile_for(self, bot):
+        pid = bot.get("profileId")
+        for p in self.config["profiles"]:
+            if p["id"] == pid:
+                return p
+        return self.config["profiles"][0] if self.config["profiles"] else None
+
+    def provider_by_id(self, pid):
+        for p in self.config["providers"]:
+            if p["id"] == pid:
+                return p
+        return None
+
+    def persona_by_id(self, pid):
+        for p in self.config["personas"]:
+            if p["id"] == pid:
+                return p
+        return self.config["personas"][0] if self.config["personas"] else None
+
+    # ---------------- AI ----------------
+    @staticmethod
+    def _api_base(base_url):
+        b = (base_url or "").strip().rstrip("/")
+        if not b:
+            return ""
+        if not re.search(r"/v\d+$", b):
+            b += "/v1"
+        return b
+
+    def ai_chat(self, provider, model, messages, temperature=0.7):
+        base = self._api_base(provider.get("baseUrl"))
+        if not base or not model:
+            raise IOError("模型提供商没配好（缺接口地址或模型名）")
+        headers = {}
+        if provider.get("apiKey"):
+            headers["Authorization"] = "Bearer " + provider["apiKey"]
+        resp = platforms.http_json("POST", base + "/chat/completions", {
+            "model": model, "messages": messages,
+            "temperature": temperature}, headers, timeout=120)
+        choice = (resp.get("choices") or [{}])[0]
+        text = ((choice.get("message") or {}).get("content") or "").strip()
+        usage = resp.get("usage") or {}
+        with self.lock:
+            self.stats["aiCalls"] += 1
+            self.stats["aiOk"] += 1
+            self.stats["tokens"] += int(usage.get("total_tokens") or 0)
+            self.save_stats()
+        if not text:
+            raise IOError("模型返回了空回复")
+        return text
+
+    def ai_oneshot(self, prompt):
+        prof = self.config["profiles"][0] if self.config["profiles"] else {}
+        prov = self.provider_by_id(prof.get("providerId"))
+        if not prov:
+            return ""
+        try:
+            return self.ai_chat(prov, prof.get("model"),
+                                [{"role": "user", "content": prompt}])
+        except Exception as e:
+            self.log("插件调 AI 失败：" + platforms.cut(e), "WARN")
+            return ""
+
+    def fetch_models(self, provider):
+        base = self._api_base(provider.get("baseUrl"))
+        headers = {}
+        if provider.get("apiKey"):
+            headers["Authorization"] = "Bearer " + provider["apiKey"]
+        resp = platforms.http_json("GET", base + "/models", None, headers, timeout=20)
+        return [m.get("id") for m in resp.get("data") or [] if m.get("id")]
+
+    def embed_texts(self, provider, model, texts):
+        base = self._api_base(provider.get("baseUrl"))
+        headers = {}
+        if provider.get("apiKey"):
+            headers["Authorization"] = "Bearer " + provider["apiKey"]
+        resp = platforms.http_json("POST", base + "/embeddings",
+                                   {"model": model, "input": texts}, headers, timeout=60)
+        data = sorted(resp.get("data") or [], key=lambda x: x.get("index", 0))
+        return [d.get("embedding") for d in data]
+
+    def generate_image(self, prompt):
+        """用 media 类型提供商生图，返回图片 bytes。"""
+        prov = None
+        for p in self.config["providers"]:
+            if p.get("type") == "media" and p.get("enabled") and p.get("models"):
+                prov = p
+                break
+        if not prov:
+            raise IOError("还没配生图提供商（模型提供商页新增「语音与生图」类型）")
+        base = self._api_base(prov.get("baseUrl"))
+        headers = {}
+        if prov.get("apiKey"):
+            headers["Authorization"] = "Bearer " + prov["apiKey"]
+        resp = platforms.http_json("POST", base + "/images/generations", {
+            "model": prov["models"][0], "prompt": prompt, "n": 1}, headers, timeout=180)
+        item = (resp.get("data") or [{}])[0]
+        if item.get("b64_json"):
+            return base64.b64decode(item["b64_json"])
+        if item.get("url"):
+            code, raw = platforms.http_req("GET", item["url"], timeout=60)
+            if code >= 400:
+                raise IOError("下载生成图片失败 HTTP %d" % code)
+            return raw
+        raise IOError("生图接口没返回图片")
+
+    # ---------------- 知识库 ----------------
+    def kb_search(self, query, limit=3):
+        results = []
+        q = query.lower()
+        q_grams = set(q[i:i + 2] for i in range(len(q) - 1))
+        embed_prov = next((p for p in self.config["providers"]
+                           if p.get("type") == "embed" and p.get("enabled")
+                           and p.get("models")), None)
+        q_vec = None
+        if embed_prov and any(c.get("vec") for kb in self.kbs
+                              for d in kb["docs"] for c in d["chunks"]):
+            try:
+                q_vec = self.embed_texts(embed_prov, embed_prov["models"][0], [query])[0]
+            except Exception as e:
+                self.log("知识库向量检索失败，改用关键词：" + platforms.cut(e), "WARN")
+        for kb in self.kbs:
+            for doc in kb["docs"]:
+                for chunk in doc["chunks"]:
+                    score = 0.0
+                    if q_vec and chunk.get("vec"):
+                        v = chunk["vec"]
+                        dot = sum(a * b for a, b in zip(q_vec, v))
+                        norm = (sum(a * a for a in q_vec) ** 0.5) * \
+                               (sum(b * b for b in v) ** 0.5) or 1
+                        score = dot / norm
+                    else:
+                        text = chunk["text"].lower()
+                        hits = sum(1 for g in q_grams if g in text)
+                        score = hits / max(1, len(q_grams))
+                    if score > 0.05:
+                        results.append({"kb": kb["name"], "doc": doc["name"],
+                                        "text": chunk["text"], "score": round(score, 3)})
+        results.sort(key=lambda x: -x["score"])
+        return results[:limit]
+
+    # ---------------- 插件 ----------------
+    def _install_hello_plugin(self):
+        d = os.path.join(self.plugins_dir, "hello")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "plugin.json"), "w", encoding="utf-8") as f:
+            json.dump({"id": "hello", "name": "你好示例", "version": "1.0.0",
+                       "author": "SkyBOT",
+                       "description": "示例 Python 插件：发 /hello 或包含「你好」时回复",
+                       "entry": "main.py", "apiVersion": 1,
+                       "permissions": ["message.receive", "message.reply", "log", "config"]},
+                      f, ensure_ascii=False, indent=1)
+        with open(os.path.join(d, "main.py"), "w", encoding="utf-8") as f:
+            f.write('from skybot import Star, command, keyword\n\n\n'
+                    'class Main(Star):\n'
+                    '    @command("hello")\n'
+                    '    async def hello(self, event):\n'
+                    '        self.context.log("hello 指令被触发")\n'
+                    '        count = int(self.context.config("count", "0")) + 1\n'
+                    '        self.context.set_config("count", str(count))\n'
+                    '        yield event.plain_result(f"你好，我是 Python 插件！这是第 {count} 次打招呼。")\n\n'
+                    '    @keyword("你好")\n'
+                    '    def greet(self, event):\n'
+                    '        return "你好呀（来自 Python 插件）"\n')
+        self.config["plugins"]["hello"] = {"enabled": True, "config": {}}
+        self.save_config()
+
+    def scan_plugins(self):
+        self.plugin_meta = {}
+        if not os.path.isdir(self.plugins_dir):
+            return
+        for name in sorted(os.listdir(self.plugins_dir)):
+            d = os.path.join(self.plugins_dir, name)
+            pj = os.path.join(d, "plugin.json")
+            if not os.path.isfile(pj):
+                continue
+            try:
+                with open(pj, encoding="utf-8") as f:
+                    meta = json.load(f)
+            except Exception as e:
+                self.log("插件 %s 的 plugin.json 读不了：%s" % (name, platforms.cut(e)), "WARN")
+                continue
+            meta["_dir"] = d
+            self.plugin_meta[meta.get("id") or name] = meta
+
+    def plugin_enabled(self, pid):
+        return bool((self.config["plugins"].get(pid) or {}).get("enabled", True))
+
+    def load_plugins(self):
+        self.scan_plugins()
+        handlers = []
+        for pid, meta in self.plugin_meta.items():
+            if not self.plugin_enabled(pid):
+                continue
+            if "message.receive" not in (meta.get("permissions") or ["message.receive"]):
+                continue
+            entry = os.path.join(meta["_dir"], meta.get("entry") or "main.py")
+            if not os.path.isfile(entry):
+                self.log("插件 %s 入口文件不存在：%s" % (pid, entry), "WARN")
+                continue
+            try:
+                mod_name = "skybot_plugin_%s_%s" % (re.sub(r"\W", "_", pid), uid())
+                spec = importlib.util.spec_from_file_location(mod_name, entry)
+                mod = importlib.util.module_from_spec(spec)
+                if meta["_dir"] not in sys.path:
+                    sys.path.insert(0, meta["_dir"])
+                spec.loader.exec_module(mod)
+                ctx = pluginapi.Context(self, pid, meta.get("permissions") or [])
+                found = []
+                for attr in dir(mod):
+                    obj = getattr(mod, attr)
+                    if inspect.isclass(obj) and issubclass(obj, pluginapi.Star) \
+                            and obj is not pluginapi.Star:
+                        inst = obj()
+                        inst.context = ctx
+                        for mname in dir(inst):
+                            fn = getattr(inst, mname)
+                            if callable(fn) and hasattr(fn, "_skybot_kind"):
+                                found.append((fn._skybot_kind, fn._skybot_arg, fn))
+                if not found and hasattr(mod, "on_message") and callable(mod.on_message) \
+                        and not hasattr(mod.on_message, "_skybot_kind"):
+                    fn = mod.on_message
+                    found.append(("module", "", lambda ev, f=fn, c=ctx: f(ev, c)))
+                for kind, arg, fn in found:
+                    handlers.append({"plugin_id": pid, "kind": kind, "arg": arg,
+                                     "fn": fn, "ctx": ctx})
+                self.log("插件已加载：%s（%d 个处理器）" % (meta.get("name", pid), len(found)))
+            except Exception as e:
+                self.log("插件 %s 加载失败（中文提示：看插件代码报错，缺库去插件页 pip 装）：%s"
+                         % (pid, platforms.cut(repr(e), 200)), "ERROR")
+        self.plugin_handlers = handlers
+
+    def plugin_config_get(self, pid, key, default=None):
+        return ((self.config["plugins"].get(pid) or {}).get("config") or {}).get(key, default)
+
+    def plugin_config_set(self, pid, key, value):
+        entry = self.config["plugins"].setdefault(pid, {"enabled": True, "config": {}})
+        entry.setdefault("config", {})[key] = value
+        self.save_config_soon()
+
+    def dispatch_plugins(self, rt, msg, event):
+        """返回回复文本列表；None 表示没插件处理。"""
+        text = msg["text"].strip()
+        for h in self.plugin_handlers:
+            kind, arg = h["kind"], h["arg"]
+            if kind == "command":
+                if not (text == "/" + arg or text == arg
+                        or text.startswith("/" + arg + " ")):
+                    continue
+            elif kind == "keyword":
+                if arg not in text:
+                    continue
+            replies = self._call_plugin(h, event)
+            if event._stopped:
+                return replies or []
+            if replies:
+                return replies
+        return None
+
+    def _call_plugin(self, h, event):
+        result_box = {}
+
+        def run():
+            pluginapi.set_current_event(event)
+            try:
+                out = h["fn"](event)
+                replies = []
+                if inspect.isasyncgen(out):
+                    async def collect():
+                        async for item in out:
+                            replies.append(getattr(item, "text", str(item)))
+                    asyncio.run(collect())
+                elif inspect.iscoroutine(out):
+                    val = asyncio.run(out)
+                    if val:
+                        replies.append(getattr(val, "text", str(val)))
+                elif out:
+                    replies.append(getattr(out, "text", str(out)))
+                replies.extend(event._replies)
+                event._replies = []
+                result_box["replies"] = [r for r in replies if r]
+            except Exception as e:
+                self.log("插件 %s 处理消息出错：%s"
+                         % (h["plugin_id"], platforms.cut(repr(e), 200)), "ERROR")
+                result_box["replies"] = []
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(10)
+        if t.is_alive():
+            self.log("插件 %s 处理超过 10 秒，已跳过（线程无法强杀，重启可清理）"
+                     % h["plugin_id"], "WARN")
+            return []
+        return result_box.get("replies") or []
+
+    # ---------------- 消息管线 ----------------
+    def on_message(self, rt, msg):
+        threading.Thread(target=self._handle, args=(rt, msg), daemon=True).start()
+
+    def _handle(self, rt, msg, reply_collector=None):
+        text = (msg.get("text") or "").strip()
+        with self.lock:
+            self.stats["totalMessages"] += 1
+            today = datetime.now().strftime("%Y-%m-%d")
+            self.stats["perDay"][today] = self.stats["perDay"].get(today, 0) + 1
+            user_key = "%s:%s" % (msg["platform"], msg["user_id"])
+            if user_key not in self.stats["users"]:
+                self.stats["users"] = (self.stats["users"] + [user_key])[-2000:]
+            self.stats["recent"] = ([{
+                "platform": msg["platform"], "bot": rt.name, "group": msg["group"],
+                "user": msg["user_id"], "text": text[:120],
+                "time": now_str()}] + self.stats["recent"])[:20]
+            self.save_stats()
+        if not text:
+            return []
+        prof = self.profile_for(rt.bot) or {}
+        replies = []
+
+        def reply(t):
+            if not t:
+                return
+            replies.append(t)
+            if reply_collector is not None:
+                reply_collector.append(t)
+                return
+            rt.send_text(msg["chat_id"], t, {
+                "group": msg["group"], "msg_id": msg["msg_id"],
+                **(msg.get("extra") or {})})
+
+        # 群聊唤醒判断
+        wake = [w.strip() for w in (prof.get("wakeWords") or "").split(",") if w.strip()]
+        woken = msg.get("mentioned") or not msg["group"]
+        body = text
+        for w in wake:
+            if body.startswith(w):
+                woken = True
+                body = body[len(w):].strip(" ：:，,")
+                break
+        if msg["group"] and prof.get("groupOnlyAt", True) and not woken:
+            return replies
+        if not body:
+            body = text
+
+        # 内置指令
+        low = body.lower()
+        if low in ("/help", "help", "帮助", "/帮助"):
+            reply("可用指令：/help 帮助 · /ping 测试 · /状态 看运行状态 · "
+                  "/画图 描述 生成图片 · 直接说话我会用 AI 回复")
+            return replies
+        if low in ("/ping", "ping"):
+            reply("pong，我在的")
+            return replies
+        if low in ("/状态", "状态"):
+            online = sum(1 for r in self.runtimes.values() if r.connected)
+            reply("SkyBOT %s 运行中，在线机器人 %d 个，累计消息 %d 条"
+                  % (VERSION, online, self.stats["totalMessages"]))
+            return replies
+        if body.startswith("/画图") or body.startswith("画图 "):
+            prompt = body.replace("/画图", "", 1).replace("画图", "", 1).strip()
+            if not prof.get("imageEnabled", True):
+                reply("生图没开，去配置文件里打开「识图 / 生图」")
+                return replies
+            try:
+                img = self.generate_image(prompt)
+                if reply_collector is not None:
+                    reply("[图片] " + prompt)
+                elif not rt.send_image(msg["chat_id"], img, "skybot.jpg", prompt):
+                    reply("图片生成了但这个平台发不出去")
+            except Exception as e:
+                reply("生图失败：" + platforms.cut(e, 120))
+            return replies
+
+        # 关键词回复
+        for item in prof.get("keywordReplies") or []:
+            if item.get("k") and item["k"] in body:
+                reply(item.get("v", ""))
+                return replies
+
+        # 插件
+        event = pluginapi.Event({**msg, "text": body}, rt)
+        plugin_replies = self.dispatch_plugins(rt, {**msg, "text": body}, event)
+        if plugin_replies is not None:
+            for r in plugin_replies:
+                reply(r)
+            return replies
+
+        # AI
+        persona = self.persona_by_id(prof.get("personaId")) or {}
+        system = persona.get("prompt", "")
+        style = prof.get("style")
+        if style and style != "自然口语":
+            system += "\n回复风格：%s。" % style
+        if prof.get("kbEnabled", True) and self.kbs:
+            hits = self.kb_search(body, 3)
+            if hits:
+                system += "\n\n参考知识库内容（优先按这里回答，不知道就说不知道）：\n" + \
+                    "\n---\n".join(h["text"] for h in hits)
+        key = (rt.id, msg["chat_id"])
+        hist = self.history.setdefault(key, [])
+        rounds = int(prof.get("contextRounds") or 20)
+        messages = [{"role": "system", "content": system}] if system else []
+        messages += hist[-rounds * 2:]
+        messages.append({"role": "user", "content": body})
+        prov = self.provider_by_id(prof.get("providerId"))
+        answer = None
+        errors = []
+        candidates = [(prov, prof.get("model"))]
+        backup = self.provider_by_id(prof.get("backupProviderId"))
+        if backup and prof.get("backupModel"):
+            candidates.append((backup, prof["backupModel"]))
+        for p, model in candidates:
+            if not p or not p.get("enabled", True):
+                continue
+            base = p.get("baseUrl") or ""
+            if not p.get("apiKey") and "127.0.0.1" not in base and "localhost" not in base:
+                errors.append("%s：还没填 API Key" % p.get("name"))
+                continue
+            try:
+                answer = self.ai_chat(p, model, messages,
+                                      float(persona.get("temperature", 0.7)))
+                break
+            except Exception as e:
+                errors.append("%s：%s" % (p.get("name"), platforms.cut(e, 100)))
+                with self.lock:
+                    self.stats["aiCalls"] += 1
+                    self.save_stats()
+        if answer is None:
+            if not prov:
+                reply("还没配好模型：去控制台「模型提供商」填 API Key，"
+                      "再到「配置文件」选模型")
+            else:
+                reply("模型调用失败（" + "；".join(errors) + "），检查 Key 和网络")
+                self.log("AI 回复失败：" + "；".join(errors), "ERROR")
+            return replies
+        hist.append({"role": "user", "content": body})
+        hist.append({"role": "assistant", "content": answer})
+        self.history[key] = hist[-80:]
+        reply(answer)
+        return replies
+
+    # ---------------- 未来任务 ----------------
+    def task_next_run(self, task, after=None):
+        after = after or datetime.now()
+        sch = task.get("schedule") or {}
+        typ = sch.get("type", "daily")
+        if typ == "once":
+            try:
+                t = datetime.strptime(sch.get("onceAt", ""), "%Y-%m-%d %H:%M")
+            except Exception:
+                return None
+            return t if t > after else None
+        if typ == "interval":
+            minutes = max(1, int(sch.get("intervalMin") or 60))
+            base = task.get("lastRunTs")
+            if base:
+                t = datetime.fromtimestamp(base) + timedelta(minutes=minutes)
+                while t <= after:
+                    t += timedelta(minutes=minutes)
+                return t
+            return after + timedelta(minutes=minutes)
+        hh, mm = 8, 0
+        m = re.match(r"(\d{1,2}):(\d{2})", sch.get("time", "08:00"))
+        if m:
+            hh, mm = int(m.group(1)) % 24, int(m.group(2)) % 60
+        t = after.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if typ == "weekly":
+            weekday = int(sch.get("weekday") or 0)  # 0=周一
+            delta = (weekday - t.weekday()) % 7
+            t += timedelta(days=delta)
+            if t <= after:
+                t += timedelta(days=7)
+            return t
+        if t <= after:
+            t += timedelta(days=1)
+        return t
+
+    def scheduler_loop(self):
+        while True:
+            time.sleep(5)
+            if not self.running:
+                continue
+            now = datetime.now()
+            changed = False
+            for task in self.config["tasks"]:
+                if not task.get("enabled"):
+                    continue
+                nxt = task.get("nextRunTs")
+                if not nxt:
+                    t = self.task_next_run(task, now)
+                    task["nextRunTs"] = t.timestamp() if t else None
+                    changed = True
+                    continue
+                if now.timestamp() >= nxt:
+                    self._run_task(task)
+                    t = self.task_next_run(task, now)
+                    task["nextRunTs"] = t.timestamp() if t else None
+                    if (task.get("schedule") or {}).get("type") == "once":
+                        task["enabled"] = False
+                    changed = True
+            if changed:
+                self.save_config()
+
+    def _run_task(self, task):
+        action = task.get("action") or {}
+        task["lastRunTs"] = time.time()
+        try:
+            text = action.get("text", "")
+            if action.get("type") == "ai":
+                text = self.ai_oneshot(action.get("text", ""))
+                if not text:
+                    raise IOError("AI 生成失败（检查模型配置）")
+            rt = self.runtimes.get(action.get("botId"))
+            if not rt or not rt.connected:
+                raise IOError("目标机器人没在线")
+            ok = rt.send_text(action.get("target", ""), text,
+                              {"group": bool(action.get("group"))})
+            if not ok:
+                raise IOError("发送失败，看日志")
+            task["lastResult"] = "成功"
+            self.log("未来任务「%s」已执行" % task.get("name"))
+        except Exception as e:
+            task["lastResult"] = "失败：" + platforms.cut(e, 80)
+            self.log("未来任务「%s」失败：%s" % (task.get("name"), platforms.cut(e)), "ERROR")
+
+    # ---------------- pip ----------------
+    def pip_run(self, args, timeout=300):
+        python = sys.executable
+        cand = os.path.join(os.path.dirname(python), "python.exe")
+        if os.path.exists(cand):
+            python = cand
+        env = dict(os.environ)
+        # 首次用 pip 时把内嵌 pip wheel 解到 data/pipboot（已在 python312._pth 里）
+        boot = os.path.join(self.data_dir, "pipboot")
+        if not os.path.isdir(os.path.join(boot, "pip")):
+            wheel = os.path.join(APP_DIR, "pip.whl")
+            if os.path.isfile(wheel):
+                os.makedirs(boot, exist_ok=True)
+                with zipfile.ZipFile(wheel) as z:
+                    z.extractall(boot)
+        env["PYTHONPATH"] = boot + os.pathsep + env.get("PYTHONPATH", "")
+        env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+        proc = subprocess.run([python, "-m", "pip"] + args, capture_output=True,
+                              text=True, timeout=timeout, env=env)
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+    def pip_list(self):
+        out = []
+        if not os.path.isdir(self.pylibs_dir):
+            return out
+        for name in sorted(os.listdir(self.pylibs_dir)):
+            if not name.endswith(".dist-info"):
+                continue
+            meta_path = os.path.join(self.pylibs_dir, name, "METADATA")
+            pkg, version = name[:-10].rsplit("-", 1) if "-" in name[:-10] else (name[:-10], "")
+            try:
+                with open(meta_path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if line.startswith("Name:"):
+                            pkg = line[5:].strip()
+                        elif line.startswith("Version:"):
+                            version = line[8:].strip()
+                        elif not line.strip():
+                            break
+            except Exception:
+                pass
+            size = 0
+            record = os.path.join(self.pylibs_dir, name, "RECORD")
+            try:
+                with open(record, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        p = os.path.join(self.pylibs_dir, line.split(",")[0])
+                        if os.path.isfile(p):
+                            size += os.path.getsize(p)
+            except Exception:
+                pass
+            out.append({"name": pkg, "version": version,
+                        "size": round(size / 1024 / 1024, 2)})
+        return out
+
+    def pip_uninstall(self, pkg):
+        removed = False
+        for name in os.listdir(self.pylibs_dir):
+            if not name.endswith(".dist-info"):
+                continue
+            dist = name[:-10]
+            dist_pkg = dist.rsplit("-", 1)[0] if "-" in dist else dist
+            if dist_pkg.lower().replace("_", "-") != pkg.lower().replace("_", "-"):
+                continue
+            record = os.path.join(self.pylibs_dir, name, "RECORD")
+            try:
+                with open(record, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        rel = line.split(",")[0].strip()
+                        p = os.path.normpath(os.path.join(self.pylibs_dir, rel))
+                        if p.startswith(self.pylibs_dir) and os.path.isfile(p):
+                            os.remove(p)
+            except Exception:
+                pass
+            shutil.rmtree(os.path.join(self.pylibs_dir, name), ignore_errors=True)
+            removed = True
+        # 清空目录
+        for root, dirs, files in os.walk(self.pylibs_dir, topdown=False):
+            for d in dirs:
+                p = os.path.join(root, d)
+                if not os.listdir(p):
+                    os.rmdir(p)
+        return removed
+
+    # ---------------- 状态汇总（给界面，密钥脱敏） ----------------
+    def public_state(self):
+        cfg = json.loads(json.dumps(self.config, ensure_ascii=False))
+        for bot in cfg["bots"]:
+            for k in list(bot.get("cfg", {})):
+                if k in SECRET_KEYS and bot["cfg"][k]:
+                    bot["cfg"][k] = ""
+                    bot["cfg"]["has_" + k] = True
+            wx = bot.pop("wx", {}) or {}
+            bot["wxLoggedIn"] = bool(wx.get("token"))
+            meta = PLATFORM_META[bot["platform"]]
+            bot["platLabel"], bot["letter"], bot["color"], bot["extra"] = \
+                meta[1], meta[2], meta[3], meta[4]
+            rt = self.runtimes.get(bot["id"])
+            bot["connected"] = bool(rt and rt.connected)
+            bot["status"] = rt.status if rt else ("已启用，服务未启动" if bot["enabled"]
+                                                  else "未启用")
+            bot["qrContent"] = getattr(rt, "qr_content", "") if rt else ""
+            bot["inviteUrl"] = rt.invite_url() if rt and hasattr(rt, "invite_url") else ""
+            bot["selfId"] = getattr(rt, "self_id", "") if rt else ""
+        for prov in cfg["providers"]:
+            prov["hasKey"] = bool(prov.pop("apiKey", ""))
+        cfg["settings"].pop("adminPassHash", None)
+        cfg["settings"].pop("adminSalt", None)
+        cfg["settings"]["hasAdminPassword"] = bool(
+            self.config["settings"].get("adminPassHash"))
+        today = datetime.now().strftime("%Y-%m-%d")
+        days = []
+        for i in range(6, -1, -1):
+            d = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
+            days.append({"date": d, "label": "今天" if i == 0 else
+                         ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+                         [datetime.strptime(d, "%Y-%m-%d").weekday()],
+                         "count": self.stats["perDay"].get(d, 0)})
+        plugins = []
+        for pid, meta in self.plugin_meta.items():
+            plugins.append({
+                "id": pid, "name": meta.get("name", pid),
+                "version": meta.get("version", ""), "author": meta.get("author", ""),
+                "description": meta.get("description", ""),
+                "permissions": meta.get("permissions") or [],
+                "dependencies": meta.get("dependencies") or [],
+                "repo": meta.get("repo", ""),
+                "enabled": self.plugin_enabled(pid),
+            })
+        kbs = []
+        for kb in self.kbs:
+            kbs.append({"id": kb["id"], "name": kb["name"],
+                        "docs": [{"name": d["name"], "chunks": len(d["chunks"])}
+                                 for d in kb["docs"]],
+                        "chunks": sum(len(d["chunks"]) for d in kb["docs"])})
+        tasks = []
+        for t in cfg["tasks"]:
+            tt = dict(t)
+            nxt = t.get("nextRunTs")
+            if t.get("enabled") and not nxt:
+                nt = self.task_next_run(t)
+                nxt = nt.timestamp() if nt else None
+            tt["nextRun"] = datetime.fromtimestamp(nxt).strftime("%m-%d %H:%M") if nxt else "—"
+            tasks.append(tt)
+        return {
+            "version": VERSION, "running": self.running,
+            "uptimeSec": int(time.time() - self.run_started) if self.running else 0,
+            "config": cfg, "plugins": plugins, "kbs": kbs, "tasks": tasks,
+            "stats": {
+                "todayMessages": self.stats["perDay"].get(today, 0),
+                "totalMessages": self.stats["totalMessages"],
+                "onlineBots": sum(1 for r in self.runtimes.values() if r.connected),
+                "totalBots": len(cfg["bots"]),
+                "users": len(self.stats["users"]),
+                "aiCalls": self.stats["aiCalls"],
+                "aiOkRate": round(100 * self.stats["aiOk"] / self.stats["aiCalls"], 1)
+                            if self.stats["aiCalls"] else 100,
+                "tokens": self.stats["tokens"],
+                "days": days, "recent": self.stats["recent"],
+                "dataDir": self.data_dir,
+                "dataSizeMB": round(dir_size(self.data_dir) / 1024 / 1024, 1),
+                "logSizeMB": round((os.path.getsize(self.log_path)
+                                    if os.path.exists(self.log_path) else 0) / 1024 / 1024, 2),
+                "pythonVersion": sys.version.split()[0],
+            },
+        }
+
+
+def dir_size(path):
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except Exception:
+                pass
+    return total
+
+
+# ---------------- 控制台 HTTP 服务 + 启动 ----------------
+def open_console(url):
+    """优先 Edge app 窗口（像独立软件），没有就默认浏览器。"""
+    if sys.platform.startswith("win"):
+        candidates = [
+            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%LocalAppData%\Microsoft\Edge\Application\msedge.exe"),
+        ]
+        for exe in candidates:
+            if os.path.isfile(exe):
+                subprocess.Popen([exe, "--app=" + url, "--window-size=1280,860"])
+                return "edge-app"
+    webbrowser.open(url)
+    return "browser"
+
+
+def serve(core, port, lan):
+    sys.modules.setdefault("main", sys.modules[__name__])
+    from api import Api
+    ui_path = os.path.join(APP_DIR, "ui.html")
+    with open(ui_path, encoding="utf-8") as f:
+        ui_html = f.read()
+    api = Api(core, ui_html)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _send(self, code, payload, headers=None):
+            if isinstance(payload, tuple) and payload and payload[0] == "__raw__":
+                _, data, ctype, filename = payload
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition",
+                                 "attachment; filename*=UTF-8''" +
+                                 urllib.parse.quote(filename))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8") \
+                if not isinstance(payload, bytes) else payload
+            self.send_response(code)
+            self.send_header("Content-Type",
+                             "application/json; charset=utf-8"
+                             if not isinstance(payload, bytes)
+                             else "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _dispatch(self, method):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+            body = {}
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                raw = self.rfile.read(length)
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    body = {}
+            if path in ("/", "/index.html"):
+                if api.need_login(self):
+                    self._send(200, LOGIN_HTML.encode("utf-8"))
+                else:
+                    self._send(200, ui_html.encode("utf-8"))
+                return
+            if path == "/favicon.ico":
+                self._send(204, b"")
+                return
+            result = api.handle(self, method, path, query, body)
+            self._send(result[0], result[1], result[2] if len(result) > 2 else None)
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+    host = "0.0.0.0" if lan else "127.0.0.1"
+    last_err = None
+    for p in range(port, port + 10):
+        try:
+            server = ThreadingHTTPServer((host, p), Handler)
+            return server, p
+        except OSError as e:
+            last_err = e
+    raise IOError("控制台端口 %d-%d 都被占用：%s" % (port, port + 9, last_err))
+
+
+LOGIN_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>SkyBOT 登录</title><style>body{font-family:"Microsoft YaHei",sans-serif;
+background:linear-gradient(160deg,#e9f3fe,#dcecfb);display:grid;place-items:center;
+height:100vh;margin:0}.card{background:#fff;border-radius:16px;padding:32px;width:320px;
+box-shadow:0 8px 28px rgba(47,140,255,.15)}h1{font-size:20px;color:#16324f}
+input{width:100%;padding:10px;border:1px solid #d7e6f5;border-radius:10px;box-sizing:border-box}
+button{width:100%;margin-top:14px;padding:11px;border:none;border-radius:11px;color:#fff;
+background:linear-gradient(90deg,#2f8cff,#57b6ff);font-weight:600;cursor:pointer}
+#err{color:#ef5b6b;font-size:13px;margin-top:10px}</style></head><body>
+<div class="card"><h1>SkyBOT 控制台</h1><p style="color:#6b87a3;font-size:13px">
+局域网访问需要管理员密码</p><input id="pw" type="password" placeholder="管理员密码"
+onkeydown="if(event.key==='Enter')go()"><button onclick="go()">登录</button>
+<div id="err"></div></div><script>
+async function go(){const r=await fetch('/api/login',{method:'POST',
+headers:{'Content-Type':'application/json','X-Skybot':'1'},
+body:JSON.stringify({password:document.getElementById('pw').value})});
+if(r.ok)location.reload();else document.getElementById('err').textContent='密码不对';}
+</script></body></html>"""
+
+
+def already_running(port):
+    try:
+        code, raw = platforms.http_req(
+            "GET", "http://127.0.0.1:%d/api/ping" % port, timeout=2)
+        return code == 200 and b'"skybot"' in raw
+    except Exception:
+        return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default=os.environ.get("SKYBOT_DATA_DIR", ""))
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    data_dir = args.data_dir or os.path.join(
+        os.path.dirname(os.path.dirname(APP_DIR)), "skybot-data") \
+        if os.path.basename(APP_DIR) == "app" else os.path.join(APP_DIR, "skybot-data")
+    data_dir = os.path.abspath(data_dir)
+    core = Core(data_dir)
+    settings = core.config["settings"]
+    port = args.port or int(settings.get("port") or DEFAULT_PORT)
+    if already_running(port):
+        core.log("SkyBOT 已经在运行，打开已有控制台")
+        if not args.no_browser:
+            open_console("http://127.0.0.1:%d/" % port)
+        return
+    server, real_port = serve(core, port, bool(settings.get("lan")))
+    url = "http://127.0.0.1:%d/" % real_port
+    core.log("SkyBOT %s 控制台已启动：%s（数据目录 %s）" % (VERSION, url, data_dir))
+    threading.Thread(target=core.scheduler_loop, daemon=True).start()
+    if core.config.get("running"):
+        core.start_all()
+        core.log("上次退出时服务是开着的，已自动恢复机器人连接")
+    if not args.no_browser and settings.get("openBrowser", True):
+        threading.Timer(0.6, lambda: open_console(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        core.stop_all()
+
+
+if __name__ == "__main__":
+    main()
