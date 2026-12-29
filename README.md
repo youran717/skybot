@@ -2,7 +2,7 @@
 
 Sky Bot 是一个开源 AI 机器人框架，有安卓版和 Windows 版。打开就能连接微信、QQ 和模型接口，不需要先装 Termux、Docker 或一整套服务器环境。
 
-当前版本：**0.2.3-test**（测试版，安卓 + Windows）
+当前版本：**0.2.4-test**（测试版，安卓 + Windows）
 
 官网：https://youran717.github.io/skybot/
 
@@ -20,15 +20,16 @@ Sky Bot 是一个开源 AI 机器人框架，有安卓版和 Windows 版。打�
 - **个性化**：机器人名字和头像可上传切换，主题色、浅色 / 深色 / 跟随系统、字体大小等可调。
 - **安卓保活**：前台服务、唤醒锁、悬浮窗小球、通知和忽略电池优化引导，降低后台被杀概率。
 - **首次设置**：启动页、功能介绍、本机管理员用户名/密码，以及隐私协议、使用协议、开源协议勾选。
+- **插件扩展面板 + AstrBot 插件适配**（0.2.4 新增）：插件带 `pages/<页>/index.html` 才显示面板入口；`_conf_schema.json` 渲染配置表单；AstrBot 插件（metadata.yaml+main.py）填链接导入运行基础指令。市场只显示 SkyBOT 插件（topic `skybot-plugin`），不抓 AstrBot 市场。
 - **AstrBot 配置导入 / 导出**（0.2.3 新增，安卓与 Windows 同一口径）：可导入 AstrBot 的 `cmd_config.json`（提供商、人格、平台连接），也可导出成 AstrBot 能认的格式；导出默认脱敏不带密钥，导入的机器人一律先禁用，避免和正在跑的 AstrBot 抢同一账号。
-- **Windows 免安装版**：单文件 `skybot-windows-0.2.3-test.exe`（约 24MB），双击运行，首次在 exe 同目录生成 `skybot-data` 数据文件夹；控制台用 Edge 应用窗口打开（没有 Edge 用默认浏览器），端口默认 6185 被占自动顺延。源码在 [`windows/`](windows/)。
+- **Windows 免安装版**：单文件 `skybot-windows-0.2.4-test.exe`（约 24MB），双击运行，首次在 exe 同目录生成 `skybot-data` 数据文件夹；控制台用 Edge 应用窗口打开（没有 Edge 用默认浏览器），端口默认 6185 被占自动顺延。源码在 [`windows/`](windows/)。
 
 ## 安装
 
 安装包在 [GitHub Releases](https://github.com/youran717/skybot/releases) 发布：
 
-- **安卓**：`skybot-0.2.3-test.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
-- **Windows**：`skybot-windows-0.2.3-test.exe`，免安装，双击运行；数据在 exe 同目录 `skybot-data/`，更新 exe 不动里面的配置、插件和知识库。关窗口不退出，退出在系统设置危险区。
+- **安卓**：`skybot-0.2.4-test.apk`，需要安卓 8.0（API 26）或更高版本、arm64 设备。
+- **Windows**：`skybot-windows-0.2.4-test.exe`，免安装，双击运行；数据在 exe 同目录 `skybot-data/`，更新 exe 不动里面的配置、插件和知识库。关窗口不退出，退出在系统设置危险区。
 
 第一次打开时：
 
@@ -76,7 +77,7 @@ cd windows
 ZIG=/path/to/zig python3 build.py
 ```
 
-默认生成 `windows/skybot-windows-0.2.3-test.exe`（可用 `OUT_EXE` 改路径）。详见 [`windows/README.md`](windows/README.md)。
+默认生成 `windows/skybot-windows-0.2.4-test.exe`（可用 `OUT_EXE` 改路径）。详见 [`windows/README.md`](windows/README.md)。
 
 ## Python 插件开发
 

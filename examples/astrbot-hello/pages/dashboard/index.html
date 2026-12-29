@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>你好 AstrBot 示例面板</title>
+<style>body{font-family:sans-serif;margin:20px;color:#123}input{width:100%;padding:10px;margin:8px 0}button{padding:10px 18px}</style>
+</head><body>
+<h2>你好 AstrBot 示例面板</h2>
+<p>这个页面来自插件的 pages/dashboard/index.html，在 SkyBOT App 内打开。</p>
+<label>问候语（对应 _conf_schema 的 greeting）</label>
+<input id="greeting" placeholder="你好">
+<button id="save">保存配置</button>
+<p id="msg"></p>
+<script>
+function load(){ try{ var c=window.skybot.getConfig(); document.getElementById('greeting').value=c.greeting||''; }catch(e){} }
+window.addEventListener('skybot-ready', load); load();
+document.getElementById('save').onclick=function(){
+  window.skybot.setConfig({greeting:document.getElementById('greeting').value});
+  document.getElementById('msg').textContent='已保存，发 /ahello 试试';
+};
+</script></body></html>

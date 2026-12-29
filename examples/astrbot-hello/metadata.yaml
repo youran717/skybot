@@ -1,0 +1,6 @@
+name: astrbot_plugin_hello
+display_name: 你好 AstrBot 示例
+desc: AstrBot 兼容示例：/ahello 名字、/acount、关键词
+version: v1.2.0
+author: tester
+repo: https://github.com/example/astrbot_plugin_hello

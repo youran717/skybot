@@ -141,3 +141,32 @@ def on_message(event, ctx):
 - 上市场：仓库按命名规范起名 + 加 Topic `skybot-plugin`，
   发布 Release 并上传插件包 zip，就会出现在 App 的插件市场里。
 - 示例插件：`examples/hello-python/`，App 插件页也可一键安装。
+
+## AstrBot 插件兼容（0.2.4 起）
+
+市场只显示 SkyBOT 插件（GitHub topic `skybot-plugin`），不抓 AstrBot 市场。
+AstrBot 插件由用户自己填链接导入：插件页「导入 AstrBot 插件」填 GitHub
+仓库链接（没有 Release 安装包会自动下源码包）或 zip 直链，也可以点右下角
+加号导入本地 zip。包内要有 `metadata.yaml` + `main.py`（可带
+`_conf_schema.json`、`pages/<页>/index.html`、`requirements.txt`）。
+
+兼容层提供常用 API：`astrbot.api.star` 的 `Star/Context/register`、
+`astrbot.api.event` 的 `filter.command/command_group/regex/event_message_type`、
+`AstrMessageEvent`（`plain_result/chain_result/get_sender_id` 等）、
+`astrbot.api.message_components` 常用组件、`astrbot.api.logger`。
+指令参数按注解转换（`name: str`、`n: int`、`GreedyStr`）。深度 API
+（LLM 工具、平台内部对象等）只做空实现，不保证全兼容。示例见
+`examples/astrbot-hello/`。
+
+插件带 `pages/<页>/index.html` 时，已安装列表显示「打开面板」，在 App 内
+WebView 打开；没带不显示。面板页面可用注入的 bridge 读写配置：
+
+```js
+const cfg = window.skybot.getConfig();      // 或 SkyBOTBridge.getConfig() 返回 JSON 字符串
+window.skybot.setConfig({greeting: "哈喽"}); // 保存并重载插件
+```
+
+插件带 `_conf_schema.json` 时显示「插件配置」，App 按 schema 原生渲染表单
+（string/text/int/float/bool/options/list/object），保存后传给插件
+`config`（AstrBot 插件 `__init__(context, config)` 收到，`config.save_config()`
+可回写）。

@@ -55,7 +55,7 @@ public class PluginManager {
     };
     static final long MAX_PLUGIN_BYTES = 20L * 1024 * 1024;
     static final int API_VERSION = 1;
-    static final String RUNTIME_VERSION = "3.14.2-2";
+    static final String RUNTIME_VERSION = "3.14.2-3"; // -3: AstrBot 兼容层宿主，触发重解压
     static final long DISPATCH_TIMEOUT_MS = 10000;
     static final long LOAD_TIMEOUT_MS = 30000;
 
@@ -70,6 +70,10 @@ public class PluginManager {
         public boolean loaded = false;
         public String error = "";
         public String warning = "";   // 命名不规范等中文提示，不拦安装
+        public String format = "skybot"; // skybot=plugin.json / astrbot=metadata.yaml 兼容
+        public List<String> pages = new ArrayList<String>(); // pages/<页>/index.html 的页名，有才显示面板入口
+        public boolean hasConfigSchema = false; // 有 _conf_schema.json 才显示配置表单入口
+        public String rootPrefix = "";  // zip 内插件根目录前缀（GitHub 源码包的 仓库-分支/）
 
         public String permissionText() {
             if (permissions.isEmpty()) return "未声明权限";
@@ -363,29 +367,154 @@ public class PluginManager {
         hostDirty = true;
     }
 
+    /** 解析 AstrBot metadata.yaml（只取顶层简单键值，不引 YAML 库）。 */
+    public static java.util.Map<String, String> parseMetadataYaml(String text) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<String, String>();
+        for (String rawLine : text.split("\n")) {
+            String line = rawLine.replace("\r", "");
+            if (line.startsWith(" ") || line.startsWith("\t") || line.startsWith("#"))
+                continue;
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            String key = line.substring(0, colon).trim();
+            String val = line.substring(colon + 1).trim();
+            if ((val.startsWith("\"") && val.endsWith("\"") && val.length() >= 2)
+                    || (val.startsWith("'") && val.endsWith("'") && val.length() >= 2))
+                val = val.substring(1, val.length() - 1);
+            if (key.length() > 0 && val.length() > 0 && !out.containsKey(key))
+                out.put(key, val);
+        }
+        return out;
+    }
+
+    /** AstrBot metadata.yaml -> PluginInfo（兼容格式，权限默认全给，安装前已确认）。 */
+    public static PluginInfo parseAstrBotMetadata(String yaml, String fallbackId)
+            throws Exception {
+        java.util.Map<String, String> m = parseMetadataYaml(yaml);
+        PluginInfo p = new PluginInfo();
+        p.format = "astrbot";
+        String rawName = m.containsKey("name") ? m.get("name") : fallbackId;
+        p.id = rawName == null ? "" : rawName.trim().toLowerCase()
+            .replaceAll("[^a-z0-9._-]", "-");
+        if (p.id.length() == 0) p.id = "astrbot-plugin";
+        if (p.id.length() > 64) p.id = p.id.substring(0, 64);
+        p.name = m.containsKey("display_name") ? m.get("display_name")
+            : (rawName == null ? p.id : rawName);
+        p.version = m.containsKey("version") ? m.get("version") : "1.0.0";
+        p.author = m.containsKey("author") ? m.get("author") : "";
+        p.description = m.containsKey("desc") ? m.get("desc")
+            : (m.containsKey("description") ? m.get("description") : "");
+        p.repo = m.containsKey("repo") ? m.get("repo") : "";
+        p.entry = "main.py";
+        for (String perm : KNOWN_PERMISSIONS) p.permissions.add(perm);
+        return p;
+    }
+
+    /** 扫已安装目录：pages/<页>/index.html 列表 + 有没有 _conf_schema.json。 */
+    static void scanPagesAndSchema(PluginInfo p, File dir) {
+        p.pages.clear();
+        File pagesDir = new File(dir, "pages");
+        File[] kids = pagesDir.listFiles();
+        if (kids != null) {
+            java.util.Arrays.sort(kids);
+            for (File k : kids)
+                if (k.isDirectory() && new File(k, "index.html").exists())
+                    p.pages.add(k.getName());
+        }
+        p.hasConfigSchema = new File(dir, "_conf_schema.json").exists();
+    }
+
     PluginInfo readDirManifest(File dir) throws Exception {
         File manifest = new File(dir, "plugin.json");
-        if (!manifest.exists()) throw new IOException("没有 plugin.json（插件清单）");
-        String json = readStream(new FileInputStream(manifest), 1024 * 1024);
-        PluginInfo p = parseManifest(new JSONObject(json));
+        PluginInfo p;
+        if (manifest.exists()) {
+            String json = readStream(new FileInputStream(manifest), 1024 * 1024);
+            p = parseManifest(new JSONObject(json));
+        } else if (new File(dir, "metadata.yaml").exists()) {
+            String yaml = readStream(new FileInputStream(
+                new File(dir, "metadata.yaml")), 256 * 1024);
+            p = parseAstrBotMetadata(yaml, dir.getName());
+        } else {
+            throw new IOException("没有 plugin.json（SkyBOT 插件）也没有 "
+                + "metadata.yaml（AstrBot 插件），不是可识别的插件包");
+        }
         if (!new File(dir, p.entry).exists())
             throw new IOException("包里没有 " + p.entry + "（插件入口文件）");
+        scanPagesAndSchema(p, dir);
+        File req = new File(dir, "requirements.txt");
+        if (req.exists() && p.dependencies.isEmpty()) {
+            String text = readStream(new FileInputStream(req), 64 * 1024);
+            for (String line : text.split("\n")) {
+                String d = line.trim();
+                if (d.length() == 0 || d.startsWith("#") || d.startsWith("-")) continue;
+                int hash = d.indexOf(" #");
+                if (hash > 0) d = d.substring(0, hash).trim();
+                if (validPipSpec(d)) p.dependencies.add(d);
+            }
+        }
         return p;
     }
 
     PluginInfo readPackageManifest(File f) throws Exception {
         ZipFile zip = new ZipFile(f);
         try {
-            ZipEntry manifest = zip.getEntry("plugin.json");
-            if (manifest == null) throw new IOException("包里没有 plugin.json（插件清单）");
-            String json = readStream(zip.getInputStream(manifest), 1024 * 1024);
-            PluginInfo p = parseManifest(new JSONObject(json));
-            if (zip.getEntry(p.entry) == null) {
+            // 找插件根：plugin.json / metadata.yaml 所在目录最浅的一处。
+            // GitHub 源码包是 仓库-分支/metadata.yaml，本地打包常在根目录。
+            String prefix = null;
+            boolean astrbot = false;
+            java.util.Enumeration<? extends ZipEntry> en = zip.entries();
+            while (en.hasMoreElements()) {
+                String name = en.nextElement().getName();
+                if (name.startsWith("__MACOSX/")) continue;
+                boolean isJson = name.equals("plugin.json")
+                    || name.endsWith("/plugin.json");
+                boolean isYaml = name.equals("metadata.yaml")
+                    || name.endsWith("/metadata.yaml");
+                if (!isJson && !isYaml) continue;
+                String dir = name.substring(0,
+                    name.length() - (isJson ? "plugin.json" : "metadata.yaml").length());
+                if (prefix == null || dir.length() < prefix.length()) {
+                    prefix = dir;
+                    astrbot = isYaml;
+                }
+            }
+            if (prefix == null) {
                 if (zip.getEntry("classes.dex") != null)
                     throw new IOException("这是旧版 Java 插件包，已不再支持，"
-                        + "请用 Python 写插件（包内放 plugin.json + main.py）");
-                throw new IOException("包里没有 " + p.entry + "（插件入口文件）");
+                        + "请用 Python 写插件（SkyBOT：plugin.json + main.py；"
+                        + "AstrBot：metadata.yaml + main.py）");
+                throw new IOException("包里没有 plugin.json（SkyBOT 插件）也没有 "
+                    + "metadata.yaml（AstrBot 插件），不是可识别的插件包");
             }
+            PluginInfo p;
+            if (astrbot) {
+                String yaml = readStream(zip.getInputStream(
+                    zip.getEntry(prefix + "metadata.yaml")), 256 * 1024);
+                String fallback = prefix.replace("/", "");
+                p = parseAstrBotMetadata(yaml,
+                    fallback.length() > 0 ? fallback : "astrbot-plugin");
+            } else {
+                String json = readStream(zip.getInputStream(
+                    zip.getEntry(prefix + "plugin.json")), 1024 * 1024);
+                p = parseManifest(new JSONObject(json));
+            }
+            p.rootPrefix = prefix;
+            if (zip.getEntry(prefix + p.entry) == null)
+                throw new IOException("包里没有 " + p.entry + "（插件入口文件）");
+            // pages 面板与配置 schema（zip 内预扫，确认弹窗就能提示）
+            java.util.Enumeration<? extends ZipEntry> en2 = zip.entries();
+            while (en2.hasMoreElements()) {
+                String name = en2.nextElement().getName();
+                if (!name.startsWith(prefix)) continue;
+                String rel = name.substring(prefix.length());
+                if (rel.equals("_conf_schema.json")) p.hasConfigSchema = true;
+                if (rel.startsWith("pages/") && rel.endsWith("/index.html")) {
+                    String page = rel.substring(6, rel.length() - 11);
+                    if (page.length() > 0 && !page.contains("/"))
+                        p.pages.add(page);
+                }
+            }
+            Collections.sort(p.pages);
             return p;
         } finally {
             zip.close();
@@ -428,6 +557,74 @@ public class PluginManager {
             return "Python 3.14 解释器运行中，已加载 " + hostLoadedIds.size() + " 个插件";
         if (hostError.length() > 0) return "Python 解释器异常：" + hostError;
         return "Python 3.14 解释器已内置，启用插件后自动启动";
+    }
+
+    // ---------------- 插件配置（_conf_schema 表单 / 面板 bridge / 宿主共用） ----------------
+    /** 读 _conf_schema.json（没有或坏了返回 null）。 */
+    public JSONObject readConfigSchema(PluginInfo p) {
+        if (p == null || p.file == null) return null;
+        File f = new File(p.file, "_conf_schema.json");
+        if (!f.exists()) return null;
+        try {
+            return new JSONObject(readStream(new FileInputStream(f), 1024 * 1024));
+        } catch (Exception e) {
+            core.log("插件「" + p.name + "」_conf_schema.json 解析失败：" + e.getMessage());
+            return null;
+        }
+    }
+
+    /** schema 里各字段的默认值（object 递归 items）。 */
+    public static JSONObject schemaDefaults(JSONObject schema) {
+        JSONObject out = new JSONObject();
+        if (schema == null) return out;
+        Iterator<String> keys = schema.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            JSONObject field = schema.optJSONObject(k);
+            if (field == null) continue;
+            try {
+                if ("object".equals(field.optString("type"))) {
+                    JSONObject sub = schemaDefaults(field.optJSONObject("items"));
+                    JSONObject def = field.optJSONObject("default");
+                    if (def != null) {
+                        Iterator<String> dk = def.keys();
+                        while (dk.hasNext()) { String d = dk.next(); sub.put(d, def.get(d)); }
+                    }
+                    out.put(k, sub);
+                } else if (field.has("default")) {
+                    out.put(k, field.get("default"));
+                }
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    /** 插件当前配置：schema 默认值打底，已保存值覆盖，旧版字符串键并入。 */
+    public JSONObject getPluginConfig(PluginInfo p) {
+        JSONObject out = schemaDefaults(readConfigSchema(p));
+        SharedPreferences sp = core.ctx.getSharedPreferences(
+            "plugin_" + p.id, Context.MODE_PRIVATE);
+        for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+            if ("__config_json".equals(e.getKey())) continue;
+            try { out.put(e.getKey(), e.getValue()); } catch (Exception ignored) {}
+        }
+        String saved = sp.getString("__config_json", "");
+        if (saved != null && saved.length() > 0) {
+            try {
+                JSONObject o = new JSONObject(saved);
+                Iterator<String> keys = o.keys();
+                while (keys.hasNext()) { String k = keys.next(); out.put(k, o.get(k)); }
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    /** 保存插件配置（表单/面板/宿主 save_config 都走这里），保存后重载宿主生效。 */
+    public synchronized void savePluginConfig(PluginInfo p, JSONObject cfg) {
+        core.ctx.getSharedPreferences("plugin_" + p.id, Context.MODE_PRIVATE)
+            .edit().putString("__config_json", cfg.toString()).commit();
+        hostDirty = true;
+        reloadHostAsync();
     }
 
     // ---------------- Python 宿主进程 ----------------
@@ -509,13 +706,9 @@ public class PluginManager {
             s.put("id", p.id);
             s.put("dir", p.file.getAbsolutePath());
             s.put("entry", p.entry);
+            s.put("format", p.format);
             JSONObject cfg = new JSONObject();
-            if (p.permissions.contains("config")) {
-                SharedPreferences sp = core.ctx.getSharedPreferences(
-                    "plugin_" + p.id, Context.MODE_PRIVATE);
-                for (Map.Entry<String, ?> e : sp.getAll().entrySet())
-                    cfg.put(e.getKey(), String.valueOf(e.getValue()));
-            }
+            if (p.permissions.contains("config")) cfg = getPluginConfig(p);
             s.put("config", cfg);
             specs.put(s);
         }
@@ -576,10 +769,27 @@ public class PluginManager {
                 } else if ("config_set".equals(type)) {
                     PluginInfo p = findInstalled(msg.optString("plugin"));
                     if (p != null && p.permissions.contains("config")) {
+                        // 值可能是字符串/数字/布尔/对象，统一并入 __config_json；
+                        // 字符串同时写旧键，兼容老插件 context.config 读法。
+                        try {
+                            JSONObject cfg = getPluginConfig(p);
+                            cfg.put(msg.optString("key"), msg.opt("value"));
+                            core.ctx.getSharedPreferences("plugin_" + p.id,
+                                Context.MODE_PRIVATE).edit()
+                                .putString("__config_json", cfg.toString())
+                                .putString(msg.optString("key"),
+                                    msg.optString("value")).apply();
+                        } catch (Exception ignored) {}
+                    }
+                } else if ("config_save".equals(type)) {
+                    PluginInfo p = findInstalled(msg.optString("plugin"));
+                    JSONObject cfg = msg.optJSONObject("config");
+                    if (p != null && cfg != null
+                            && p.permissions.contains("config")) {
+                        // 宿主内 save_config：只落盘不重载，避免把正在跑的插件重启
                         core.ctx.getSharedPreferences("plugin_" + p.id,
                             Context.MODE_PRIVATE).edit()
-                            .putString(msg.optString("key"),
-                                msg.optString("value")).apply();
+                            .putString("__config_json", cfg.toString()).apply();
                     }
                 } else if ("ai_request".equals(type)) {
                     handleAiRequest(msg);
@@ -767,6 +977,12 @@ public class PluginManager {
      * 调用方拿到 Staged 后必须向用户展示来源、作者、版本、权限并确认，
      * 确认后调 installStaged，取消调 discardStaged。
      */
+    /**
+     * 填链接导入：GitHub 仓库链接 / Release 链接 / zip 直链都可。
+     * 市场只追踪 SkyBOT 插件（topic skybot-plugin）；AstrBot 插件不进市场，
+     * 由用户自己填仓库或 zip 链接走这里导入。仓库没有 Release 安装包时
+     * 自动改下 GitHub 源码包（archive zip，AstrBot 插件多是这种）。
+     */
     public Staged stageFromUrl(String url) throws Exception {
         String u = url.trim();
         if (!u.startsWith("https://"))
@@ -779,44 +995,75 @@ public class PluginManager {
         String[] repo = parseGithubRepo(u);
         if (repo != null) {
             repoName = repo[1];
-            String api = "https://api.github.com/repos/" + repo[0] + "/" + repo[1]
-                + "/releases/latest";
-            JSONObject rel;
-            try {
-                rel = new JSONObject(httpGetText(api, 20000));
-            } catch (Exception e) {
-                throw new IOException("该插件还没发布安装包（仓库还没有 Release），"
-                    + "等作者发布 skybot-plugin-xxxx-版本号.zip 后再装");
-            }
-            JSONArray assets = rel.optJSONArray("assets");
             JSONObject chosen = null;
-            if (assets != null) {
-                for (int pass = 0; pass < 2 && chosen == null; pass++) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
-                        String name = a.optString("name", "").toLowerCase();
-                        boolean standard = name.startsWith("skybot-plugin-")
-                            && name.endsWith(".zip");
-                        boolean anyPkg = name.endsWith(".zip")
-                            || name.endsWith(".ybplugin");
-                        if (pass == 0 ? standard : anyPkg) { chosen = a; break; }
+            String tag = "";
+            try {
+                String api = "https://api.github.com/repos/" + repo[0] + "/" + repo[1]
+                    + "/releases/latest";
+                JSONObject rel = new JSONObject(httpGetText(api, 20000));
+                tag = rel.optString("tag_name", "");
+                JSONArray assets = rel.optJSONArray("assets");
+                if (assets != null) {
+                    for (int pass = 0; pass < 2 && chosen == null; pass++) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String name = a.optString("name", "").toLowerCase();
+                            boolean standard = name.startsWith("skybot-plugin-")
+                                && name.endsWith(".zip");
+                            boolean anyPkg = name.endsWith(".zip")
+                                || name.endsWith(".ybplugin");
+                            if (pass == 0 ? standard : anyPkg) { chosen = a; break; }
+                        }
                     }
                 }
+            } catch (Exception ignored) {
+                // 没有 Release 或被限流：下面回退源码包
             }
-            if (chosen == null)
-                throw new IOException("该插件还没发布安装包（仓库最新 Release 里没有"
-                    + " skybot-plugin-xxxx-版本号.zip），等作者发布后再装");
-            packageName = chosen.optString("name", "");
-            downloadUrl = chosen.optString("browser_download_url", "");
-            String digest = chosen.optString("digest", "");
-            if (digest.startsWith("sha256:")) sha = digest.substring(7).toLowerCase();
-            source = "GitHub " + repo[0] + "/" + repo[1] + " Release "
-                + rel.optString("tag_name", "");
+            if (chosen != null) {
+                packageName = chosen.optString("name", "");
+                downloadUrl = chosen.optString("browser_download_url", "");
+                String digest = chosen.optString("digest", "");
+                if (digest.startsWith("sha256:"))
+                    sha = digest.substring(7).toLowerCase();
+                source = "GitHub " + repo[0] + "/" + repo[1] + " Release " + tag;
+            } else {
+                // 回退源码包：先 main 后 master（链接带 /tree/分支 时用该分支）
+                String branch = "";
+                int treeAt = u.indexOf("/tree/");
+                if (treeAt > 0) branch = u.substring(treeAt + 6).split("/")[0];
+                String[] branches = branch.length() > 0
+                    ? new String[]{branch} : new String[]{"main", "master"};
+                Exception last = null;
+                for (String b : branches) {
+                    String archive = "https://github.com/" + repo[0] + "/" + repo[1]
+                        + "/archive/refs/heads/" + b + ".zip";
+                    try {
+                        Staged staged = stageDownload(archive, "",
+                            "GitHub " + repo[0] + "/" + repo[1] + " 源码包（" + b + "）");
+                        staged.warning = stageWarning(staged.info, repoName, "");
+                        return staged;
+                    } catch (Exception e) {
+                        last = e;
+                    }
+                }
+                throw new IOException("这个仓库下不到插件包：没有 Release 安装包，"
+                    + "源码包也下载失败（" + (last == null ? "" : last.getMessage())
+                    + "）。检查链接是不是插件仓库，或改填 zip 直链");
+            }
         }
         Staged staged = stageDownload(downloadUrl, sha, source);
-        staged.warning = namingWarning(staged.info, repoName, packageName);
+        staged.warning = stageWarning(staged.info, repoName, packageName);
         return staged;
+    }
+
+    /** 安装确认提示：AstrBot 插件不套 SkyBOT 命名规范，改提示兼容范围。 */
+    static String stageWarning(PluginInfo info, String repoName, String packageName) {
+        if (info != null && "astrbot".equals(info.format))
+            return "这是 AstrBot 插件，走 SkyBOT 兼容层运行：基础指令/关键词/正则、"
+                + "_conf_schema 配置、pages 面板可用；用到 AstrBot 深度 API 的功能"
+                + "可能不完全支持。市场只显示 SkyBOT 插件，AstrBot 插件靠自己填链接导入。";
+        return namingWarning(info, repoName, packageName);
     }
 
     public Staged stageFromMarket(PluginInfo marketItem) throws Exception {
@@ -845,7 +1092,7 @@ public class PluginManager {
             info.sha256 = sha256Hex(data);
             Staged s = new Staged();
             s.info = info; s.tempFile = tmp; s.source = source;
-            s.warning = namingWarning(info, "", packageName);
+            s.warning = stageWarning(info, "", packageName);
             return s;
         } catch (Exception e) {
             tmp.delete();
@@ -890,9 +1137,17 @@ public class PluginManager {
         try {
             java.util.Enumeration<? extends ZipEntry> en = zip.entries();
             byte[] buf = new byte[16384];
+            String prefix = s.info.rootPrefix == null ? "" : s.info.rootPrefix;
             while (en.hasMoreElements()) {
                 ZipEntry e = en.nextElement();
-                File out = new File(dest, e.getName());
+                String rel = e.getName();
+                if (rel.startsWith("__MACOSX/")) continue;
+                if (prefix.length() > 0) {
+                    if (!rel.startsWith(prefix)) continue;
+                    rel = rel.substring(prefix.length());
+                    if (rel.length() == 0) continue;
+                }
+                File out = new File(dest, rel);
                 if (!out.getCanonicalPath().startsWith(dest.getCanonicalPath()))
                     continue;
                 if (e.isDirectory()) { out.mkdirs(); continue; }
@@ -1169,7 +1424,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.2.3-test");
+            c.setRequestProperty("User-Agent", "SkyBot/0.2.4-test");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

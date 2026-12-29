@@ -292,7 +292,7 @@ public class QqOfficialClient {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent", "SkyBot/0.2.3-test");
+        c.setRequestProperty("User-Agent", "SkyBot/0.2.4-test");
         if (headers != null)
             for (Map.Entry<String, String> e : headers.entrySet())
                 c.setRequestProperty(e.getKey(), e.getValue());

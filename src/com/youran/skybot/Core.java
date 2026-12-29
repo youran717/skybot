@@ -2269,7 +2269,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.3-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.4-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2278,7 +2278,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.3-test");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.4-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2451,7 +2451,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.2.3-test");
+            root.put("app","skybot"); root.put("version","0.2.4-test");
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -2527,7 +2527,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.2.3-test";
+    public static final String APP_VERSION="0.2.4-test";
     public static final String UPDATE_REPO="youran717/skybot";
     String updateRepo(){
         String repo=cfg("updateRepo","").trim();

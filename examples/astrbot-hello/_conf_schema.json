@@ -1,0 +1,57 @@
+{
+  "greeting": {
+    "type": "string",
+    "description": "问候语",
+    "default": "你好"
+  },
+  "count": {
+    "type": "int",
+    "description": "计数",
+    "default": 0
+  },
+  "ratio": {
+    "type": "float",
+    "description": "示例小数",
+    "default": 1.5
+  },
+  "enabled": {
+    "type": "bool",
+    "description": "示例开关",
+    "default": true
+  },
+  "mode": {
+    "type": "string",
+    "description": "示例模式",
+    "options": [
+      "简单",
+      "详细"
+    ],
+    "default": "简单"
+  },
+  "tags": {
+    "type": "list",
+    "description": "示例标签（每行一项）",
+    "items": {
+      "type": "string"
+    },
+    "default": [
+      "示例"
+    ]
+  },
+  "note": {
+    "type": "text",
+    "description": "示例长文本",
+    "default": ""
+  },
+  "advanced": {
+    "type": "object",
+    "description": "高级设置",
+    "items": {
+      "prefix": {
+        "type": "string",
+        "description": "前缀",
+        "default": ""
+      }
+    }
+  }
+}

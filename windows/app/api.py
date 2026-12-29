@@ -15,6 +15,7 @@ import urllib.parse
 import zipfile
 from datetime import datetime
 
+import astrbot_compat as acompat
 import astrbot_io
 import platforms
 from main import VERSION, PLATFORM_META, uid
@@ -67,6 +68,7 @@ class Api:
     def __init__(self, core, ui_html):
         self.core = core
         self.ui_html = ui_html
+        self._market_cache = (0, None)
 
     # ---------- 鉴权 ----------
     def need_login(self, handler):
@@ -440,19 +442,41 @@ class Api:
             if path == "/api/plugins/install-zip" and method == "POST":
                 data = base64.b64decode(body.get("dataBase64", ""))
                 return 200, self._install_plugin_zip(data)
-            if path == "/api/plugins/install-github" and method == "POST":
-                return 200, self._install_plugin_github(body.get("repo", ""))
+            if path in ("/api/plugins/install-github", "/api/plugins/install-link") \
+                    and method == "POST":
+                # AstrBot 插件不进市场，用户自己填 GitHub 仓库 / zip 链接导入
+                return 200, self._install_plugin_link(
+                    body.get("repo") or body.get("url") or body.get("link") or "")
             if path == "/api/plugins/market":
-                url = (cfg["settings"].get("marketUrl") or "").strip()
-                if not url:
-                    return 200, {"items": [], "note": "还没填插件市场 index.json 地址"
-                                                      "（系统设置里填），也可以从文件/GitHub 安装"}
-                code, raw = platforms.http_req("GET", url, timeout=20)
-                if code >= 400:
-                    return 400, {"error": "市场地址打不开 HTTP %d" % code}
-                data = json.loads(raw.decode("utf-8", "replace"))
-                items = data.get("plugins") if isinstance(data, dict) else data
-                return 200, {"items": items or []}
+                return 200, self._plugin_market()
+            if path == "/api/plugins/config" and method == "GET":
+                pid = query.get("id", [""])[0]
+                meta = core.plugin_meta.get(pid)
+                if not meta:
+                    core.scan_plugins()
+                    meta = core.plugin_meta.get(pid)
+                if not meta:
+                    return 404, {"error": "插件不存在"}
+                return 200, {"id": pid, "name": meta.get("name", pid),
+                             "format": meta.get("format", "skybot"),
+                             "schema": meta.get("conf_schema") or {},
+                             "config": core.plugin_config_merged(pid),
+                             "pages": meta.get("pages") or [],
+                             "hasPages": bool(meta.get("pages"))}
+            if path == "/api/plugins/config" and method == "POST":
+                pid = body.get("id", "")
+                if pid not in core.plugin_meta:
+                    core.scan_plugins()
+                if pid not in core.plugin_meta:
+                    return 404, {"error": "插件不存在"}
+                try:
+                    config = core.plugin_config_save_all(pid, body.get("config") or {})
+                except IOError as e:
+                    return 400, {"error": str(e)}
+                core.log("插件配置已保存：%s" % pid)
+                return 200, {"ok": True, "id": pid, "config": config}
+            if path.startswith("/plugin-pages/") and method == "GET":
+                return self._serve_plugin_page(path)
             if path == "/api/plugins/reload" and method == "POST":
                 core.load_plugins()
                 return 200, {"ok": True}
@@ -666,22 +690,97 @@ class Api:
         except Exception as e:
             self.core.log("开机自启设置失败：" + platforms.cut(e), "WARN")
 
+    def _plugin_market(self):
+        """市场只显示 SkyBOT 插件：GitHub topic:skybot-plugin，不抓 AstrBot 市场。"""
+        ts, cached = self._market_cache
+        if cached is not None and time.time() - ts < 300:
+            return cached
+        url = ("https://api.github.com/search/repositories"
+               "?q=topic%3Askybot-plugin&sort=updated&per_page=50")
+        try:
+            resp = platforms.http_json(
+                "GET", url, None,
+                {"Accept": "application/vnd.github+json"}, 20)
+        except Exception as e:
+            raise IOError("插件市场加载失败（中文提示：检查网络，GitHub 接口可能限流）："
+                          + platforms.cut(e, 120))
+        items = []
+        for repo in resp.get("items") or []:
+            topics = repo.get("topics") or []
+            if topics and "skybot-plugin" not in topics:
+                continue
+            items.append({
+                "id": repo.get("name", ""), "name": repo.get("name", ""),
+                "description": repo.get("description") or "",
+                "author": (repo.get("owner") or {}).get("login", ""),
+                "version": "", "repo": repo.get("html_url", ""),
+                "stars": repo.get("stargazers_count", 0),
+                "updatedAt": repo.get("updated_at", ""),
+            })
+        result = {"items": items,
+                  "note": "市场只显示 SkyBOT 插件（GitHub topic：skybot-plugin）。"
+                          "AstrBot 插件不在市场里，点「填链接导入」自己填仓库/zip 链接。"}
+        self._market_cache = (time.time(), result)
+        return result
+
+    def _serve_plugin_page(self, path):
+        """托管插件 pages/ 静态面板，注入 bridge；路径穿越一律 404。"""
+        core = self.core
+        rest = path[len("/plugin-pages/"):]
+        pid, _, rel = rest.partition("/")
+        pid = urllib.parse.unquote(pid)
+        rel = urllib.parse.unquote(rel)
+        meta = core.plugin_meta.get(pid)
+        if not meta:
+            core.scan_plugins()
+            meta = core.plugin_meta.get(pid)
+        if not meta or not meta.get("pages"):
+            return 404, {"error": "这个插件没有扩展面板"}
+        page_name = rel.split("/")[0] if rel else meta["pages"][0]["name"]
+        if page_name not in [p["name"] for p in meta["pages"]]:
+            return 404, {"error": "面板页面不存在"}
+        if not rel:
+            rel = page_name + "/"
+        target = acompat.resolve_page_file(meta["_dir"], rel)
+        if not target:
+            return 404, {"error": "面板文件不存在"}
+        with open(target, "rb") as f:
+            data = f.read()
+        ext = os.path.splitext(target)[1].lower()
+        ctype = acompat.CONTENT_TYPES.get(ext, "application/octet-stream")
+        if ext in (".html", ".htm"):
+            html = data.decode("utf-8", "replace")
+            data = acompat.inject_bridge(html, pid, page_name).encode("utf-8")
+        return 200, ("__raw__", data, ctype, ""), {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"}
+
     def _install_plugin_zip(self, data):
         core = self.core
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            names = z.namelist()
-            # 允许包内多一层目录
-            prefix = ""
-            if "plugin.json" not in names:
-                cands = [n for n in names if n.endswith("/plugin.json")
-                         and n.count("/") == 1]
-                if not cands:
-                    raise IOError("插件包里没有 plugin.json，不是 SkyBOT 插件包")
-                prefix = cands[0][:-len("plugin.json")]
-            meta = json.loads(z.read(prefix + "plugin.json").decode("utf-8"))
-            pid = meta.get("id") or ""
-            if not re.fullmatch(r"[a-z0-9][a-z0-9\-]*", pid):
-                raise IOError("plugin.json 的 id 不合法（小写字母数字连字符）")
+            names = [n.replace("\\", "/") for n in z.namelist()]
+            prefix, fmt = acompat.find_zip_plugin_root(names)
+            if prefix is None:
+                raise IOError("插件包里没有 plugin.json，也没有 metadata.yaml + main.py，"
+                              "不是 SkyBOT / AstrBot 插件包")
+            if fmt == "skybot":
+                meta = json.loads(z.read(prefix + "plugin.json").decode("utf-8-sig"))
+                pid = meta.get("id") or ""
+                if not re.fullmatch(r"[a-z0-9][a-z0-9\-]*", pid):
+                    raise IOError("plugin.json 的 id 不合法（小写字母数字连字符）")
+                display = meta.get("name", pid)
+                version = meta.get("version", "")
+            else:
+                meta_name = prefix + ("metadata.yaml"
+                                      if prefix + "metadata.yaml" in names
+                                      else "metadata.yml")
+                metadata = acompat.parse_yaml(
+                    z.read(meta_name).decode("utf-8-sig", "replace"))
+                fallback = prefix.strip("/") or "astrbot-plugin"
+                pid = acompat.sanitize_plugin_id(metadata.get("name") or fallback,
+                                                 fallback)
+                display = metadata.get("display_name") or metadata.get("name") or pid
+                version = str(metadata.get("version") or "")
             dest = os.path.join(core.plugins_dir, pid)
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
@@ -691,7 +790,7 @@ class Api:
                     continue
                 rel = n[len(prefix):]
                 target = os.path.normpath(os.path.join(dest, rel))
-                if not target.startswith(dest):
+                if not target.startswith(dest + os.sep):
                     continue
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, "wb") as f:
@@ -699,41 +798,91 @@ class Api:
         core.config["plugins"].setdefault(pid, {"enabled": True, "config": {}})
         core.config["plugins"][pid]["enabled"] = True
         core.save_config()
-        deps = meta.get("dependencies") or []
-        dep_note = ""
-        for dep in deps:
-            if re.fullmatch(r"[A-Za-z0-9_.\-]+([<>=!~]=?[A-Za-z0-9_.\*]+)?", dep):
-                code, out = core.pip_run(
-                    ["install", "--target", core.pylibs_dir, dep] +
-                    (["-i", core.config["settings"]["pipMirror"]]
-                     if core.config["settings"].get("pipMirror") else []))
-                if code != 0:
-                    dep_note = "依赖 %s 安装失败，去 pip 页手动装" % dep
+        core.scan_plugins()
+        installed = core.plugin_meta.get(pid) or {}
+        deps = list(installed.get("dependencies") or [])
+        dep_note = self._install_plugin_deps(pid, deps)
         core.load_plugins()
-        core.log("插件已安装：%s v%s" % (meta.get("name", pid), meta.get("version", "")))
-        return {"ok": True, "id": pid, "name": meta.get("name", pid), "note": dep_note}
+        core.log("插件已安装：%s v%s（%s 格式）" % (display, version, fmt))
+        return {"ok": True, "id": pid, "name": display, "format": fmt,
+                "hasPages": bool(installed.get("pages")),
+                "hasSchema": bool(installed.get("conf_schema")),
+                "requirements": installed.get("requirements") or [],
+                "note": dep_note}
 
-    def _install_plugin_github(self, repo):
-        m = re.search(r"github\.com/([\w.\-]+)/([\w.\-]+)", repo or "")
+    def _install_plugin_deps(self, pid, deps):
+        """requirements.txt / dependencies 依赖：pip 装到 pylibs，失败只提示不拦安装。"""
+        core = self.core
+        deps = [d for d in deps if d and not d.startswith("-")]
+        if not deps:
+            return ""
+        core.log("插件 %s 有依赖 %s，正在 pip 安装（纯 Python 库可直接装，"
+                 "带编译的库看平台轮子）…" % (pid, "、".join(deps)))
+        args = ["install", "--target", core.pylibs_dir] + deps
+        if core.config["settings"].get("pipMirror"):
+            args += ["-i", core.config["settings"]["pipMirror"]]
+        try:
+            code, out = core.pip_run(args)
+        except Exception as e:
+            return "依赖安装失败（%s），去 pip 页手动装：%s" % (
+                platforms.cut(e, 80), "、".join(deps))
+        if code != 0:
+            core.log("插件 %s 依赖安装失败：%s"
+                     % (pid, platforms.cut(out[-400:], 400)), "WARN")
+            return "依赖 %s 没装上，去 pip 页手动装" % "、".join(deps)
+        return "依赖已安装：%s" % "、".join(deps)
+
+    def _install_plugin_link(self, link):
+        """填链接导入：GitHub 仓库（SkyBOT/AstrBot 都可）或直接 zip 链接。"""
+        link = (link or "").strip()
+        if not link:
+            raise IOError("先填 GitHub 仓库地址或 zip 下载链接")
+        # 直接 zip 链接
+        if re.match(r"https?://", link) and \
+                urllib.parse.urlparse(link).path.lower().endswith(".zip"):
+            code, raw = platforms.http_req("GET", link, timeout=90)
+            if code >= 400:
+                raise IOError("下载插件 zip 失败 HTTP %d" % code)
+            return self._install_plugin_zip(raw)
+        m = re.search(r"github\.com/([\w.\-]+)/([\w.\-]+)", link)
         if m:
-            owner, name = m.group(1), m.group(2).replace(".git", "")
-        elif re.fullmatch(r"[\w.\-]+/[\w.\-]+", (repo or "").strip()):
-            owner, name = repo.strip().split("/")
+            owner, name = m.group(1), m.group(2)
+        elif re.fullmatch(r"[\w.\-]+/[\w.\-]+", link):
+            owner, name = link.split("/")
         else:
-            raise IOError("仓库地址格式不对，填 https://github.com/作者/skybot-plugin-xxx")
-        resp = platforms.http_json(
-            "GET", "https://api.github.com/repos/%s/%s/releases/latest" % (owner, name),
-            None, {"Accept": "application/vnd.github+json"}, 20)
-        assets = resp.get("assets") or []
-        asset = next((a for a in assets
-                      if a["name"].startswith("skybot-plugin-") and a["name"].endswith(".zip")),
-                     next((a for a in assets if a["name"].endswith(".zip")), None))
-        if not asset:
-            raise IOError("这个仓库最新 Release 里没有插件 zip 包")
-        code, raw = platforms.http_req("GET", asset["browser_download_url"], timeout=60)
-        if code >= 400:
-            raise IOError("下载插件包失败 HTTP %d" % code)
+            raise IOError("链接格式不对：填 https://github.com/作者/仓库，"
+                          "或以 .zip 结尾的下载链接")
+        name = name[:-4] if name.endswith(".git") else name
+        # 1) 最新 Release 里的 zip（SkyBOT 插件常规发法）
+        try:
+            resp = platforms.http_json(
+                "GET", "https://api.github.com/repos/%s/%s/releases/latest"
+                % (owner, name), None,
+                {"Accept": "application/vnd.github+json"}, 20)
+            assets = resp.get("assets") or []
+            asset = next((a for a in assets
+                          if a["name"].startswith("skybot-plugin-")
+                          and a["name"].endswith(".zip")),
+                         next((a for a in assets if a["name"].endswith(".zip")), None))
+        except Exception:
+            asset = None
+        if asset:
+            code, raw = platforms.http_req(
+                "GET", asset["browser_download_url"], timeout=90)
+            if code >= 400:
+                raise IOError("下载插件包失败 HTTP %d" % code)
+            return self._install_plugin_zip(raw)
+        # 2) 没有 Release 就下仓库源码 zip（AstrBot 插件常见：一层目录含 metadata.yaml）
+        code, raw = platforms.http_req(
+            "GET", "https://api.github.com/repos/%s/%s/zipball" % (owner, name),
+            headers={"Accept": "application/vnd.github+json"}, timeout=90)
+        if code >= 400 or not raw[:2] == b"PK":
+            raise IOError("这个仓库下不到插件包（HTTP %d）：确认仓库存在且公开，"
+                          "或改填 zip 下载链接" % code)
         return self._install_plugin_zip(raw)
+
+    # 旧名字保留，避免外部调用断
+    _install_plugin_github = _install_plugin_link
 
 
 def parse_task_text(text):

@@ -42,6 +42,10 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -129,6 +133,8 @@ public class MainActivity extends Activity {
     int pluginTab = 0;        // 0已安装 1插件市场
     int dataTab = 0;          // 0统计 1对话 2日志 3追踪
     int configTab = 0;        // 0 AI 1平台与消息 2访问控制 3插件
+    FrameLayout pluginPanelOverlay; // 插件 pages 面板全屏层（WebView），null=没打开
+    WebView pluginPanelWeb;
     String taskQuery = "";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -870,7 +876,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.2.3-test 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot 0.2.4-test 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -1109,6 +1115,7 @@ public class MainActivity extends Activity {
     }
 
     public void onBackPressed() {
+        if (pluginPanelOverlay != null) { closePluginPanel(); return; }
         if (optionsPopup != null && optionsPopup.isShowing()) {
             optionsPopup.dismiss(); return;
         }
@@ -4844,10 +4851,13 @@ public class MainActivity extends Activity {
     void pageGithubMarket() {
         section("插件市场（GitHub）");
         LinearLayout card = card();
-        card.addView(tv("市场列表来自 GitHub 公开搜索 topic:skybot-plugin 的仓库，"
-                + "不用登录。仓库名 skybot-plugin-xxxx 并加 Topic：skybot-plugin，"
-                + "就会出现在这里；点安装走该仓库 Release 里的 "
-                + "skybot-plugin-*.zip 资产。", 12, MUTED, false));
+        card.addView(tv("市场只显示 SkyBOT 插件：列表来自 GitHub 公开搜索 "
+                + "topic:skybot-plugin 的仓库，不用登录。仓库名 "
+                + "skybot-plugin-xxxx 并加 Topic：skybot-plugin，就会出现在"
+                + "这里；点安装走该仓库 Release 里的 skybot-plugin-*.zip 资产。"
+                + "AstrBot 插件不在市场里（不抓 AstrBot 市场），想装自己在"
+                + "下面「导入 AstrBot 插件」填 GitHub 仓库或 zip 链接下载导入。",
+                12, MUTED, false));
         final PluginManager pm = core.pluginManager;
         Button refresh = btn(pm.githubMarketLoading ? "正在获取市场…"
                 : "刷新市场", false);
@@ -4941,8 +4951,10 @@ public class MainActivity extends Activity {
         section("Python 插件与 GitHub 安装");
         LinearLayout card = card();
         card.addView(tv("Python 插件等于在本机运行代码，只安装你信任来源的插件。"
-                + "插件包是含 plugin.json + main.py 的 zip，解释器已内置（Python 3.14），"
-                + "不用另外装。点右下角加号可导入本地 zip。",
+                + "SkyBOT 插件包是含 plugin.json + main.py 的 zip；AstrBot 插件"
+                + "是含 metadata.yaml + main.py 的 zip/仓库，走兼容层运行。"
+                + "解释器已内置（Python 3.14），不用另外装。点右下角加号可导入"
+                + "本地 zip（两种格式都认）。",
                 12, pal.danger, false));
         card.addView(tv(core.pluginManager.pythonStatus(), 12, MUTED, false));
         Button example = btn("一键安装示例插件（/hello）", false);
@@ -5006,6 +5018,43 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(ghInstall);
+        card.addView(label("导入 AstrBot 插件（填链接下载）"));
+        card.addView(tv("AstrBot 插件不进市场，自己填链接导入：填 GitHub 仓库链接"
+                + "（没有 Release 安装包会自动下源码包）或 zip 直链。装好后"
+                + "基础指令可运行；插件带 pages 面板或 _conf_schema 配置的，"
+                + "已安装列表里会出现「打开面板」「插件配置」入口，没带就不显示。",
+                12, MUTED, false));
+        final EditText astrUrl = input(
+                "https://github.com/作者/astrbot_plugin_xxxx 或 zip 直链",
+                core.cfg("lastAstrBotPluginUrl", ""), false);
+        card.addView(astrUrl);
+        Button astrInstall = btn("下载并导入 AstrBot 插件", true);
+        astrInstall.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                final String url = astrUrl.getText().toString().trim();
+                if (url.length() == 0) { toast("先填 AstrBot 插件链接"); return; }
+                core.setCfg("lastAstrBotPluginUrl", url);
+                toast("正在下载 AstrBot 插件…");
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            final PluginManager.Staged staged =
+                                    core.pluginManager.stageFromUrl(url);
+                            handler.post(new Runnable() {
+                                public void run() { confirmInstall(staged); }
+                            });
+                        } catch (final Exception e) {
+                            handler.post(new Runnable() {
+                                public void run() {
+                                    toast("导入 AstrBot 插件失败：" + e.getMessage());
+                                }
+                            });
+                        }
+                    }
+                }).start();
+            }
+        });
+        card.addView(astrInstall);
         card.addView(label("插件市场 index.json 地址"));
         final EditText marketUrl = input("https://…/index.json", core.cfg("marketUrl", ""), false);
         card.addView(marketUrl);
@@ -5128,6 +5177,11 @@ public class MainActivity extends Activity {
                 else
                     mid.addView(tv(p.loaded ? "已加载（Python 3.14）"
                             : "未加载（启动 SkyBOT 后加载）", 12, MUTED, false));
+                if ("astrbot".equals(p.format))
+                    mid.addView(tv("AstrBot 插件（兼容层运行）"
+                            + (p.pages.isEmpty() ? "" : " · 带扩展面板")
+                            + (p.hasConfigSchema ? " · 带配置表单" : ""),
+                            12, MUTED, false));
                 r.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
                 final Switch sw = sw(p.enabled);
                 sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -5139,6 +5193,44 @@ public class MainActivity extends Activity {
                 });
                 r.addView(sw);
                 item.addView(r);
+                // 扩展面板/配置入口：插件带了才显示，没带不显示（照 AstrBot）
+                if (p.error.length() == 0
+                        && (!p.pages.isEmpty() || p.hasConfigSchema)) {
+                    LinearLayout entryRow = row();
+                    if (!p.pages.isEmpty()) {
+                        Button panel = btn("打开面板", true);
+                        panel.setOnClickListener(new View.OnClickListener() {
+                            public void onClick(View v) {
+                                if (p.pages.size() == 1) {
+                                    openPluginPanel(p, p.pages.get(0));
+                                } else {
+                                    final CharSequence[] names = p.pages
+                                        .toArray(new CharSequence[0]);
+                                    dlg().setTitle("选择面板")
+                                        .setItems(names,
+                                            new DialogInterface.OnClickListener() {
+                                                public void onClick(
+                                                        DialogInterface d, int w) {
+                                                    openPluginPanel(p, p.pages.get(w));
+                                                }
+                                            }).show();
+                                }
+                            }
+                        });
+                        entryRow.addView(panel,
+                            new LinearLayout.LayoutParams(0, -2, 1));
+                    }
+                    if (p.hasConfigSchema) {
+                        if (!p.pages.isEmpty()) entryRow.addView(spacer(8));
+                        Button cfg = btn("插件配置", false);
+                        cfg.setOnClickListener(new View.OnClickListener() {
+                            public void onClick(View v) { openPluginConfig(p); }
+                        });
+                        entryRow.addView(cfg,
+                            new LinearLayout.LayoutParams(0, -2, 1));
+                    }
+                    item.addView(entryRow);
+                }
                 Button del = btn("删除插件", false);
                 del.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
@@ -5161,15 +5253,350 @@ public class MainActivity extends Activity {
         }
         pageBox.addView(ic);
     }
+    // ---------- 插件扩展面板（pages/<页>/index.html，WebView + bridge） ----------
+    /** 面板 JS 桥：页面里 SkyBOTBridge.getConfig()/setConfig(json)，
+     *  注入脚本另提供 window.skybot.getConfig()/setConfig(obj) 封装。 */
+    public class PluginPanelBridge {
+        final PluginManager.PluginInfo plugin;
+        PluginPanelBridge(PluginManager.PluginInfo p) { plugin = p; }
+
+        @JavascriptInterface
+        public String getConfig() {
+            return core.pluginManager.getPluginConfig(plugin).toString();
+        }
+
+        @JavascriptInterface
+        public String setConfig(String json) {
+            try {
+                JSONObject incoming = new JSONObject(json);
+                JSONObject cfg = core.pluginManager.getPluginConfig(plugin);
+                java.util.Iterator<String> keys = incoming.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    cfg.put(k, incoming.get(k));
+                }
+                core.pluginManager.savePluginConfig(plugin, cfg);
+                handler.post(new Runnable() {
+                    public void run() { toast("插件配置已保存"); }
+                });
+                return "ok";
+            } catch (final Exception e) {
+                handler.post(new Runnable() {
+                    public void run() {
+                        toast("面板保存配置失败：" + e.getMessage());
+                    }
+                });
+                return "error: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String getPluginInfo() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", plugin.id);
+                o.put("name", plugin.name);
+                o.put("version", plugin.version);
+                o.put("format", plugin.format);
+                return o.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+    }
+
+    void openPluginPanel(final PluginManager.PluginInfo p, String page) {
+        if (root == null) { toast("界面还没准备好，稍后再打开面板"); return; }
+        closePluginPanel();
+        File index = new File(p.file, "pages/" + page + "/index.html");
+        if (!index.exists()) {
+            toast("这个插件没有面板文件 pages/" + page + "/index.html");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(BG1);
+        LinearLayout bar = row();
+        bar.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.addView(tv(p.name + " · 面板", 16, INK, true));
+        titleBox.addView(tv("pages/" + page + "（插件自带页面）", 12, MUTED, false));
+        bar.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1));
+        Button close = btn("关闭", false);
+        close.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { closePluginPanel(); }
+        });
+        bar.addView(close);
+        box.addView(bar);
+
+        final WebView web = new WebView(this);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
+        // 面板是用户确认安装的插件自带页面，允许它读自己的本地资源并调 bridge
+        ws.setAllowFileAccessFromFileURLs(true);
+        ws.setAllowUniversalAccessFromFileURLs(true);
+        web.setBackgroundColor(BG1);
+        web.addJavascriptInterface(new PluginPanelBridge(p), "SkyBOTBridge");
+        web.setWebViewClient(new WebViewClient() {
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(
+                    "window.skybot={"
+                    + "getConfig:function(){return JSON.parse(SkyBOTBridge.getConfig());},"
+                    + "setConfig:function(c){return SkyBOTBridge.setConfig(JSON.stringify(c));},"
+                    + "getPluginInfo:function(){return JSON.parse(SkyBOTBridge.getPluginInfo());}};"
+                    + "window.AstrBotPluginPage=window.skybot;"
+                    + "window.dispatchEvent(new Event('skybot-ready'));",
+                    null);
+            }
+        });
+        box.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        pluginPanelOverlay = new FrameLayout(this);
+        pluginPanelOverlay.setBackgroundColor(BG1);
+        pluginPanelOverlay.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        pluginPanelWeb = web;
+        root.addView(pluginPanelOverlay, new FrameLayout.LayoutParams(-1, -1));
+        web.loadUrl(Uri.fromFile(index).toString());
+    }
+
+    void closePluginPanel() {
+        if (pluginPanelWeb != null) {
+            try { pluginPanelWeb.destroy(); } catch (Exception ignored) {}
+            pluginPanelWeb = null;
+        }
+        if (pluginPanelOverlay != null) {
+            if (root != null) root.removeView(pluginPanelOverlay);
+            pluginPanelOverlay = null;
+        }
+    }
+
+    // ---------- 插件配置表单（_conf_schema.json 原生渲染） ----------
+    interface ConfigCollector {
+        void collect(JSONObject out) throws Exception;
+    }
+
+    void openPluginConfig(final PluginManager.PluginInfo p) {
+        final JSONObject schema = core.pluginManager.readConfigSchema(p);
+        if (schema == null) {
+            toast("这个插件没有 _conf_schema.json 配置表单");
+            return;
+        }
+        final JSONObject current = core.pluginManager.getPluginConfig(p);
+        final List<ConfigCollector> collectors = new ArrayList<ConfigCollector>();
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(6), dp(18), dp(12));
+        form.addView(tv("保存后传给插件 config 并重载插件生效。"
+                + "字段来自插件的 _conf_schema.json。", 12, MUTED, false));
+        renderSchemaFields(form, schema, current, collectors, 0);
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.addView(form);
+        final AlertDialog dialog = dlg()
+                .setTitle(p.name + " · 插件配置")
+                .setView(scrollView)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null)
+                .show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            JSONObject out = new JSONObject(current.toString());
+                            for (ConfigCollector c : collectors) c.collect(out);
+                            core.pluginManager.savePluginConfig(p, out);
+                            toast("插件配置已保存，插件已重载");
+                            dialog.dismiss();
+                        } catch (Exception e) {
+                            toast("配置填写有误：" + e.getMessage());
+                        }
+                    }
+                });
+    }
+
+    void renderSchemaFields(LinearLayout form, JSONObject schema,
+            final JSONObject values, final List<ConfigCollector> collectors,
+            int depth) {
+        java.util.Iterator<String> keys = schema.keys();
+        while (keys.hasNext()) {
+            final String key = keys.next();
+            final JSONObject field = schema.optJSONObject(key);
+            if (field == null) continue;
+            final String type = field.optString("type", "string");
+            String desc = field.optString("description", key);
+            if (desc.length() == 0) desc = key;
+            form.addView(label(desc + (depth > 0 ? "" : "（" + key + "）")));
+            String hint = field.optString("hint", "");
+            if (hint.length() > 0) form.addView(tv(hint, 12, MUTED, false));
+            final Object cur = values.opt(key);
+
+            JSONArray options = field.optJSONArray("options");
+            if (options != null && options.length() > 0
+                    && !"object".equals(type) && !"list".equals(type)) {
+                final List<String> opts = new ArrayList<String>();
+                for (int i = 0; i < options.length(); i++)
+                    opts.add(String.valueOf(options.opt(i)));
+                final String[] selected = {
+                    cur == null ? (opts.isEmpty() ? "" : opts.get(0))
+                                : String.valueOf(cur)};
+                final Button pick = btn(selected[0], false);
+                pick.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dlg().setTitle("选择")
+                            .setItems(opts.toArray(new CharSequence[0]),
+                                new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d, int w) {
+                                        selected[0] = opts.get(w);
+                                        pick.setText(selected[0]);
+                                    }
+                                }).show();
+                    }
+                });
+                form.addView(pick);
+                collectors.add(new ConfigCollector() {
+                    public void collect(JSONObject out) throws Exception {
+                        if ("int".equals(type))
+                            out.put(key, Integer.parseInt(selected[0]));
+                        else if ("float".equals(type))
+                            out.put(key, Double.parseDouble(selected[0]));
+                        else if ("bool".equals(type))
+                            out.put(key, Boolean.parseBoolean(selected[0]));
+                        else out.put(key, selected[0]);
+                    }
+                });
+            } else if ("bool".equals(type)) {
+                LinearLayout r = row();
+                r.addView(tv(cur != null && Boolean.parseBoolean(
+                        String.valueOf(cur)) ? "已开启" : "已关闭",
+                        13, MUTED, false),
+                        new LinearLayout.LayoutParams(0, -2, 1));
+                final Switch sw = sw(cur != null
+                        && Boolean.parseBoolean(String.valueOf(cur)));
+                r.addView(sw);
+                form.addView(r);
+                collectors.add(new ConfigCollector() {
+                    public void collect(JSONObject out) throws Exception {
+                        out.put(key, sw.isChecked());
+                    }
+                });
+            } else if ("object".equals(type)) {
+                JSONObject subSchema = field.optJSONObject("items");
+                final JSONObject subValues = values.optJSONObject(key);
+                final List<ConfigCollector> subCollectors =
+                        new ArrayList<ConfigCollector>();
+                LinearLayout sub = new LinearLayout(this);
+                sub.setOrientation(LinearLayout.VERTICAL);
+                sub.setPadding(dp(14), 0, 0, dp(6));
+                sub.setBackground(round(ACCENT_SOFT, 14));
+                if (subSchema != null) {
+                    renderSchemaFields(sub, subSchema,
+                            subValues == null ? new JSONObject() : subValues,
+                            subCollectors, depth + 1);
+                } else {
+                    sub.addView(tv("这个对象没有 items 定义，保存时保留原值",
+                            12, MUTED, false));
+                }
+                form.addView(sub);
+                collectors.add(new ConfigCollector() {
+                    public void collect(JSONObject out) throws Exception {
+                        JSONObject subOut = subValues == null
+                                ? new JSONObject()
+                                : new JSONObject(subValues.toString());
+                        for (ConfigCollector c : subCollectors) c.collect(subOut);
+                        out.put(key, subOut);
+                    }
+                });
+            } else if ("list".equals(type)) {
+                JSONObject items = field.optJSONObject("items");
+                String itemType = items == null ? ""
+                        : items.optString("type", "");
+                final boolean lineMode = "string".equals(itemType)
+                        || "text".equals(itemType) || itemType.length() == 0;
+                StringBuilder text = new StringBuilder();
+                JSONArray arr = values.optJSONArray(key);
+                if (arr != null) {
+                    if (lineMode) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            if (text.length() > 0) text.append("\n");
+                            text.append(String.valueOf(arr.opt(i)));
+                        }
+                    } else {
+                        text.append(arr.toString());
+                    }
+                }
+                final EditText edit = input(lineMode
+                        ? "每行一项" : "JSON 数组，如 [1, 2, 3]",
+                        text.toString(), false);
+                edit.setSingleLine(false);
+                edit.setMinLines(3);
+                form.addView(edit);
+                collectors.add(new ConfigCollector() {
+                    public void collect(JSONObject out) throws Exception {
+                        String t = edit.getText().toString().trim();
+                        if (t.startsWith("[")) {
+                            out.put(key, new JSONArray(t));
+                        } else {
+                            JSONArray a = new JSONArray();
+                            for (String line : t.split("\n")) {
+                                String v = line.trim();
+                                if (v.length() > 0) a.put(v);
+                            }
+                            out.put(key, a);
+                        }
+                    }
+                });
+            } else {
+                final EditText edit = input(desc,
+                        cur == null ? "" : String.valueOf(cur), false);
+                if ("text".equals(type)) {
+                    edit.setSingleLine(false);
+                    edit.setMinLines(3);
+                } else if ("int".equals(type)) {
+                    edit.setInputType(InputType.TYPE_CLASS_NUMBER
+                            | InputType.TYPE_NUMBER_FLAG_SIGNED);
+                } else if ("float".equals(type)) {
+                    edit.setInputType(InputType.TYPE_CLASS_NUMBER
+                            | InputType.TYPE_NUMBER_FLAG_SIGNED
+                            | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                }
+                form.addView(edit);
+                collectors.add(new ConfigCollector() {
+                    public void collect(JSONObject out) throws Exception {
+                        String t = edit.getText().toString();
+                        try {
+                            if ("int".equals(type))
+                                out.put(key, t.trim().length() == 0 ? 0
+                                        : Integer.parseInt(t.trim()));
+                            else if ("float".equals(type))
+                                out.put(key, t.trim().length() == 0 ? 0d
+                                        : Double.parseDouble(t.trim()));
+                            else out.put(key, t);
+                        } catch (NumberFormatException e) {
+                            throw new Exception("「" + key + "」要填数字，"
+                                    + "现在填的是：" + t);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
     void confirmInstall(final PluginManager.Staged staged) {
         PluginManager.PluginInfo p = staged.info;
         String msg = "插件：" + p.name + " v" + p.version + "\n"
+                + "类型：" + ("astrbot".equals(p.format)
+                        ? "AstrBot 插件（兼容层）" : "SkyBOT 插件") + "\n"
                 + "作者：" + (p.author.length() > 0 ? p.author : "未填写") + "\n"
                 + "来源：" + staged.source + "\n"
                 + "权限：" + p.permissionText() + "\n"
+                + (p.pages.isEmpty() ? "" : ("扩展面板：有（" + p.pages + "）\n"))
+                + (p.hasConfigSchema ? "配置表单：有（_conf_schema.json）\n" : "")
                 + (p.description.length() > 0 ? ("说明：" + p.description + "\n") : "")
                 + (staged.warning != null && staged.warning.length() > 0
-                        ? ("\n命名提示：" + staged.warning + "\n") : "")
+                        ? ("\n提示：" + staged.warning + "\n") : "")
                 + "\nPython 插件等于在本机运行代码，能访问消息和网络。只安装你信任来源的插件。";
         dlg()
                 .setTitle("确认安装插件？")
@@ -6892,12 +7319,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.2.3 测试版：AstrBot 配置导入导出（系统设置-数据与备份）");
+        LinearLayout changeRow = featureRow("更新日志", "0.2.4 测试版：插件扩展面板 + AstrBot 插件兼容");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"

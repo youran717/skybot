@@ -1,6 +1,8 @@
 # SkyBOT Windows 免安装版源码
 
-交付：GitHub Release 附件 `skybot-windows-0.2.3-test.exe`（单文件约 24MB，GUI 子系统，带图标，免安装）
+交付：`~/workspace/your_files/skybot-windows-0.2.4-test.exe`（单文件 24MB，GUI 子系统，带图标）
+示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
+（源码在 `examples/astrbot_plugin_skybot_demo/`）
 
 ## 结构
 - `launcher/launcher.c`：C 启动器，zig cc 交叉编译 x86_64-windows-gnu。
@@ -15,17 +17,44 @@
   反向监听+正向连接、QQ 官方网关、Discord Gateway、Telegram 长轮询、
   Matrix /sync），协议照安卓版源码移植，纯标准库含自写 WebSocket。
 - `app/api.py`：本机 HTTP 接口；局域网模式要管理员密码；密钥接口脱敏、日志脱敏。
-- `app/pluginapi.py`：插件 API（Star/command/keyword/on_message），与安卓版文档一致。
+- `app/pluginapi.py`：插件 API。SkyBOT 原生格式（Star/command/keyword/on_message）
+  不变；同时注入 `astrbot.api.*` 兼容模块（Star/register/Context、
+  filter.command/command_group/regex/event_message_type/on_llm_request 等、
+  AstrMessageEvent、MessageChain/Plain/Image 等、AstrBotConfig、logger）。
+  只兼容基础指令/消息/配置，AstrBot 深度 API 是占位实现。
+- `app/astrbot_compat.py`：AstrBot 插件包识别（metadata.yaml 子集解析、
+  `_conf_schema.json` 默认值/校验、pages 面板发现与静态托管防穿越、bridge 注入）。
 - `ui_template.html` + `preview.css`（取自桌面预览）+ `ui.js` → 构建时拼成 `app/ui.html`，
   左菜单右内容十页。
 - `vendor/`：python-3.12.8-embed-amd64.zip、pip wheel（运行时首次 pip 时解到
   skybot-data/pipboot）、nayuki qrcodegen.py（MIT，微信二维码 SVG）。
 - `build.py`：拼 UI、组 payload、zig 编译、附加 payload；同时产 Linux 版
   启动器 `launcher/skybot-test-linux` 测解压逻辑。
+- `test_plugin_compat.py` / `test_astrbot_io.py`：本地自动化测试。
+
+## 插件（0.2.4-test）
+- 市场只显示 SkyBOT 插件：GitHub 搜索 `topic:skybot-plugin`，不抓 AstrBot 市场。
+- AstrBot 插件用户自己填链接导入：插件页「填链接导入」填 GitHub 仓库
+  （先下最新 Release 的 zip，没有就下仓库源码 zip）或直接 zip 链接；
+  也可从文件安装。SkyBOT（plugin.json）与 AstrBot
+  （metadata.yaml + main.py，根目录或一层目录）两种 zip 都认。
+- `requirements.txt` / `dependencies` 依赖导入时自动 pip 装到
+  `skybot-data/pylibs`，装不上只提示、去 pip 页手动装。
+- 扩展面板：插件带 `pages/<page>/index.html` 或 metadata 的
+  `views`/`pages` 声明，卡片上才显示「扩展面板」入口，没带不显示。
+  面板在控制台 iframe 里打开，服务端只托管该插件 `pages/` 目录
+  （路径穿越拦截），注入 `window.SkyBotPluginPage` /
+  `window.AstrBotPluginPage` bridge：`getConfig()` / `setConfig(cfg)` /
+  `api(path, opts)` / `fetch(path, opts)` / `pluginId` / `page`。
+- 配置表单：带 `_conf_schema.json` 的插件卡片显示「配置」，按 schema 生成
+  表单（string/text/int/float/bool/options 下拉/list/dict/template_list JSON/
+  object 嵌套/file 路径），保存校验后写入插件 config 并同步到运行中实例的
+  `self.config`；插件里 `self.config.save_config()` 也能落盘。
 
 ## 重新打包
 ```bash
-cd windows && python3 build.py  # 需自备 zig、vendor/python-3.12.8-embed-amd64.zip 与 pip wheel（大二进制不进仓库）
+cd ~/workspace/skybot-windows && python3 build.py
+python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
 
 ## 已知未做
@@ -33,5 +62,7 @@ cd windows && python3 build.py  # 需自备 zig、vendor/python-3.12.8-embed-amd
   `/images/generations`（/画图 指令）。
 - 无系统托盘（浏览器 app 窗口形态）；关窗口不退出，退出在系统设置危险区。
 - 插件同进程加载（安卓版独立进程），超时 10 秒跳过但线程无法强杀。
-- 尚未在真实 Windows 电脑上完整验证：embeddable Python 的 ._pth 路径、Edge app 窗口、
+- AstrBot 兼容只覆盖基础指令/消息组件/配置/面板；平台适配、Provider、
+  工具调用、WebUI 后端路由等深度 API 未实现（占位不崩导入）。
+- 未真机 Windows 验证：embeddable Python 的 ._pth 路径、Edge app 窗口、
   开机自启注册表、中文路径都只做了代码层处理。

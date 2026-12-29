@@ -10,9 +10,9 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 VENDOR = os.path.join(ROOT, "vendor")
-ZIG = os.environ.get("ZIG", "zig")  # zig cc 交叉编译器路径，可用环境变量 ZIG 指定
-OUT = os.environ.get("OUT_EXE", os.path.join(ROOT, "skybot-windows-0.2.3-test.exe"))
-VERSION = "0.2.3-test"
+ZIG = os.path.expanduser("~/workspace/toolchain/zig-x86_64-linux-0.14.1/zig")
+OUT = os.path.expanduser("~/workspace/your_files/skybot-windows-0.2.4-test.exe")
+VERSION = "0.2.4-test"
 
 
 def build_ui():
@@ -43,7 +43,8 @@ def build_payload():
                 data = (b"python312.zip\r\n.\r\n..\\app\r\n..\\pipboot\r\n"
                         b"..\\pylibs\r\n#import site\r\n")
             z.writestr("runtime/" + name, data)
-        for name in ("main.py", "api.py", "astrbot_io.py", "platforms.py", "pluginapi.py",
+        for name in ("main.py", "api.py", "astrbot_io.py", "astrbot_compat.py",
+                     "platforms.py", "pluginapi.py",
                      "qrcodegen.py", "ui.html", "pip.whl"):
             z.write(os.path.join(APP, name), "app/" + name)
         z.comment = b"SKYBOT_PAYLOAD_V1 " + VERSION.encode()
@@ -55,7 +56,7 @@ def build_payload():
 def build_icon():
     try:
         from PIL import Image
-        logo = os.path.join(ROOT, "..", "logo.png")
+        logo = os.path.expanduser("~/workspace/skybot-repo/logo.png")
         img = Image.open(logo).convert("RGBA")
         ico = os.path.join(ROOT, "launcher", "skybot.ico")
         img.save(ico, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])

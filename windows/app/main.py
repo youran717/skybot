@@ -29,11 +29,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
+import astrbot_compat as acompat  # noqa: E402
 import platforms  # noqa: E402
 import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
-VERSION = "0.2.3-test"
+pluginapi.install_astrbot_modules()
+VERSION = "0.2.4-test"
 DEFAULT_PORT = 6185
 
 PLATFORM_META = {
@@ -174,7 +176,8 @@ class Core:
         self.run_started = 0
         self.history = {}        # (bot_id, chat_id) -> [{role, content}]
         self.plugin_handlers = []  # [{plugin_id, kind, arg, fn, ctx}]
-        self.plugin_meta = {}      # id -> plugin.json + dir
+        self.plugin_meta = {}      # id -> 插件元数据（plugin.json/metadata.yaml）+ dir
+        self.plugin_instances = {}  # id -> [Star 实例]
         self.sessions = set()
         self._save_timer = None
         self._apply_proxy()
@@ -492,24 +495,31 @@ class Core:
             return
         for name in sorted(os.listdir(self.plugins_dir)):
             d = os.path.join(self.plugins_dir, name)
-            pj = os.path.join(d, "plugin.json")
-            if not os.path.isfile(pj):
+            if not os.path.isdir(d):
                 continue
-            try:
-                with open(pj, encoding="utf-8") as f:
-                    meta = json.load(f)
-            except Exception as e:
-                self.log("插件 %s 的 plugin.json 读不了：%s" % (name, platforms.cut(e)), "WARN")
+            meta = acompat.scan_plugin_dir(d, name)
+            if meta is None:
                 continue
-            meta["_dir"] = d
             self.plugin_meta[meta.get("id") or name] = meta
 
     def plugin_enabled(self, pid):
         return bool((self.config["plugins"].get(pid) or {}).get("enabled", True))
 
     def load_plugins(self):
+        # 旧实例先 terminate（AstrBot 插件可能要关连接）
+        for insts in list(getattr(self, "plugin_instances", {}).values()):
+            for inst in insts:
+                term = getattr(inst, "terminate", None)
+                if callable(term):
+                    try:
+                        out = term()
+                        if inspect.iscoroutine(out):
+                            asyncio.run(out)
+                    except Exception:
+                        pass
         self.scan_plugins()
         handlers = []
+        instances = {}
         for pid, meta in self.plugin_meta.items():
             if not self.plugin_enabled(pid):
                 continue
@@ -526,30 +536,102 @@ class Core:
                 if meta["_dir"] not in sys.path:
                     sys.path.insert(0, meta["_dir"])
                 spec.loader.exec_module(mod)
-                ctx = pluginapi.Context(self, pid, meta.get("permissions") or [])
+                config_obj = pluginapi.AstrBotConfig(
+                    self.plugin_config_merged(pid),
+                    save_callback=lambda cfg, p=pid: self.plugin_config_save_all(p, cfg))
+                ctx = pluginapi.Context(self, pid, meta.get("permissions") or [],
+                                        config_obj=config_obj)
                 found = []
                 for attr in dir(mod):
                     obj = getattr(mod, attr)
                     if inspect.isclass(obj) and issubclass(obj, pluginapi.Star) \
-                            and obj is not pluginapi.Star:
-                        inst = obj()
-                        inst.context = ctx
+                            and obj is not pluginapi.Star \
+                            and obj.__module__ == mod.__name__:
+                        inst = self._make_plugin_instance(obj, ctx, config_obj)
+                        if getattr(inst, "context", None) is None:
+                            inst.context = ctx
+                        if getattr(inst, "config", None) is None:
+                            inst.config = config_obj
+                        instances.setdefault(pid, []).append(inst)
                         for mname in dir(inst):
+                            if mname.startswith("_"):
+                                continue
                             fn = getattr(inst, mname)
-                            if callable(fn) and hasattr(fn, "_skybot_kind"):
-                                found.append((fn._skybot_kind, fn._skybot_arg, fn))
+                            if callable(fn):
+                                for entry_h in pluginapi.normalize_handlers(fn):
+                                    found.append((entry_h, fn))
                 if not found and hasattr(mod, "on_message") and callable(mod.on_message) \
                         and not hasattr(mod.on_message, "_skybot_kind"):
                     fn = mod.on_message
-                    found.append(("module", "", lambda ev, f=fn, c=ctx: f(ev, c)))
-                for kind, arg, fn in found:
-                    handlers.append({"plugin_id": pid, "kind": kind, "arg": arg,
-                                     "fn": fn, "ctx": ctx})
-                self.log("插件已加载：%s（%d 个处理器）" % (meta.get("name", pid), len(found)))
+                    found.append(({"kind": "module", "arg": ""},
+                                  lambda ev, f=fn, c=ctx: f(ev, c)))
+                for entry_h, fn in found:
+                    handlers.append({"plugin_id": pid, "fn": fn, "ctx": ctx,
+                                     "config": config_obj, **entry_h})
+                self.log("插件已加载：%s（%s 格式，%d 个处理器）"
+                         % (meta.get("name", pid), meta.get("format", "skybot"),
+                            len(found)))
             except Exception as e:
-                self.log("插件 %s 加载失败（中文提示：看插件代码报错，缺库去插件页 pip 装）：%s"
+                self.log("插件 %s 加载失败（中文提示：看插件代码报错，缺库去插件页 pip 装；"
+                         "AstrBot 插件只兼容基础指令/配置/面板）：%s"
                          % (pid, platforms.cut(repr(e), 200)), "ERROR")
+        # 指令类优先于 on_message，避免 AstrBot 全量监听抢走指令
+        order = {"command": 0, "command_group": 0, "regex": 1, "keyword": 2,
+                 "module": 3, "on_message": 4}
+        handlers.sort(key=lambda h: order.get(h["kind"], 5))
         self.plugin_handlers = handlers
+        self.plugin_instances = instances
+        # AstrBot 生命周期：initialize / on_astrbot_loaded（后台跑，不卡加载）
+        for h in handlers:
+            if h["kind"] == "astrbot_loaded":
+                threading.Thread(target=self._call_lifecycle, args=(h,),
+                                 daemon=True).start()
+        for pid, insts in instances.items():
+            for inst in insts:
+                init = getattr(inst, "initialize", None)
+                if callable(init) and type(inst).initialize is not pluginapi.Star.initialize:
+                    threading.Thread(target=self._call_initialize,
+                                     args=(pid, init), daemon=True).start()
+
+    @staticmethod
+    def _make_plugin_instance(cls, ctx, config_obj):
+        """按 __init__ 签名适配 SkyBOT 无参 / AstrBot (context[, config])。"""
+        try:
+            params = [p for p in inspect.signature(cls.__init__).parameters.values()
+                      if p.name != "self" and p.kind in (
+                          p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)]
+        except (TypeError, ValueError):
+            params = []
+        has_var = any(p.kind == p.VAR_POSITIONAL for p in params)
+        n = len([p for p in params if p.kind != p.VAR_POSITIONAL])
+        if has_var or n >= 2:
+            return cls(ctx, config_obj)
+        if n == 1:
+            return cls(ctx)
+        return cls()
+
+    def _call_lifecycle(self, h):
+        try:
+            out = h["fn"]()
+            if inspect.iscoroutine(out):
+                asyncio.run(out)
+            elif inspect.isasyncgen(out):
+                async def drain():
+                    async for _ in out:
+                        pass
+                asyncio.run(drain())
+        except Exception as e:
+            self.log("插件 %s 生命周期钩子出错：%s"
+                     % (h["plugin_id"], platforms.cut(repr(e), 200)), "WARN")
+
+    def _call_initialize(self, pid, init):
+        try:
+            out = init()
+            if inspect.iscoroutine(out):
+                asyncio.run(out)
+        except Exception as e:
+            self.log("插件 %s initialize 出错：%s"
+                     % (pid, platforms.cut(repr(e), 200)), "WARN")
 
     def plugin_config_get(self, pid, key, default=None):
         return ((self.config["plugins"].get(pid) or {}).get("config") or {}).get(key, default)
@@ -559,44 +641,199 @@ class Core:
         entry.setdefault("config", {})[key] = value
         self.save_config_soon()
 
+    def plugin_config_merged(self, pid):
+        """schema 默认值 + 已保存配置，运行时传给插件 self.config。"""
+        meta = self.plugin_meta.get(pid) or {}
+        merged = acompat.schema_defaults(meta.get("conf_schema") or {})
+        saved = (self.config["plugins"].get(pid) or {}).get("config") or {}
+        if isinstance(saved, dict):
+            merged.update(json.loads(json.dumps(saved, ensure_ascii=False)))
+        return merged
+
+    def plugin_config_save_all(self, pid, incoming):
+        """按 _conf_schema 校验后保存，并同步到正在运行的插件实例。"""
+        meta = self.plugin_meta.get(pid)
+        if meta is None:
+            self.scan_plugins()
+            meta = self.plugin_meta.get(pid)
+        if meta is None:
+            raise IOError("插件不存在：" + str(pid))
+        merged = acompat.coerce_config(meta.get("conf_schema") or {},
+                                       incoming, self.plugin_config_merged(pid))
+        entry = self.config["plugins"].setdefault(pid, {"enabled": True, "config": {}})
+        entry["config"] = merged
+        self.save_config()
+        for inst in self.plugin_instances.get(pid, []):
+            cfg = getattr(inst, "config", None)
+            if isinstance(cfg, dict):
+                cfg.clear()
+                cfg.update(json.loads(json.dumps(merged, ensure_ascii=False)))
+            else:
+                inst.config = pluginapi.AstrBotConfig(
+                    merged,
+                    save_callback=lambda c, p=pid: self.plugin_config_save_all(p, c))
+            ctx = getattr(inst, "context", None)
+            if ctx is not None and getattr(ctx, "config_obj", None) is not None:
+                ctx.config_obj.clear()
+                ctx.config_obj.update(
+                    json.loads(json.dumps(merged, ensure_ascii=False)))
+        return merged
+
     def dispatch_plugins(self, rt, msg, event):
         """返回回复文本列表；None 表示没插件处理。"""
         text = msg["text"].strip()
         for h in self.plugin_handlers:
-            kind, arg = h["kind"], h["arg"]
-            if kind == "command":
-                if not (text == "/" + arg or text == arg
-                        or text.startswith("/" + arg + " ")):
+            kind, arg = h["kind"], h.get("arg", "")
+            if kind in ("llm_request", "llm_response", "decorating_result",
+                        "astrbot_loaded"):
+                continue
+            if not self._handler_scope_ok(h, event):
+                continue
+            remainder = ""
+            if kind in ("command", "command_group"):
+                names = [arg] + [str(a).lstrip("/") for a in (h.get("alias") or [])]
+                matched = None
+                for name in names:
+                    for cand in ("/" + name, name):
+                        if text == cand:
+                            matched, remainder = name, ""
+                            break
+                        if text.startswith(cand + " "):
+                            matched = name
+                            remainder = text[len(cand):].strip()
+                            break
+                    if matched:
+                        break
+                if not matched:
                     continue
+                if kind == "command_group" and remainder:
+                    continue  # 子指令由 command 处理器接
             elif kind == "keyword":
                 if arg not in text:
                     continue
-            replies = self._call_plugin(h, event)
+                remainder = text
+            elif kind == "regex":
+                try:
+                    m = re.search(arg, text)
+                except re.error:
+                    continue
+                if not m:
+                    continue
+                remainder = text
+                event._regex_match = m
+            replies = self._call_plugin(h, event, remainder)
             if event._stopped:
                 return replies or []
             if replies:
                 return replies
         return None
 
-    def _call_plugin(self, h, event):
+    @staticmethod
+    def _handler_scope_ok(h, event):
+        et = h.get("event_type")
+        if et and et not in ("ALL", "EventMessageType.ALL"):
+            if "GROUP" in et and not event.is_group():
+                return False
+            if "PRIVATE" in et and not event.is_private():
+                return False
+        plat = h.get("platform")
+        if plat and plat not in ("ALL", "PlatformAdapterType.ALL"):
+            aliases = {"aiocqhttp": "qq", "qq_official": "qqofficial"}
+            want = aliases.get(plat.rsplit(".", 1)[-1].lower(),
+                               plat.rsplit(".", 1)[-1].lower())
+            if event.platform.lower() != want:
+                return False
+        return True
+
+    def dispatch_llm_request(self, event, req):
+        """AstrBot on_llm_request：可改 req.prompt/system_prompt。"""
+        for h in self.plugin_handlers:
+            if h["kind"] != "llm_request":
+                continue
+            self._call_plugin(h, event, "", extra_args=(req,))
+            if event._stopped:
+                break
+
+    @staticmethod
+    def _parse_handler_args(fn, remainder):
+        """AstrBot 指令额外参数：按注解把剩余文本拆给 handler。"""
+        try:
+            params = list(inspect.signature(fn).parameters.values())
+        except (TypeError, ValueError):
+            return []
+        # 第一个参数是 event（bound method 已去掉 self）
+        extra = [p for p in params[1:]
+                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        if not extra:
+            return []
+        tokens = remainder.split() if remainder else []
+        args = []
+        for i, p in enumerate(extra):
+            ann = p.annotation
+            ann_name = getattr(ann, "__name__", str(ann))
+            is_greedy = ann_name == "GreedyStr" or i == len(extra) - 1 \
+                and ann_name in ("str", "<class 'str'>") and len(tokens) > len(extra) - i
+            if is_greedy:
+                args.append(" ".join(tokens))
+                tokens = []
+                continue
+            if not tokens:
+                if p.default is not inspect.Parameter.empty:
+                    args.append(p.default)
+                elif ann_name == "int":
+                    args.append(0)
+                elif ann_name == "float":
+                    args.append(0.0)
+                elif ann_name == "bool":
+                    args.append(False)
+                else:
+                    args.append("")
+                continue
+            tok, tokens = tokens[0], tokens[1:]
+            try:
+                if ann_name == "int":
+                    args.append(int(float(tok)))
+                elif ann_name == "float":
+                    args.append(float(tok))
+                elif ann_name == "bool":
+                    args.append(tok.lower() in ("true", "1", "yes", "on", "是"))
+                else:
+                    args.append(tok)
+            except ValueError:
+                args.append(p.default if p.default is not inspect.Parameter.empty
+                            else tok)
+        return args
+
+    def _call_plugin(self, h, event, remainder="", extra_args=()):
         result_box = {}
 
         def run():
-            pluginapi.set_current_event(event)
+            pluginapi.set_current_event(event, self)
             try:
-                out = h["fn"](event)
+                try:
+                    n_params = len(inspect.signature(h["fn"]).parameters)
+                except (TypeError, ValueError):
+                    n_params = 1
+                if n_params == 0:
+                    out = h["fn"]()  # command_group 组函数常只写 def g(self)
+                elif extra_args:
+                    out = h["fn"](event, *extra_args)
+                elif h["kind"] == "module":
+                    out = h["fn"](event)
+                else:
+                    out = h["fn"](event, *self._parse_handler_args(
+                        h["fn"], remainder))
                 replies = []
                 if inspect.isasyncgen(out):
                     async def collect():
                         async for item in out:
-                            replies.append(getattr(item, "text", str(item)))
+                            replies.extend(pluginapi.result_to_texts(item))
                     asyncio.run(collect())
                 elif inspect.iscoroutine(out):
                     val = asyncio.run(out)
-                    if val:
-                        replies.append(getattr(val, "text", str(val)))
+                    replies.extend(pluginapi.result_to_texts(val))
                 elif out:
-                    replies.append(getattr(out, "text", str(out)))
+                    replies.extend(pluginapi.result_to_texts(out))
                 replies.extend(event._replies)
                 event._replies = []
                 result_box["replies"] = [r for r in replies if r]
@@ -704,9 +941,16 @@ class Core:
                 reply(r)
             return replies
 
-        # AI
+        # AI（AstrBot on_llm_request 钩子可改提示词）
         persona = self.persona_by_id(prof.get("personaId")) or {}
         system = persona.get("prompt", "")
+        if any(h["kind"] == "llm_request" for h in self.plugin_handlers):
+            req = pluginapi.ProviderRequest(prompt=body, system_prompt=system)
+            self.dispatch_llm_request(event, req)
+            if req.prompt:
+                body = req.prompt
+            if req.system_prompt:
+                system = req.system_prompt
         style = prof.get("style")
         if style and style != "自然口语":
             system += "\n回复风格：%s。" % style
@@ -964,11 +1208,17 @@ class Core:
         for pid, meta in self.plugin_meta.items():
             plugins.append({
                 "id": pid, "name": meta.get("name", pid),
+                "displayName": meta.get("display_name") or meta.get("name", pid),
                 "version": meta.get("version", ""), "author": meta.get("author", ""),
                 "description": meta.get("description", ""),
                 "permissions": meta.get("permissions") or [],
                 "dependencies": meta.get("dependencies") or [],
+                "requirements": meta.get("requirements") or [],
                 "repo": meta.get("repo", ""),
+                "format": meta.get("format", "skybot"),
+                "hasPages": bool(meta.get("pages")),
+                "pages": meta.get("pages") or [],
+                "hasSchema": bool(meta.get("conf_schema")),
                 "enabled": self.plugin_enabled(pid),
             })
         kbs = []
@@ -1057,9 +1307,12 @@ def serve(core, port, lan):
                 _, data, ctype, filename = payload
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
-                self.send_header("Content-Disposition",
-                                 "attachment; filename*=UTF-8''" +
-                                 urllib.parse.quote(filename))
+                if filename:
+                    self.send_header("Content-Disposition",
+                                     "attachment; filename*=UTF-8''" +
+                                     urllib.parse.quote(filename))
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

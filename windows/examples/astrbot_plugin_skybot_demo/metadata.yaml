@@ -1,0 +1,9 @@
+name: astrbot_plugin_skybot_demo
+display_name: SkyBOT AstrBot 示例
+desc: AstrBot 插件兼容示例：指令 + 配置表单 + 扩展面板
+version: 1.0.0
+author: SkyBOT
+repo: https://github.com/youran717/skybot
+views:
+  - name: dashboard
+    title: 示例面板
