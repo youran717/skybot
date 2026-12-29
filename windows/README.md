@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.5.2.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.5.3.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -61,11 +61,11 @@ cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
 
-## 0.5.2
+## 0.5.3
 - 控制台照 AstrBot 重排（电脑左栏分组、手机抽屉）；终端启动后全部机器人自动连接，网页不再单独启停全局。
 
 ## 0.5.1
-- 版本号 0.5.2；控制台端口统一 7493 不变，QQ 个人号从 7493 起分配
+- 版本号 0.5.3；控制台端口统一 7493 不变，QQ 个人号从 7493 起分配
   （避开控制台首个 7494）。
 - 内存/存储显示 GB 一位小数（系统状态/总览/数据页；MB 只留包大小与下载速度）。
 - 应用内下载更新：检查更新后在控制台内下载 exe 到

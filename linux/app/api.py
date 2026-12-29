@@ -10,6 +10,7 @@ import secrets
 import shutil
 import sys
 import subprocess
+import tarfile
 import threading
 import time
 import urllib.parse
@@ -67,9 +68,55 @@ def chunk_text(text, size=600, overlap=80):
     return [c for c in chunks if c.strip()]
 
 
-UPDATE_API_URL = os.environ.get(
-    "SKYBOT_UPDATE_API_URL",
-    "https://api.github.com/repos/youran717/skybot/releases/latest")
+
+UPDATE_ATOM_URL = os.environ.get(
+    "SKYBOT_UPDATE_ATOM_URL",
+    "https://github.com/youran717/skybot/releases.atom")
+# 只有显式设置 SKYBOT_UPDATE_API_URL（测试 mock）才走 JSON 接口；
+# 正式检查更新走 releases.atom 订阅，不吃 api.github.com 未认证限流。
+UPDATE_API_URL = os.environ.get("SKYBOT_UPDATE_API_URL", "")
+
+
+def _ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+
+
+def friendly_update_error(e):
+    """更新报错只给简洁中文，不把英文原文/限流细节甩给用户。"""
+    m = str(e).lower()
+    if "403" in m or "rate limit" in m or "429" in m:
+        return "检查更新失败，网络繁忙，稍后再试。"
+    if "timed out" in m or "timeout" in m:
+        return "检查更新失败，连接超时，检查网络后重试。"
+    return "检查更新失败，检查网络后重试。"
+
+
+def parse_releases_atom(text):
+    """解析 GitHub releases.atom，取最新一条，返回与 Release JSON
+    兼容的 dict（tag_name/name/html_url/published_at/assets）。
+    atom 没有附件列表，assets 留空，由 pick_*_asset 按标签拼下载地址。"""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(text)
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    entry = root.find("a:entry", ns)
+    if entry is None:
+        raise IOError("no release")
+    title = (entry.findtext("a:title", "", ns) or "").strip()
+    updated = (entry.findtext("a:updated", "", ns) or "").strip()
+    link = ""
+    for ln in entry.findall("a:link", ns):
+        if ln.get("rel") in (None, "alternate"):
+            link = ln.get("href") or ""
+            break
+    m = re.search(r"/releases/tag/([^/\s]+)", link)
+    tag = urllib.parse.unquote(m.group(1)) if m else ""
+    if not tag:
+        m = re.search(r"(v\d+\.\d+\.\d+[^\s]*)", title)
+        tag = m.group(1) if m else ""
+    if not tag:
+        raise IOError("no tag")
+    return {"tag_name": tag, "name": title, "html_url": link,
+            "published_at": updated, "assets": []}
 
 
 def pick_linux_asset(release):
@@ -88,6 +135,15 @@ def pick_linux_asset(release):
                     "url": a.get("browser_download_url") or ""}
             if best is None or cand["size"] > best["size"]:
                 best = cand
+    if best is None and release.get("tag_name"):
+        # atom 来源没有附件列表：按发布命名约定拼官方下载地址，
+        # 大小/校验值未知，下载时以响应头为准、不校验 sha256。
+        tag = release["tag_name"]
+        ver = tag[1:] if tag.startswith("v") else tag
+        name = "skybot-linux-%s.tar.gz" % ver
+        best = {"name": name, "size": 0, "sizeMB": 0, "sha256": "",
+                "url": "https://github.com/youran717/skybot/releases"
+                       "/download/%s/%s" % (tag, name)}
     return best
 
 
@@ -787,6 +843,7 @@ class Api:
                                           "（中文提示）" % _sp}
                 for k in ("theme", "accent", "fontSize", "lan", "autostart",
                           "openBrowser", "proxy", "pipMirror", "marketUrl",
+                          "language", "themeMode",
                           "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
@@ -838,14 +895,12 @@ class Api:
                     latest = resp.get("tag_name", "")
                     asset = pick_linux_asset(resp)
                     return 200, {"current": VERSION, "latest": latest,
-                                 "hasUpdate": bool(latest) and VERSION not in latest,
+                                 "hasUpdate": bool(latest) and _ver_tuple(latest) > _ver_tuple(VERSION),
                                  "asset": ({k: asset[k] for k in
                                             ("name", "size", "sizeMB", "sha256")}
                                            if asset else None)}
                 except Exception as e:
-                    return 400, {"error": "检查更新失败（中文提示：检查网络，"
-                                          "GitHub 接口可能限流）："
-                                          + platforms.cut(e, 100)}
+                    return 400, {"error": friendly_update_error(e)}
             if path == "/api/settings/download-update" and method == "POST":
                 # 应用内下载：后端重新查最新 Release 并挑 Linux 包，
                 # 不接受前端传的任意下载地址，不跳外部浏览器
@@ -856,9 +911,7 @@ class Api:
                 try:
                     resp = self._latest_release()
                 except Exception as e:
-                    return 400, {"error": "下载更新失败（中文提示：查不到"
-                                          "最新版本，检查网络）："
-                                          + platforms.cut(e, 100)}
+                    return 400, {"error": friendly_update_error(e)}
                 asset = pick_linux_asset(resp)
                 if not asset or not asset["url"]:
                     return 400, {"error": "最新版本还没有 Linux 包"
@@ -945,9 +998,18 @@ class Api:
             core.log("开机自启设置失败（中文提示）：" + platforms.cut(e), "WARN")
 
     def _latest_release(self):
-        return platforms.http_json(
-            "GET", UPDATE_API_URL, None,
-            {"Accept": "application/vnd.github+json"}, 15)
+        # 主来源 releases.atom（不吃 API 限流）；显式配了
+        # SKYBOT_UPDATE_API_URL（测试）才走 JSON 接口。
+        if UPDATE_API_URL:
+            return platforms.http_json(
+                "GET", UPDATE_API_URL, None,
+                {"Accept": "application/vnd.github+json"}, 15)
+        code, raw = platforms.http_req(
+            "GET", UPDATE_ATOM_URL, None,
+            {"Accept": "application/atom+xml"}, 15)
+        if code >= 400:
+            raise IOError("HTTP %d" % code)
+        return parse_releases_atom(raw.decode("utf-8", "replace"))
 
     def _download_update(self, asset):
         """流式下载 Linux 更新包到 <数据目录>/updates/，带进度与 sha256 校验。"""
@@ -996,15 +1058,28 @@ class Api:
             os.replace(part, dest)
             with self._update_lock:
                 self._update.update({
-                    "status": "done", "downloaded": downloaded,
+                    "status": "installing", "downloaded": downloaded,
                     "total": downloaded, "percent": 100, "path": dest,
                     "sha256": sha, "verified": bool(expected),
-                    "message": "下载完成" + ("，sha256 校验通过" if expected
-                                             else "（发布页没给校验值，"
-                                                  "未校验）")
-                    + "。解压覆盖安装目录后重启 SkyBOT 即可，"
-                      "skybot-data 数据不受影响。"})
-            core.log("更新包已下载到 " + dest)
+                    "message": "下载完成，正在直接安装新版…"})
+            core.log("更新包已下载到 " + dest + "，开始直接安装")
+            install_dir = self._install_linux_update(dest)
+            if os.environ.get("SKYBOT_UPDATE_NO_RESTART"):
+                with self._update_lock:
+                    self._update.update({
+                        "status": "done",
+                        "message": "新版已直接安装到 " + install_dir
+                                   + "，skybot-data 数据保留。"
+                                     "（测试模式未自动重启）"})
+                return
+            with self._update_lock:
+                self._update.update({
+                    "status": "restarting",
+                    "message": "新版已安装，SkyBOT 正在自动重启，"
+                               "几秒后页面会自动刷新。"})
+            core.log("新版已安装，自动重启 SkyBOT")
+            threading.Timer(1.2, self._restart_self,
+                            args=(install_dir,)).start()
         except Exception as e:
             try:
                 if os.path.exists(part):
@@ -1017,6 +1092,80 @@ class Api:
                     "message": "下载失败（中文提示：检查网络后重试）："
                                + platforms.cut(e, 120)})
             core.log("更新包下载失败：" + platforms.cut(e, 160), "ERROR")
+
+
+    def _install_linux_update(self, tar_path):
+        """解压更新包覆盖安装目录（不动 skybot-data），返回安装目录。
+        安装目录默认 app/ 的上一级，SKYBOT_INSTALL_DIR 可指定（测试）。"""
+        core = self.core
+        app_dir = os.path.dirname(os.path.abspath(__file__))
+        install_dir = os.environ.get("SKYBOT_INSTALL_DIR") or (
+            os.path.dirname(app_dir)
+            if os.path.basename(app_dir) == "app" else app_dir)
+        install_dir = os.path.abspath(install_dir)
+        staging = os.path.join(core.data_dir, "updates", "staging")
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging, exist_ok=True)
+        with tarfile.open(tar_path, "r:gz") as tar:
+            for m in tar.getmembers():
+                parts = [x for x in m.name.replace("\\", "/").split("/")
+                         if x not in ("", ".")]
+                if not parts or ".." in parts:
+                    continue
+                rel = os.path.join(*parts[1:]) if len(parts) > 1 else ""
+                if not rel or rel.split(os.sep)[0] == "skybot-data":
+                    continue
+                target = os.path.join(staging, rel)
+                if not os.path.abspath(target).startswith(
+                        os.path.abspath(staging) + os.sep):
+                    continue
+                if m.isdir():
+                    os.makedirs(target, exist_ok=True)
+                elif m.isfile():
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    src = tar.extractfile(m)
+                    if src is None:
+                        continue
+                    with src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        if not os.path.isfile(os.path.join(staging, "app", "main.py")):
+            raise IOError("更新包里没有 app/main.py，已取消安装，"
+                          "旧版不受影响")
+        for root, dirs, files in os.walk(staging):
+            if "skybot-data" in dirs:
+                dirs.remove("skybot-data")
+            rel_root = os.path.relpath(root, staging)
+            for name in files:
+                rel = name if rel_root == "." else os.path.join(rel_root, name)
+                dst = os.path.join(install_dir, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(root, name), dst)
+        for name in ("skybot", "start.sh", "install.sh"):
+            f = os.path.join(install_dir, name)
+            if os.path.isfile(f):
+                os.chmod(f, 0o755)
+        shutil.rmtree(staging, ignore_errors=True)
+        return install_dir
+
+    def _restart_self(self, install_dir):
+        """exec 原地重启新版（同参数），终端不退出、端口不变。"""
+        core = self.core
+        try:
+            core.save_config()
+        except Exception:
+            pass
+        try:
+            core.stop_all()
+        except Exception:
+            pass
+        main_py = os.path.join(install_dir, "app", "main.py")
+        try:
+            os.execv(sys.executable,
+                     [sys.executable, main_py] + sys.argv[1:])
+        except Exception as e:
+            core.log("自动重启失败（中文提示：终端里重新运行 skybot）："
+                     + platforms.cut(e, 120), "ERROR")
+            os._exit(1)
 
     # AstrBot 官方插件市场索引（官方文档 plugin-market 规范；默认官方源，
     # 失败回退官方插件集合仓库与 jsDelivr 镜像）。设置里 marketUrl 可改

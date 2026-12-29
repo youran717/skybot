@@ -19,9 +19,34 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
+        boolean replaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
-                && !"android.intent.action.QUICKBOOT_POWERON".equals(action)) return;
+                && !"android.intent.action.QUICKBOOT_POWERON".equals(action)
+                && !replaced) return;
         Core core = Core.get(context);
+        if (replaced) {
+            // 应用内更新装完：此前在运行就自动拉起服务恢复连接，
+            // 并尝试打开 App（被系统拦就等用户点开，服务照常恢复）。
+            core.log("SkyBOT 已更新安装完成");
+            if (core.desiredRunning() || core.cfgB("bootStart", false)) {
+                try {
+                    Intent i = new Intent(context, BotService.class);
+                    if (Build.VERSION.SDK_INT >= 26)
+                        context.startForegroundService(i);
+                    else context.startService(i);
+                    core.log("更新后自动重启：已拉起 Bot 服务恢复连接");
+                } catch (Exception e) {
+                    core.log("更新后自动拉起被系统拦截（中文提示：打开 App "
+                            + "手动点启动即可）：" + e.getMessage());
+                }
+            }
+            try {
+                Intent open = new Intent(context, MainActivity.class);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(open);
+            } catch (Exception ignored) {}
+            return;
+        }
         if (!core.cfgB("bootStart", false)) return;
         core.setDesiredRunning(true);
         try {

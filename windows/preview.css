@@ -236,3 +236,29 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   .tabs{width:100%}
   input,select,textarea{font-size:16px}
 }
+
+/* 0.5.3 手机单列：设置页 .split 内联双列也要压成单列 */
+@media(max-width:860px){
+  .content .split{grid-template-columns:1fr !important}
+  .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
+  .card{min-width:0;overflow-wrap:anywhere}
+}
+
+/* 0.5.3 右上角选项菜单（照 AstrBot） */
+.opt-wrap{position:relative;margin-left:auto;flex:none}
+.top-search{margin-left:12px}
+.opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
+.opt-btn svg{width:20px;height:20px}
+.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:60}
+.opt-menu.show{display:block}
+.opt-row{display:flex;align-items:center;width:100%;border:none;background:transparent;color:var(--text);font-size:14.5px;padding:11px 12px;border-radius:10px;cursor:pointer;text-align:left}
+.opt-row:hover{background:var(--blue-soft)}
+.opt-row.sub{padding-left:28px}
+.opt-row.danger{color:var(--red)}
+.opt-val{margin-left:auto;color:var(--muted);font-size:12.5px}
+.opt-chev{margin-left:6px;color:var(--muted)}
+.opt-check{margin-left:auto;color:var(--blue-deep);font-weight:700}
+.opt-sep{height:1px;background:var(--line);margin:6px 8px}
+.opt-sub{display:none}
+.opt-sub.show{display:block}
+@media(max-width:640px){.opt-btn span{display:none}.opt-menu{width:220px}}

@@ -286,6 +286,32 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   input,select,textarea{font-size:16px}
 }
 
+/* 0.5.3 手机单列：设置页 .split 内联双列也要压成单列 */
+@media(max-width:860px){
+  .content .split{grid-template-columns:1fr !important}
+  .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
+  .card{min-width:0;overflow-wrap:anywhere}
+}
+
+/* 0.5.3 右上角选项菜单（照 AstrBot） */
+.opt-wrap{position:relative;margin-left:auto;flex:none}
+.top-search{margin-left:12px}
+.opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
+.opt-btn svg{width:20px;height:20px}
+.opt-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:240px;max-width:82vw;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 40px rgba(10,25,45,.22);padding:8px;z-index:60}
+.opt-menu.show{display:block}
+.opt-row{display:flex;align-items:center;width:100%;border:none;background:transparent;color:var(--text);font-size:14.5px;padding:11px 12px;border-radius:10px;cursor:pointer;text-align:left}
+.opt-row:hover{background:var(--blue-soft)}
+.opt-row.sub{padding-left:28px}
+.opt-row.danger{color:var(--red)}
+.opt-val{margin-left:auto;color:var(--muted);font-size:12.5px}
+.opt-chev{margin-left:6px;color:var(--muted)}
+.opt-check{margin-left:auto;color:var(--blue-deep);font-weight:700}
+.opt-sep{height:1px;background:var(--line);margin:6px 8px}
+.opt-sub{display:none}
+.opt-sub.show{display:block}
+@media(max-width:640px){.opt-btn span{display:none}.opt-menu{width:220px}}
+
 .qr-real{display:grid;place-items:center;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;margin:6px auto}
 .chat-box{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:90px;white-space:pre-wrap;line-height:1.6;font-size:13.5px}
 </style>
@@ -313,7 +339,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.5.2</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v0.5.3</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -322,7 +348,30 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.2</span>
+      <span class="tag" id="versionTag">v0.5.3</span>
+      <div class="opt-wrap">
+        <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
+        <div class="opt-menu" id="optionsMenu">
+          <button class="opt-row" onclick="optCheckUpdate()"><span data-i18n="检查更新">检查更新</span></button>
+          <div class="opt-sep"></div>
+          <button class="opt-row" onclick="toggleOptSub('langSub')"><span data-i18n="语言">语言</span><span class="opt-val" id="langVal">简体中文</span><span class="opt-chev">›</span></button>
+          <div class="opt-sub" id="langSub">
+            <button class="opt-row sub" onclick="setLanguage('zh')"><span>简体中文</span><span class="opt-check" id="langCheckZh">✓</span></button>
+            <button class="opt-row sub" onclick="setLanguage('en')"><span>English</span><span class="opt-check" id="langCheckEn"></span></button>
+          </div>
+          <button class="opt-row" onclick="toggleOptSub('themeSub')"><span data-i18n="主题">主题</span><span class="opt-val" id="themeVal">浅色</span><span class="opt-chev">›</span></button>
+          <div class="opt-sub" id="themeSub">
+            <button class="opt-row sub" onclick="setThemeMode('light')"><span data-i18n="浅色">浅色</span></button>
+            <button class="opt-row sub" onclick="setThemeMode('dark')"><span data-i18n="深色">深色</span></button>
+            <button class="opt-row sub" onclick="setThemeMode('system')"><span data-i18n="跟随系统">跟随系统</span></button>
+          </div>
+          <div class="opt-sep"></div>
+          <button class="opt-row" onclick="optChangePassword()"><span data-i18n="修改密码">修改密码</span></button>
+          <button class="opt-row" onclick="closeOptions();go('settings')"><span data-i18n="系统设置">系统设置</span></button>
+          <div class="opt-sep"></div>
+          <button class="opt-row danger" onclick="closeOptions();quitApp()"><span data-i18n="退出">退出</span></button>
+        </div>
+      </div>
       <div class="top-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="globalSearch" placeholder="搜索页面、插件、机器人…" onkeydown="if(event.key==='Enter')globalGo()">
@@ -1667,7 +1716,7 @@ async function checkUpdate(){
   try{const r=await api('/api/settings/check-update');
     if(!r.hasUpdate){desc.textContent='当前已是最新版本（v'+r.current+'）。';return;}
     if(r.asset){
-      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+'（'+r.asset.sizeMB+' MB）。点下面按钮直接在应用内下载，不用跳浏览器。';
+      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+(r.asset.sizeMB?'（'+r.asset.sizeMB+' MB）':'')+'。点下面按钮直接下载、安装并自动重启，不用跳浏览器。';
       btn.style.display='';
     }else{
       desc.textContent='有新版本 '+r.latest+'，但发布页里还没有 Linux 包（skybot-linux-*.tar.gz），等发布后再来下载。';
@@ -1694,12 +1743,19 @@ async function pollUpdateStatus(){
   const mb=n=>(n/1024/1024).toFixed(2);
   if(u.status==='downloading'){
     txt.textContent='正在下载 '+u.file+'：'+mb(u.downloaded)+' / '+mb(u.total)+' MB（'+(u.percent||0)+'% · '+u.speedMBps+' MB/s）';
+  }else if(u.status==='installing'){
+    txt.textContent=u.message||'正在直接安装新版…';
+  }else if(u.status==='restarting'){
+    txt.textContent=u.message||'新版已安装，正在自动重启…';
+    clearInterval(updatePollTimer);
+    let tries=0;const wait=setInterval(async()=>{tries++;
+      try{const r=await fetch('/api/ping');if(r.ok){clearInterval(wait);location.reload();}}catch(e){}
+      if(tries>40){clearInterval(wait);txt.textContent='重启时间有点久，手动刷新页面看看；没起来就在终端重新运行 skybot。';}
+    },1000);
   }else if(u.status==='done'){
     clearInterval(updatePollTimer);
     document.getElementById('downloadUpdateBtn').disabled=false;
-    txt.innerHTML=esc(u.message)+'<br>文件在：<code class="inline" style="word-break:break-all">'+esc(u.path)+'</code>'
-      +'<br>终端里执行：<code class="inline" style="word-break:break-all">tar -xzf "'+esc(u.path)+'" -C ~/skybot --strip-components=1</code>，然后重启 SkyBOT（先 Ctrl+C 停掉，再运行 skybot）。';
-    toast('更新包下载完成');
+    txt.textContent=u.message||'更新完成。';toast('更新完成');
   }else if(u.status==='error'){
     clearInterval(updatePollTimer);
     document.getElementById('downloadUpdateBtn').disabled=false;
@@ -1722,12 +1778,82 @@ async function quitApp(){
   document.body.innerHTML='<div style="display:grid;place-items:center;height:100vh;font-family:sans-serif"><div style="text-align:center"><h2>SkyBOT 已退出</h2><p style="color:#6b87a3">可以关闭这个窗口了。终端里重新运行 skybot 即可再启动。</p></div></div>';
 }
 
+
+/* ---------- 右上角选项菜单（照 AstrBot） ---------- */
+const I18N={选项:'Options',检查更新:'Check for updates',语言:'Language',主题:'Theme',浅色:'Light',深色:'Dark',跟随系统:'System',修改密码:'Change password',系统设置:'Settings',退出:'Quit',系统:'System',扩展功能:'Extensions',总览:'Overview',机器人:'Bots',模型提供商:'Providers',插件:'Plugins',配置文件:'Profiles',数据与日志:'Data & Logs',人格设定:'Persona',知识库:'Knowledge',未来任务:'Tasks'};
+let curLang='zh';
+function applyLanguage(lang){
+  curLang=lang==='en'?'en':'zh';
+  document.documentElement.lang=curLang==='en'?'en':'zh-CN';
+  document.querySelectorAll('[data-i18n]').forEach(el=>{
+    const zh=el.dataset.i18n;
+    el.textContent=curLang==='en'?(I18N[zh]||zh):zh;});
+  document.querySelectorAll('.nav-label,.nav-item span').forEach(el=>{
+    const zh=el.dataset.zh||el.textContent.trim();
+    if(!el.dataset.zh)el.dataset.zh=zh;
+    if(I18N[zh])el.textContent=curLang==='en'?I18N[zh]:zh;});
+  const lv=document.getElementById('langVal');if(lv)lv.textContent=curLang==='en'?'English':'简体中文';
+  const cz=document.getElementById('langCheckZh'),ce=document.getElementById('langCheckEn');
+  if(cz)cz.textContent=curLang==='zh'?'✓':'';
+  if(ce)ce.textContent=curLang==='en'?'✓':'';
+  updateThemeVal();
+}
+async function setLanguage(lang){
+  applyLanguage(lang);closeOptions();
+  if(S){S.config.settings.language=lang;
+    try{await api('/api/settings/save',{settings:{language:lang}});}catch(e){}}
+  toast(lang==='en'?'Language: English (main labels)':'语言：简体中文');
+}
+function updateThemeVal(){
+  const tv=document.getElementById('themeVal');if(!tv)return;
+  const mode=(S&&S.config.settings.themeMode)||document.documentElement.dataset.theme;
+  const label=mode==='system'?'跟随系统':(document.documentElement.dataset.theme==='dark'?'深色':'浅色');
+  tv.textContent=curLang==='en'?(I18N[label]||label):label;
+}
+function setThemeMode(mode){
+  const dark=mode==='dark'||(mode==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  if(S)S.config.settings.themeMode=mode;
+  setTheme(dark?'dark':'light',true);
+  if(S)api('/api/settings/save',{settings:{themeMode:mode}}).catch(()=>{});
+  updateThemeVal();closeOptions();
+}
+function toggleOptions(e){e.stopPropagation();
+  document.getElementById('optionsMenu').classList.toggle('show');}
+function closeOptions(){const m=document.getElementById('optionsMenu');
+  if(m)m.classList.remove('show');}
+function toggleOptSub(id){document.getElementById(id).classList.toggle('show');}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.opt-wrap'))closeOptions();});
+function optCheckUpdate(){closeOptions();go('settings');checkUpdate();}
+function optChangePassword(){
+  closeOptions();
+  openModal(curLang==='en'?'Change password':'修改密码',
+    '<p class="muted small">'+(curLang==='en'?'Set the console admin password (required for LAN access).':'设置控制台管理员密码（局域网访问时要用）。')+'</p>'
+    +'<input id="optPw1" type="password" placeholder="'+(curLang==='en'?'New password':'新密码')+'" style="width:100%;margin-top:10px">'
+    +'<input id="optPw2" type="password" placeholder="'+(curLang==='en'?'Confirm password':'再输一次')+'" style="width:100%;margin-top:10px">',
+    '<button class="btn ghost" onclick="closeModal()">'+(curLang==='en'?'Cancel':'取消')+'</button>'
+    +'<button class="btn" onclick="doChangePassword()">'+(curLang==='en'?'Save':'保存')+'</button>');
+}
+async function doChangePassword(){
+  const p1=document.getElementById('optPw1').value;
+  const p2=document.getElementById('optPw2').value;
+  if(!p1){toast(curLang==='en'?'Enter a password':'先填新密码');return;}
+  if(p1!==p2){toast(curLang==='en'?'Passwords do not match':'两次密码不一致');return;}
+  try{await api('/api/settings/save',{settings:{adminPassword:p1}});
+    closeModal();toast(curLang==='en'?'Password updated':'密码已修改');refresh();
+  }catch(e){toast(e.message);}
+}
+
 /* ---------- 启动 ---------- */
 (async function init(){
   await refresh();
   if(S&&S.config.settings.theme)setTheme(S.config.settings.theme,false);
+  if(S)applyLanguage(S.config.settings.language||'zh');
   if(S&&S.config.settings.pipMirror)
     document.getElementById('pipMirror').value=S.config.settings.pipMirror;
+  if(S&&S.config.settings.autoCheckUpdate!==false)
+    checkUpdate().then(()=>{const d=document.getElementById('updateDesc');
+      if(d&&d.textContent.startsWith('有新版本'))toast(d.textContent);}).catch(()=>{});
   setInterval(async()=>{
     const active=document.querySelector('.page.show');
     await refresh();

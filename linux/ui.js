@@ -1069,7 +1069,7 @@ async function checkUpdate(){
   try{const r=await api('/api/settings/check-update');
     if(!r.hasUpdate){desc.textContent='当前已是最新版本（v'+r.current+'）。';return;}
     if(r.asset){
-      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+'（'+r.asset.sizeMB+' MB）。点下面按钮直接在应用内下载，不用跳浏览器。';
+      desc.textContent='有新版本 '+r.latest+'：'+r.asset.name+(r.asset.sizeMB?'（'+r.asset.sizeMB+' MB）':'')+'。点下面按钮直接下载、安装并自动重启，不用跳浏览器。';
       btn.style.display='';
     }else{
       desc.textContent='有新版本 '+r.latest+'，但发布页里还没有 Linux 包（skybot-linux-*.tar.gz），等发布后再来下载。';
@@ -1096,12 +1096,19 @@ async function pollUpdateStatus(){
   const mb=n=>(n/1024/1024).toFixed(2);
   if(u.status==='downloading'){
     txt.textContent='正在下载 '+u.file+'：'+mb(u.downloaded)+' / '+mb(u.total)+' MB（'+(u.percent||0)+'% · '+u.speedMBps+' MB/s）';
+  }else if(u.status==='installing'){
+    txt.textContent=u.message||'正在直接安装新版…';
+  }else if(u.status==='restarting'){
+    txt.textContent=u.message||'新版已安装，正在自动重启…';
+    clearInterval(updatePollTimer);
+    let tries=0;const wait=setInterval(async()=>{tries++;
+      try{const r=await fetch('/api/ping');if(r.ok){clearInterval(wait);location.reload();}}catch(e){}
+      if(tries>40){clearInterval(wait);txt.textContent='重启时间有点久，手动刷新页面看看；没起来就在终端重新运行 skybot。';}
+    },1000);
   }else if(u.status==='done'){
     clearInterval(updatePollTimer);
     document.getElementById('downloadUpdateBtn').disabled=false;
-    txt.innerHTML=esc(u.message)+'<br>文件在：<code class="inline" style="word-break:break-all">'+esc(u.path)+'</code>'
-      +'<br>终端里执行：<code class="inline" style="word-break:break-all">tar -xzf "'+esc(u.path)+'" -C ~/skybot --strip-components=1</code>，然后重启 SkyBOT（先 Ctrl+C 停掉，再运行 skybot）。';
-    toast('更新包下载完成');
+    txt.textContent=u.message||'更新完成。';toast('更新完成');
   }else if(u.status==='error'){
     clearInterval(updatePollTimer);
     document.getElementById('downloadUpdateBtn').disabled=false;
@@ -1124,12 +1131,82 @@ async function quitApp(){
   document.body.innerHTML='<div style="display:grid;place-items:center;height:100vh;font-family:sans-serif"><div style="text-align:center"><h2>SkyBOT 已退出</h2><p style="color:#6b87a3">可以关闭这个窗口了。终端里重新运行 skybot 即可再启动。</p></div></div>';
 }
 
+
+/* ---------- 右上角选项菜单（照 AstrBot） ---------- */
+const I18N={选项:'Options',检查更新:'Check for updates',语言:'Language',主题:'Theme',浅色:'Light',深色:'Dark',跟随系统:'System',修改密码:'Change password',系统设置:'Settings',退出:'Quit',系统:'System',扩展功能:'Extensions',总览:'Overview',机器人:'Bots',模型提供商:'Providers',插件:'Plugins',配置文件:'Profiles',数据与日志:'Data & Logs',人格设定:'Persona',知识库:'Knowledge',未来任务:'Tasks'};
+let curLang='zh';
+function applyLanguage(lang){
+  curLang=lang==='en'?'en':'zh';
+  document.documentElement.lang=curLang==='en'?'en':'zh-CN';
+  document.querySelectorAll('[data-i18n]').forEach(el=>{
+    const zh=el.dataset.i18n;
+    el.textContent=curLang==='en'?(I18N[zh]||zh):zh;});
+  document.querySelectorAll('.nav-label,.nav-item span').forEach(el=>{
+    const zh=el.dataset.zh||el.textContent.trim();
+    if(!el.dataset.zh)el.dataset.zh=zh;
+    if(I18N[zh])el.textContent=curLang==='en'?I18N[zh]:zh;});
+  const lv=document.getElementById('langVal');if(lv)lv.textContent=curLang==='en'?'English':'简体中文';
+  const cz=document.getElementById('langCheckZh'),ce=document.getElementById('langCheckEn');
+  if(cz)cz.textContent=curLang==='zh'?'✓':'';
+  if(ce)ce.textContent=curLang==='en'?'✓':'';
+  updateThemeVal();
+}
+async function setLanguage(lang){
+  applyLanguage(lang);closeOptions();
+  if(S){S.config.settings.language=lang;
+    try{await api('/api/settings/save',{settings:{language:lang}});}catch(e){}}
+  toast(lang==='en'?'Language: English (main labels)':'语言：简体中文');
+}
+function updateThemeVal(){
+  const tv=document.getElementById('themeVal');if(!tv)return;
+  const mode=(S&&S.config.settings.themeMode)||document.documentElement.dataset.theme;
+  const label=mode==='system'?'跟随系统':(document.documentElement.dataset.theme==='dark'?'深色':'浅色');
+  tv.textContent=curLang==='en'?(I18N[label]||label):label;
+}
+function setThemeMode(mode){
+  const dark=mode==='dark'||(mode==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  if(S)S.config.settings.themeMode=mode;
+  setTheme(dark?'dark':'light',true);
+  if(S)api('/api/settings/save',{settings:{themeMode:mode}}).catch(()=>{});
+  updateThemeVal();closeOptions();
+}
+function toggleOptions(e){e.stopPropagation();
+  document.getElementById('optionsMenu').classList.toggle('show');}
+function closeOptions(){const m=document.getElementById('optionsMenu');
+  if(m)m.classList.remove('show');}
+function toggleOptSub(id){document.getElementById(id).classList.toggle('show');}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.opt-wrap'))closeOptions();});
+function optCheckUpdate(){closeOptions();go('settings');checkUpdate();}
+function optChangePassword(){
+  closeOptions();
+  openModal(curLang==='en'?'Change password':'修改密码',
+    '<p class="muted small">'+(curLang==='en'?'Set the console admin password (required for LAN access).':'设置控制台管理员密码（局域网访问时要用）。')+'</p>'
+    +'<input id="optPw1" type="password" placeholder="'+(curLang==='en'?'New password':'新密码')+'" style="width:100%;margin-top:10px">'
+    +'<input id="optPw2" type="password" placeholder="'+(curLang==='en'?'Confirm password':'再输一次')+'" style="width:100%;margin-top:10px">',
+    '<button class="btn ghost" onclick="closeModal()">'+(curLang==='en'?'Cancel':'取消')+'</button>'
+    +'<button class="btn" onclick="doChangePassword()">'+(curLang==='en'?'Save':'保存')+'</button>');
+}
+async function doChangePassword(){
+  const p1=document.getElementById('optPw1').value;
+  const p2=document.getElementById('optPw2').value;
+  if(!p1){toast(curLang==='en'?'Enter a password':'先填新密码');return;}
+  if(p1!==p2){toast(curLang==='en'?'Passwords do not match':'两次密码不一致');return;}
+  try{await api('/api/settings/save',{settings:{adminPassword:p1}});
+    closeModal();toast(curLang==='en'?'Password updated':'密码已修改');refresh();
+  }catch(e){toast(e.message);}
+}
+
 /* ---------- 启动 ---------- */
 (async function init(){
   await refresh();
   if(S&&S.config.settings.theme)setTheme(S.config.settings.theme,false);
+  if(S)applyLanguage(S.config.settings.language||'zh');
   if(S&&S.config.settings.pipMirror)
     document.getElementById('pipMirror').value=S.config.settings.pipMirror;
+  if(S&&S.config.settings.autoCheckUpdate!==false)
+    checkUpdate().then(()=>{const d=document.getElementById('updateDesc');
+      if(d&&d.textContent.startsWith('有新版本'))toast(d.textContent);}).catch(()=>{});
   setInterval(async()=>{
     const active=document.querySelector('.page.show');
     await refresh();

@@ -66,9 +66,55 @@ def chunk_text(text, size=600, overlap=80):
     return [c for c in chunks if c.strip()]
 
 
-UPDATE_API_URL = os.environ.get(
-    "SKYBOT_UPDATE_API_URL",
-    "https://api.github.com/repos/youran717/skybot/releases/latest")
+
+UPDATE_ATOM_URL = os.environ.get(
+    "SKYBOT_UPDATE_ATOM_URL",
+    "https://github.com/youran717/skybot/releases.atom")
+# 只有显式设置 SKYBOT_UPDATE_API_URL（测试 mock）才走 JSON 接口；
+# 正式检查更新走 releases.atom 订阅，不吃 api.github.com 未认证限流。
+UPDATE_API_URL = os.environ.get("SKYBOT_UPDATE_API_URL", "")
+
+
+def _ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+
+
+def friendly_update_error(e):
+    """更新报错只给简洁中文，不把英文原文/限流细节甩给用户。"""
+    m = str(e).lower()
+    if "403" in m or "rate limit" in m or "429" in m:
+        return "检查更新失败，网络繁忙，稍后再试。"
+    if "timed out" in m or "timeout" in m:
+        return "检查更新失败，连接超时，检查网络后重试。"
+    return "检查更新失败，检查网络后重试。"
+
+
+def parse_releases_atom(text):
+    """解析 GitHub releases.atom，取最新一条，返回与 Release JSON
+    兼容的 dict（tag_name/name/html_url/published_at/assets）。
+    atom 没有附件列表，assets 留空，由 pick_*_asset 按标签拼下载地址。"""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(text)
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    entry = root.find("a:entry", ns)
+    if entry is None:
+        raise IOError("no release")
+    title = (entry.findtext("a:title", "", ns) or "").strip()
+    updated = (entry.findtext("a:updated", "", ns) or "").strip()
+    link = ""
+    for ln in entry.findall("a:link", ns):
+        if ln.get("rel") in (None, "alternate"):
+            link = ln.get("href") or ""
+            break
+    m = re.search(r"/releases/tag/([^/\s]+)", link)
+    tag = urllib.parse.unquote(m.group(1)) if m else ""
+    if not tag:
+        m = re.search(r"(v\d+\.\d+\.\d+[^\s]*)", title)
+        tag = m.group(1) if m else ""
+    if not tag:
+        raise IOError("no tag")
+    return {"tag_name": tag, "name": title, "html_url": link,
+            "published_at": updated, "assets": []}
 
 
 def pick_windows_asset(release):
@@ -87,6 +133,15 @@ def pick_windows_asset(release):
                     "url": a.get("browser_download_url") or ""}
             if best is None or cand["size"] > best["size"]:
                 best = cand
+    if best is None and release.get("tag_name"):
+        # atom 来源没有附件列表：按发布命名约定拼官方下载地址，
+        # 大小/校验值未知，下载时以响应头为准、不校验 sha256。
+        tag = release["tag_name"]
+        ver = tag[1:] if tag.startswith("v") else tag
+        name = "skybot-windows-%s.exe" % ver
+        best = {"name": name, "size": 0, "sizeMB": 0, "sha256": "",
+                "url": "https://github.com/youran717/skybot/releases"
+                       "/download/%s/%s" % (tag, name)}
     return best
 
 
@@ -785,6 +840,7 @@ class Api:
                                           "（中文提示）" % _sp}
                 for k in ("theme", "accent", "fontSize", "lan", "autostart",
                           "openBrowser", "proxy", "pipMirror", "marketUrl",
+                          "language", "themeMode",
                           "marketSource", "autoCheckUpdate"):
                     if k in incoming:
                         s[k] = incoming[k]
@@ -828,14 +884,12 @@ class Api:
                     latest = resp.get("tag_name", "")
                     asset = pick_windows_asset(resp)
                     return 200, {"current": VERSION, "latest": latest,
-                                 "hasUpdate": bool(latest) and VERSION not in latest,
+                                 "hasUpdate": bool(latest) and _ver_tuple(latest) > _ver_tuple(VERSION),
                                  "asset": ({k: asset[k] for k in
                                             ("name", "size", "sizeMB", "sha256")}
                                            if asset else None)}
                 except Exception as e:
-                    return 400, {"error": "检查更新失败（中文提示：检查网络，"
-                                          "GitHub 接口可能限流）："
-                                          + platforms.cut(e, 100)}
+                    return 400, {"error": friendly_update_error(e)}
             if path == "/api/settings/download-update" and method == "POST":
                 # 应用内下载：后端重新查最新 Release 并挑 Windows 包，
                 # 不接受前端传的任意下载地址，不跳外部浏览器
@@ -846,9 +900,7 @@ class Api:
                 try:
                     resp = self._latest_release()
                 except Exception as e:
-                    return 400, {"error": "下载更新失败（中文提示：查不到"
-                                          "最新版本，检查网络）："
-                                          + platforms.cut(e, 100)}
+                    return 400, {"error": friendly_update_error(e)}
                 asset = pick_windows_asset(resp)
                 if not asset or not asset["url"]:
                     return 400, {"error": "最新版本还没有 Windows 包"
@@ -897,9 +949,18 @@ class Api:
             self.core.log("开机自启设置失败：" + platforms.cut(e), "WARN")
 
     def _latest_release(self):
-        return platforms.http_json(
-            "GET", UPDATE_API_URL, None,
-            {"Accept": "application/vnd.github+json"}, 15)
+        # 主来源 releases.atom（不吃 API 限流）；显式配了
+        # SKYBOT_UPDATE_API_URL（测试）才走 JSON 接口。
+        if UPDATE_API_URL:
+            return platforms.http_json(
+                "GET", UPDATE_API_URL, None,
+                {"Accept": "application/vnd.github+json"}, 15)
+        code, raw = platforms.http_req(
+            "GET", UPDATE_ATOM_URL, None,
+            {"Accept": "application/atom+xml"}, 15)
+        if code >= 400:
+            raise IOError("HTTP %d" % code)
+        return parse_releases_atom(raw.decode("utf-8", "replace"))
 
     def _download_update(self, asset):
         """流式下载 Windows 更新包到 <数据目录>/updates/，带进度与 sha256 校验。
@@ -947,16 +1008,30 @@ class Api:
                 core.log("更新包 sha256 校验失败，已删除 " + name, "ERROR")
                 return
             os.replace(part, dest)
+            exe = os.environ.get("SKYBOT_EXE", "")
+            if exe and sys.platform.startswith("win") and \
+                    not os.environ.get("SKYBOT_UPDATE_NO_RESTART"):
+                # 正在运行的 exe 不能覆盖自己：写助手脚本等本进程退出后
+                # 覆盖旧 exe 并重新启动，skybot-data 不动。
+                with self._update_lock:
+                    self._update.update({
+                        "status": "restarting", "downloaded": downloaded,
+                        "total": downloaded, "percent": 100, "path": dest,
+                        "sha256": sha, "verified": bool(expected),
+                        "message": "下载完成，正在直接安装新版并自动重启，"
+                                   "几秒后控制台会自动刷新。"})
+                core.log("更新包已下载到 " + dest + "，助手脚本覆盖安装并重启")
+                self._spawn_windows_updater(dest, exe)
+                threading.Timer(1.0, self._exit_for_update).start()
+                return
             with self._update_lock:
                 self._update.update({
                     "status": "done", "downloaded": downloaded,
                     "total": downloaded, "percent": 100, "path": dest,
                     "sha256": sha, "verified": bool(expected),
-                    "message": "下载完成" + ("，sha256 校验通过" if expected
-                                             else "（发布页没给校验值，"
-                                                  "未校验）")
-                    + "。退出 SkyBOT 后，用这个 exe 覆盖旧 exe 再双击启动，"
-                      "skybot-data 数据不受影响。"})
+                    "message": "下载完成。退出 SkyBOT 后，用这个 exe "
+                               "覆盖旧 exe 再双击启动，"
+                               "skybot-data 数据不受影响。"})
             core.log("更新包已下载到 " + dest)
         except Exception as e:
             try:

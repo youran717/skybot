@@ -32,10 +32,15 @@ def check(name, cond, extra=""):
 # ---------- 假 Release ----------
 buf = io.BytesIO()
 with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-    data = b"skybot linux test package\n" * 200
-    info = tarfile.TarInfo("skybot-linux-9.9.9/README.md")
-    info.size = len(data)
-    tar.addfile(info, io.BytesIO(data))
+    for arc, data in (("skybot-linux-9.9.9/README.md",
+                       b"skybot linux test package\n" * 200),
+                      ("skybot-linux-9.9.9/app/main.py",
+                       b"# new version\n"),
+                      ("skybot-linux-9.9.9/skybot-data/evil.txt",
+                       b"must not overwrite data\n")):
+        info = tarfile.TarInfo(arc)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
 PKG = buf.getvalue()
 PKG_SHA = hashlib.sha256(PKG).hexdigest()
 RELEASE = {}
@@ -125,10 +130,14 @@ os.environ["SKYBOT_ASTRBOT_MARKET_URL"] = \
     "http://127.0.0.1:%d/astrbot-market.json" % port
 os.environ["SKYBOT_UPDATE_API_URL"] = \
     "http://127.0.0.1:%d/releases/latest" % port
+os.environ["SKYBOT_UPDATE_NO_RESTART"] = "1"
+INSTALL_DIR = tempfile.mkdtemp(prefix="skybot-install-test-")
+os.environ["SKYBOT_INSTALL_DIR"] = INSTALL_DIR
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 import main as sky_main  # noqa: E402
-from api import Api, parse_astrbot_market, pick_linux_asset  # noqa: E402
+from api import (Api, friendly_update_error, parse_astrbot_market,
+                 parse_releases_atom, pick_linux_asset)  # noqa: E402
 from main import Core  # noqa: E402
 
 # ---------- 横幅 ----------
@@ -137,7 +146,7 @@ check("横幅 SKYBOT 大字", len(sky_main.WORD_ASCII) == 5
       and "____" in sky_main.WORD_ASCII[0])
 banner_text = "\n".join(sky_main.CLOUD_ASCII + sky_main.WORD_ASCII)
 check("横幅无中文", not any("一" <= c <= "鿿" for c in banner_text))
-check("版本 0.5.2", sky_main.VERSION == "0.5.2")
+check("版本 0.5.3", sky_main.VERSION == "0.5.3")
 check("默认端口 7493", sky_main.DEFAULT_PORT == 7493)
 
 # ---------- GB 字段 ----------
@@ -154,6 +163,22 @@ check("存储总量 > 0", st["diskTotalGB"] > 0, st["diskTotalGB"])
 check("旧 MB 字段保留", "dataSizeMB" in st and "logSizeMB" in st)
 
 # ---------- 应用内更新 ----------
+_atom = parse_releases_atom(
+    '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">'
+    '<entry><title>SkyBOT 9.9.9</title><link rel="alternate" '
+    'href="https://github.com/youran717/skybot/releases/tag/v9.9.9"/>'
+    '<updated>2026-12-30T00:00:00Z</updated></entry></feed>')
+check("atom 解析最新标签", _atom["tag_name"] == "v9.9.9", _atom)
+_atom_asset = pick_linux_asset(_atom)
+check("atom 无附件按标签拼 Linux 包地址",
+      _atom_asset["name"] == "skybot-linux-9.9.9.tar.gz"
+      and _atom_asset["url"].endswith(
+          "/releases/download/v9.9.9/skybot-linux-9.9.9.tar.gz"),
+      _atom_asset)
+check("限流报错只中文无英文原文",
+      friendly_update_error(Exception(
+          'HTTP 403 {"message":"API rate limit exceeded"}'))
+      == "检查更新失败，网络繁忙，稍后再试。")
 asset = pick_linux_asset(RELEASE)
 check("挑中 Linux 包", asset and asset["name"] == "skybot-linux-9.9.9.tar.gz")
 check("读到 digest sha256", asset and asset["sha256"] == PKG_SHA)
@@ -190,9 +215,14 @@ check("sha256 校验通过", status.get("verified") is True
 dest = os.path.join(data_dir, "updates", "skybot-linux-9.9.9.tar.gz")
 check("包下到数据目录 updates/", os.path.isfile(dest)
       and open(dest, "rb").read() == PKG, dest)
-check("完成提示含解压覆盖重启",
-      "解压覆盖" in status.get("message", "")
-      and "重启" in status.get("message", ""), status.get("message"))
+check("下载后直接安装到安装目录",
+      open(os.path.join(INSTALL_DIR, "app", "main.py")).read()
+      == "# new version\n")
+check("安装不动 skybot-data",
+      not os.path.exists(os.path.join(INSTALL_DIR, "skybot-data",
+                                      "evil.txt")))
+check("完成提示含直接安装",
+      "直接安装" in status.get("message", ""), status.get("message"))
 
 # ---------- 插件市场双切换 ----------
 parsed = parse_astrbot_market(ASTRBOT_MARKET)
