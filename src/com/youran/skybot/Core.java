@@ -36,6 +36,7 @@ public class Core {
     final Map<String,List<Long>> rateSeen = new ConcurrentHashMap<String,List<Long>>();
     volatile Thread taskThread = null;
     public PluginManager pluginManager;
+    public McpClient mcp;
     public WeixinClient weixin;
     final List<WsConn> clients = Collections.synchronizedList(new ArrayList<WsConn>());
     volatile WsConn forwardConn = null;
@@ -48,6 +49,7 @@ public class Core {
     public static class BotRuntime{
         public JSONObject bot;
         public WeixinClient weixin; public QqOfficialClient official; public DiscordClient discord;
+        public TelegramClient telegram; public MatrixClient matrix;
         public volatile boolean connected=false, listening=false;
         public volatile String qqSelf="";
         ServerSocket sock; volatile WsConn forward=null; volatile boolean forwardRun=false;
@@ -90,6 +92,7 @@ public class Core {
             }
         }catch(Exception ignored){}
         pluginManager=new PluginManager(this);
+        mcp=new McpClient(this);
         migrateStores();
         buildRuntimes();
         loadPersisted();
@@ -98,15 +101,28 @@ public class Core {
     // ---------- 人设库 / 配置文件 / 机器人 存储与迁移 ----------
     List<JSONObject> loadStore(String key){
         List<JSONObject> out=new ArrayList<JSONObject>();
-        try{ JSONArray a=new JSONArray(cfg(key,"[]"));
+        String raw=cfg(key,"[]");
+        try{ JSONArray a=new JSONArray(raw);
             for(int i=0;i<a.length();i++){ JSONObject o=a.optJSONObject(i); if(o!=null) out.add(o); }
-        }catch(Exception ignored){}
+        }catch(Exception e){
+            // 解析失败绝不直接当空数据覆盖：先把原文备份留底，再走默认
+            if(raw!=null&&raw.trim().length()>2)
+                sp.edit().putString(key+"_corrupt_backup",raw).commit();
+            log("数据读取失败（中文提示："+key+" 解析出错，原文已备份到 "
+                +key+"_corrupt_backup，不会被默认数据覆盖）："+e.getMessage());
+        }
         return out;
     }
     void saveStore(String key,List<JSONObject> list){
         JSONArray a=new JSONArray();
-        synchronized(list){ for(JSONObject o:list) a.put(o); }
-        setCfgCommit(key,a.toString());
+        String json;
+        synchronized(list){ for(JSONObject o:list) a.put(o); json=a.toString(); }
+        if(!sp.edit().putString(key,json).commit())
+            log("数据保存失败（中文提示："+key+" 写盘失败，检查手机存储空间）");
+    }
+    /** 退出/切后台时把机器人、人设、配置文件同步落盘。 */
+    public void flushPersistence(){
+        try{ saveBots(); savePersonas(); saveConfigs(); }catch(Exception ignored){}
     }
     public void saveBots(){ saveStore("botsJson",bots); syncLegacyGlobals(); }
     public void savePersonas(){ saveStore("personasJson",personas); }
@@ -149,10 +165,12 @@ public class Core {
     JSONObject defaultConfigJson(String id,String name,String personaId){
         JSONObject o=new JSONObject();
         jp(o,"id",id); jp(o,"name",name); jp(o,"personaId",personaId);
-        jp(o,"aiBase",cfg("aiBase","")); jp(o,"aiKey",cfg("aiKey",""));
-        jp(o,"aiModel",cfg("aiModel","gpt-4o-mini"));
-        jp(o,"aiBase2",cfg("aiBase2","")); jp(o,"aiKey2",cfg("aiKey2",""));
-        jp(o,"aiModel2",cfg("aiModel2",""));
+        // API 地址/密钥/模型名只在模型提供商页设置，配置文件只存选择
+        jp(o,"providerId",firstChatProviderId());
+        jp(o,"backupProviderId","");
+        jp(o,"visionProviderId",""); jp(o,"imageProviderId","");
+        jp(o,"sttProviderId",""); jp(o,"ttsProviderId","");
+        jp(o,"rerankProviderId","");
         // 配置文件是最全面的设置集合：人设覆盖项 + 模型全参数都在这里独立存
         JSONObject pe=personaById(personaId);
         jp(o,"ownerCall",pe!=null?js(pe,"ownerCall",cfg("ownerCall","")):cfg("ownerCall",""));
@@ -172,6 +190,150 @@ public class Core {
         jp(o,"rateGroupPerMin",cfgI("rateGroupPerMin",0));
         jp(o,"antispamLimit",cfgI("antispamLimit",8));
         return o;
+    }
+
+    // ---------- 模型提供商（API 只在这里，配置文件只选） ----------
+    List<JSONObject> providers(){
+        List<JSONObject> out=new ArrayList<JSONObject>();
+        try{ JSONArray a=new JSONArray(cfg("providersJson","[]"));
+            for(int i=0;i<a.length();i++){ JSONObject o=a.optJSONObject(i);
+                if(o!=null) out.add(o); }
+        }catch(Exception ignored){}
+        return out;
+    }
+    void saveProviders(List<JSONObject> list){
+        JSONArray a=new JSONArray();
+        for(JSONObject o:list) a.put(o);
+        setCfgCommit("providersJson",a.toString());
+    }
+    static String providerKind(JSONObject pr){
+        String k=js(pr,"kind","chat").trim();
+        return k.length()==0?"chat":k;
+    }
+    JSONObject providerById(String id){
+        if(id==null||id.trim().length()==0) return null;
+        for(JSONObject pr:providers()) if(id.equals(js(pr,"id",""))) return pr;
+        return null;
+    }
+    String firstChatProviderId(){
+        for(JSONObject pr:providers())
+            if("chat".equals(providerKind(pr))) return js(pr,"id","");
+        return "";
+    }
+    public JSONObject chatProviderOf(JSONObject config,boolean backup){
+        if(config==null) return null;
+        return providerById(js(config,backup?"backupProviderId":"providerId",""));
+    }
+    public String chatModelName(JSONObject config,boolean backup){
+        JSONObject pr=chatProviderOf(config,backup);
+        if(pr!=null){
+            String m=js(pr,"model","").trim();
+            return m.length()>0?m:js(pr,"name","未设置");
+        }
+        String legacy=js(config,backup?"aiModel2":"aiModel","").trim();
+        return legacy.length()>0?legacy:"未设置";
+    }
+    JSONObject ensureChatProvider(List<JSONObject> provs,String base,String key,
+            String model,String name,boolean[] changed){
+        for(JSONObject pr:provs){
+            if(!"chat".equals(providerKind(pr))) continue;
+            if(base.equals(js(pr,"base","").trim())
+                    && key.equals(js(pr,"key","").trim())
+                    && model.equals(js(pr,"model","").trim()))
+                return pr;
+        }
+        JSONObject pr=new JSONObject();
+        jp(pr,"id",newId("prov_")); jp(pr,"kind","chat");
+        jp(pr,"name",name); jp(pr,"base",base);
+        jp(pr,"key",key); jp(pr,"model",model);
+        provs.add(pr); changed[0]=true;
+        return pr;
+    }
+    /**
+     * 旧版配置文件里的 API 地址/密钥/模型名迁到模型提供商，配置文件只留选择。
+     * 幂等：迁完删掉旧字段；导入旧备份后也会再跑，不丢已填的 API。
+     */
+    void migrateConfigApiToProviders(){
+        List<JSONObject> provs=providers();
+        boolean[] provChanged={false};
+        boolean cfgChanged=false;
+        String gBase=cfg("aiBase","").trim(), gKey=cfg("aiKey","").trim();
+        String gModel=cfg("aiModel","").trim();
+        String gBase2=cfg("aiBase2","").trim(), gKey2=cfg("aiKey2","").trim();
+        String gModel2=cfg("aiModel2","").trim();
+        String[] idKeys={"providerId","backupProviderId","visionProviderId",
+            "imageProviderId","sttProviderId","ttsProviderId","rerankProviderId"};
+        synchronized(configs){ for(JSONObject c:configs){
+            String cname=js(c,"name","配置文件").trim();
+            if(cname.length()==0) cname="配置文件";
+            // 主对话模型
+            String base=js(c,"aiBase","").trim(), key=js(c,"aiKey","").trim();
+            String model=js(c,"aiModel","").trim();
+            JSONObject sel=providerByIdIn(provs,js(c,"providerId",""));
+            boolean legacyMain=base.length()>0||key.length()>0
+                ||(model.length()>0&&sel==null);
+            if(legacyMain){
+                boolean same=sel!=null&&"chat".equals(providerKind(sel))
+                    && base.equals(js(sel,"base","").trim())
+                    && key.equals(js(sel,"key","").trim())
+                    && model.equals(js(sel,"model","").trim());
+                if(!same){
+                    JSONObject pr=ensureChatProvider(provs,base,key,model,
+                        cname+" · 对话模型",provChanged);
+                    jp(c,"providerId",js(pr,"id","")); cfgChanged=true;
+                }
+            }else if(sel==null&&(gBase.length()>0||gKey.length()>0)){
+                JSONObject pr=ensureChatProvider(provs,gBase,gKey,gModel,
+                    cname+" · 对话模型",provChanged);
+                jp(c,"providerId",js(pr,"id","")); cfgChanged=true;
+            }
+            // 备用对话模型（旧字段留空时沿用主接口，迁的时候补齐有效值）
+            String base2=js(c,"aiBase2","").trim(), key2=js(c,"aiKey2","").trim();
+            String model2=js(c,"aiModel2","").trim();
+            if(model2.length()>0||base2.length()>0||key2.length()>0){
+                String eb=base2.length()>0?base2:(base.length()>0?base:gBase);
+                String ek=key2.length()>0?key2:(key.length()>0?key:gKey);
+                JSONObject pr=ensureChatProvider(provs,eb,ek,model2,
+                    cname+" · 备用模型",provChanged);
+                jp(c,"backupProviderId",js(pr,"id","")); cfgChanged=true;
+            }else if(providerByIdIn(provs,js(c,"backupProviderId",""))==null
+                    &&(gModel2.length()>0||gBase2.length()>0||gKey2.length()>0)
+                    && js(c,"backupProviderId","").trim().length()==0
+                    && base.length()==0&&key.length()==0&&model.length()==0){
+                // 只有旧全局备用、配置文件本身没填过时才补，避免给每个配置硬塞
+                String eb=gBase2.length()>0?gBase2:gBase;
+                String ek=gKey2.length()>0?gKey2:gKey;
+                JSONObject pr=ensureChatProvider(provs,eb,ek,gModel2,
+                    cname+" · 备用模型",provChanged);
+                jp(c,"backupProviderId",js(pr,"id","")); cfgChanged=true;
+            }
+            // 指向已删提供商的选择清掉，界面显示未选择，不假装还在
+            for(String k:idKeys){
+                String v=js(c,k,"").trim();
+                if(v.length()>0&&providerByIdIn(provs,v)==null){
+                    jp(c,k,""); cfgChanged=true;
+                }
+            }
+            String[] legacy={"aiBase","aiKey","aiModel","aiBase2","aiKey2","aiModel2"};
+            for(String k:legacy) if(c.has(k)){ c.remove(k); cfgChanged=true; }
+        }}
+        if(provChanged[0]) saveProviders(provs);
+        if(cfgChanged) saveConfigs();
+        // 旧全局 API 字段已迁走，清掉防止以后复活
+        if(gBase.length()>0||gKey.length()>0||gModel.length()>0
+                ||gBase2.length()>0||gKey2.length()>0||gModel2.length()>0){
+            SharedPreferences.Editor e=sp.edit();
+            e.remove("aiBase"); e.remove("aiKey"); e.remove("aiModel");
+            e.remove("aiBase2"); e.remove("aiKey2"); e.remove("aiModel2");
+            e.commit();
+        }
+        if(provChanged[0]||cfgChanged)
+            log("配置文件 API 已迁到模型提供商，配置文件只保留模型选择");
+    }
+    JSONObject providerByIdIn(List<JSONObject> provs,String id){
+        if(id==null||id.trim().length()==0) return null;
+        for(JSONObject pr:provs) if(id.equals(js(pr,"id",""))) return pr;
+        return null;
     }
     void migrateStores(){
         personas.addAll(loadStore("personasJson"));
@@ -234,6 +396,7 @@ public class Core {
             setCfgBCommit("configFullV1",true);
             log("设置已归位到配置文件：称呼/唤醒词/回复风格/模型参数迁入 "+configs.size()+" 个配置文件");
         }
+        migrateConfigApiToProviders();
         if(bots.isEmpty()){
             boolean hasWx=false;
             for(String k:sp.getAll().keySet()) if(k.startsWith("wx_")){ hasWx=true; break; }
@@ -297,7 +460,7 @@ public class Core {
             e.putBoolean("discordOn",jb(dc,"enabled",true));
             e.putString("discordToken",js(dc,"discordToken",""));
         }
-        e.apply();
+        e.commit();
     }
     String wxPrefix(JSONObject bot){
         return jb(bot,"legacy",false)?"":("bot_"+js(bot,"id","")+"_");
@@ -313,13 +476,18 @@ public class Core {
             final String prefix=wxPrefix(bot);
             rt.weixin=new WeixinClient(new WeixinClient.HttpTransport(), new WeixinClient.Storage(){
                 public String get(String k,String d){ return cfg(prefix+k,d); }
-                public void put(String k,String v){ sp.edit().putString(prefix+k,v).apply(); }
-                public void remove(String k){ sp.edit().remove(prefix+k).apply(); }
+                public void put(String k,String v){
+                    // 登录态同步写盘，退出杀进程不丢；游标高频才异步
+                    if(WeixinClient.K_CURSOR.equals(k))
+                        sp.edit().putString(prefix+k,v).apply();
+                    else sp.edit().putString(prefix+k,v).commit();
+                }
+                public void remove(String k){ sp.edit().remove(prefix+k).commit(); }
                 public void clearLogin(){
                     SharedPreferences.Editor e=sp.edit();
                     for(String k:new ArrayList<String>(sp.getAll().keySet()))
                         if(k.startsWith(prefix+"wx_")) e.remove(k);
-                    e.apply();
+                    e.commit();
                 }
             }, new WeixinClient.Listener(){
                 public void onState(String state,String text){
@@ -363,8 +531,8 @@ public class Core {
                     bumpTodayMsg();
                     log("["+rt.name()+"] Discord 收到"+(guild?"频道":"私聊")+": "+cut(content,60));
                     new Thread(new Runnable(){public void run(){
-                        String reply=dispatchBot(rt.id(),"discord",guild?"group":"private",
-                            userId,0,content,mentioned,channelId);
+                        String reply=dispatchWithMedia(rt.id(),"discord",guild?"group":"private",
+                            userId,0,content,mentioned,channelId,discordSender(rt,channelId));
                         if(reply!=null&&reply.length()>0){
                             boolean ok=rt.discord.reply(channelId,msgId,reply);
                             addMsg("["+rt.name()+"] "+(guild?"Discord频道":"Discord私聊"),content,reply);
@@ -372,10 +540,113 @@ public class Core {
                         }
                     }}).start();
                 }
+                public void onMedia(final boolean guild,final String channelId,
+                        final String userId,final String msgId,final String content,
+                        final boolean mentioned,final String kind,final String url,
+                        final String filename){
+                    bumpTodayMsg();
+                    log("["+rt.name()+"] Discord 收到 ["+kind+"]");
+                    new Thread(new Runnable(){public void run(){
+                        String reply;
+                        try{
+                            byte[] data=AiMedia.download(url,null);
+                            reply=handleMedia(rt.id(),"discord",guild?"group":"private",
+                                userId,0,content,mentioned,channelId,kind,data,
+                                filename!=null&&filename.length()>0?filename:"voice.ogg",
+                                discordSender(rt,channelId));
+                        }catch(Exception e){ reply="媒体下载失败："+e.getMessage(); }
+                        if(reply!=null&&reply.length()>0)
+                            rt.discord.reply(channelId,msgId,reply);
+                    }}).start();
+                }
+                public void log(String s){ Core.this.log("["+rt.name()+"] "+s); }
+            });
+        }else if("telegram".equals(pf)){
+            rt.telegram=new TelegramClient(new TelegramClient.Listener(){
+                public void onState(boolean connected,String text){
+                    rt.connected=connected; syncLegacyFields();
+                }
+                public void onMessage(final boolean group,final String chatId,
+                        final String userId,final String msgId,final String text,
+                        final boolean mentioned,final String kind,final String fileId){
+                    bumpTodayMsg();
+                    log("["+rt.name()+"] Telegram 收到"+(group?"群":"私聊")
+                        +("text".equals(kind)?": "+cut(text,60):" ["+kind+"]"));
+                    new Thread(new Runnable(){public void run(){
+                        final MediaSender sender=new MediaSender(){
+                            public boolean sendImage(byte[] img,String cap){
+                                return rt.telegram.sendPhoto(chatId,img,cap); }
+                            public boolean sendVoice(byte[] a){
+                                return rt.telegram.sendVoice(chatId,a); }
+                        };
+                        String reply;
+                        if("text".equals(kind)){
+                            reply=dispatchWithMedia(rt.id(),"telegram",
+                                group?"group":"private",userId,0,text,mentioned,chatId,sender);
+                        }else{
+                            try{
+                                byte[] data=rt.telegram.download(fileId);
+                                reply=handleMedia(rt.id(),"telegram",
+                                    group?"group":"private",userId,0,text,mentioned,chatId,
+                                    kind,data,"voice".equals(kind)?"voice.ogg":"image.jpg",sender);
+                            }catch(Exception e){ reply="媒体下载失败："+e.getMessage(); }
+                        }
+                        if(reply!=null&&reply.length()>0){
+                            rt.telegram.sendText(chatId,reply);
+                            addMsg("["+rt.name()+"] Telegram",text,reply);
+                        }
+                    }}).start();
+                }
+                public void log(String s){ Core.this.log("["+rt.name()+"] "+s); }
+            });
+        }else if("matrix".equals(pf)){
+            rt.matrix=new MatrixClient(new MatrixClient.Listener(){
+                public void onState(boolean connected,String text){
+                    rt.connected=connected; syncLegacyFields();
+                }
+                public void onMessage(final String roomId,final String sender,
+                        final String eventId,final String text,
+                        final String kind,final String mxcUrl){
+                    bumpTodayMsg();
+                    log("["+rt.name()+"] Matrix 收到"
+                        +("text".equals(kind)?": "+cut(text,60):" ["+kind+"]"));
+                    new Thread(new Runnable(){public void run(){
+                        final MediaSender ms=new MediaSender(){
+                            public boolean sendImage(byte[] img,String cap){
+                                return rt.matrix.sendImage(roomId,img,cap); }
+                            public boolean sendVoice(byte[] a){
+                                return rt.matrix.sendVoice(roomId,a); }
+                        };
+                        String reply;
+                        if("text".equals(kind)){
+                            reply=dispatchWithMedia(rt.id(),"matrix","group",sender,0,
+                                text,true,roomId,ms);
+                        }else{
+                            try{
+                                byte[] data=rt.matrix.download(mxcUrl);
+                                reply=handleMedia(rt.id(),"matrix","group",sender,0,
+                                    "image".equals(kind)?"":text,true,roomId,kind,data,
+                                    "voice".equals(kind)?"voice.ogg":"image.jpg",ms);
+                            }catch(Exception e){ reply="媒体下载失败："+e.getMessage(); }
+                        }
+                        if(reply!=null&&reply.length()>0){
+                            rt.matrix.sendText(roomId,reply);
+                            addMsg("["+rt.name()+"] Matrix",text,reply);
+                        }
+                    }}).start();
+                }
                 public void log(String s){ Core.this.log("["+rt.name()+"] "+s); }
             });
         }
         return rt;
+    }
+    MediaSender discordSender(final BotRuntime rt,final String channelId){
+        return new MediaSender(){
+            public boolean sendImage(byte[] img,String cap){
+                return rt.discord.sendFile(channelId,img,"image.jpg",cap); }
+            public boolean sendVoice(byte[] a){
+                return rt.discord.sendFile(channelId,a,"voice.mp3",""); }
+        };
     }
     BotRuntime firstRuntime(String platform){
         synchronized(bots){ for(JSONObject b:bots)
@@ -424,7 +695,9 @@ public class Core {
         jp(o,"id",id); jp(o,"platform",platform);
         String label="wechat".equals(platform)?"微信机器人"
             :"qqofficial".equals(platform)?"QQ官方机器人"
-            :"discord".equals(platform)?"Discord机器人":"QQ机器人";
+            :"discord".equals(platform)?"Discord机器人"
+            :"telegram".equals(platform)?"Telegram机器人"
+            :"matrix".equals(platform)?"Matrix机器人":"QQ机器人";
         jp(o,"name",label+(platformBotCount(platform)+1));
         jp(o,"enabled",true); jp(o,"avatarPreset",bots.size()%4);
         jp(o,"configId",configId!=null&&configId.length()>0?configId
@@ -462,7 +735,7 @@ public class Core {
             SharedPreferences.Editor e=sp.edit();
             for(String k:new ArrayList<String>(sp.getAll().keySet()))
                 if(k.startsWith(prefix+"wx_")) e.remove(k);
-            e.apply();
+            e.commit();
         }
         bots.remove(b); saveBots(); syncLegacyFields();
         log("已删除机器人「"+js(b,"name","")+"」");
@@ -607,6 +880,10 @@ public class Core {
                 jb(rt.bot,"sandbox",false));
         else if("discord".equals(pf)&&rt.discord!=null)
             rt.discord.start(js(rt.bot,"discordToken",""));
+        else if("telegram".equals(pf)&&rt.telegram!=null)
+            rt.telegram.start(js(rt.bot,"telegramToken",""));
+        else if("matrix".equals(pf)&&rt.matrix!=null)
+            rt.matrix.start(js(rt.bot,"matrixServer",""),js(rt.bot,"matrixToken",""));
         else if("qq".equals(pf)){
             if(jb(rt.bot,"onebotReverse",true)&&rt.sock==null){
                 int port=ji(rt.bot,"onebotPort",7474);
@@ -638,6 +915,8 @@ public class Core {
         if(rt.weixin!=null) rt.weixin.stopKeepingLogin();
         if(rt.official!=null) rt.official.stop();
         if(rt.discord!=null) rt.discord.stop();
+        if(rt.telegram!=null) rt.telegram.stop();
+        if(rt.matrix!=null) rt.matrix.stop();
         try{ if(rt.sock!=null) rt.sock.close(); }catch(Exception ignored){}
         rt.sock=null; rt.listening=false;
         synchronized(rt.conns){ for(WsConn c:rt.conns) c.close(); rt.conns.clear(); }
@@ -716,8 +995,20 @@ public class Core {
         try{ return Integer.parseInt(cfg(k,String.valueOf(d)).trim()); }
         catch(Exception e){ return d; }
     }
-    public void setCfg(String k,String v){ sp.edit().putString(k,v).apply(); }
-    public void setCfgB(String k,boolean v){ sp.edit().putBoolean(k,v).apply(); }
+    // 重要配置同步写盘：apply 异步写在退出杀进程时可能丢，表现为重进数据消失。
+    // 只有高频统计/缓存走 apply。
+    static boolean volatileKey(String k){
+        return k.startsWith("token")||k.startsWith("wx_ctx_")
+            ||k.endsWith("_wx_get_updates_buf")||"wx_get_updates_buf".equals(k)
+            ||"msgRecords".equals(k)||"sessionsJson".equals(k)
+            ||"todayMsgCount".equals(k)||"msgDay".equals(k)
+            ||k.startsWith("releasesCache");
+    }
+    public void setCfg(String k,String v){
+        if(volatileKey(k)) sp.edit().putString(k,v).apply();
+        else sp.edit().putString(k,v).commit();
+    }
+    public void setCfgB(String k,boolean v){ sp.edit().putBoolean(k,v).commit(); }
     /** 同步写盘：首次流程标记等不能丢的状态用这个，杀进程也不丢。 */
     public void setCfgBCommit(String k,boolean v){ sp.edit().putBoolean(k,v).commit(); }
     public void setCfgCommit(String k,String v){ sp.edit().putString(k,v).commit(); }
@@ -848,7 +1139,9 @@ public class Core {
             +" · 微信"+platformConnectedCount("wechat")+"/"+platformBotCount("wechat")
             +" · QQ个人号"+platformConnectedCount("qq")+"/"+platformBotCount("qq")
             +" · QQ官方"+platformConnectedCount("qqofficial")+"/"+platformBotCount("qqofficial")
-            +" · Discord"+platformConnectedCount("discord")+"/"+platformBotCount("discord");
+            +" · Discord"+platformConnectedCount("discord")+"/"+platformBotCount("discord")
+            +" · Telegram"+platformConnectedCount("telegram")+"/"+platformBotCount("telegram")
+            +" · Matrix"+platformConnectedCount("matrix")+"/"+platformBotCount("matrix");
     }
 
     // ---------- OneBot reverse WS server ----------
@@ -1014,6 +1307,11 @@ public class Core {
         {"/提醒 分钟 内容","定时提醒","remind"},
         {"记住：内容","写入长期记忆","ai"},
         {"/状态","查看机器人状态（管理员）","help"},
+        {"/生图 描述","用生图模型生成图片发回","ai"},
+        {"/语音 内容","把文字转语音发回","ai"},
+        {"/语音回复 开/关","AI 回复同时发语音","ai"},
+        {"/技能","查看 Skills","ai"},
+        {"/mcp","查看 MCP 工具，/mcp call 工具名 {参数} 调用","ai"},
     };
     public boolean pluginOn(String id){ return cfgB("plugin_"+id, true); }
     boolean pluginOnFor(JSONObject config,String id){
@@ -1025,6 +1323,61 @@ public class Core {
     public static class Ctx{
         public JSONObject bot,config,persona;
         public String botId="",botName="Sky Bot",scope="";
+    }
+    /** 平台媒体发送口：生图/语音回复走这里，平台不支持就为 null。 */
+    public interface MediaSender{
+        boolean sendImage(byte[] img,String caption);
+        boolean sendVoice(byte[] audio);
+    }
+    final ThreadLocal<MediaSender> currentSender=new ThreadLocal<MediaSender>();
+    /** 统一分发：带媒体发送口；开了语音回复且配了 TTS 时，文字回复再转语音发一份。 */
+    public String dispatchWithMedia(String botId,String platform,String type,String senderId,
+            long groupId,String text,boolean mentioned,String groupKey,MediaSender sender){
+        currentSender.set(sender);
+        try{
+            String reply=dispatchBot(botId,platform,type,senderId,groupId,text,mentioned,groupKey);
+            if(reply!=null&&reply.length()>0&&sender!=null&&cfgB("voiceReply",false)){
+                try{
+                    Ctx ctx=resolveCtx(botId,platform);
+                    if(AiMedia.has(this,ctx.config,"tts","ttsProviderId")){
+                        byte[] audio=AiMedia.tts(this,ctx.config,
+                            reply.length()>500?reply.substring(0,500):reply);
+                        sender.sendVoice(audio);
+                    }
+                }catch(Exception e){ log("语音回复失败（文字已发）："+e.getMessage()); }
+            }
+            return reply;
+        }finally{ currentSender.remove(); }
+    }
+    /** 图片/语音入站：识图/转写后进同一 AI/插件管线。 */
+    public String handleMedia(String botId,String platform,String type,String senderId,
+            long groupId,String caption,boolean mentioned,String groupKey,
+            String kind,byte[] data,String filename,MediaSender sender){
+        Ctx ctx=resolveCtx(botId,platform);
+        try{
+            if("image".equals(kind)){
+                if(!AiMedia.has(this,ctx.config,"vision","visionProviderId"))
+                    return AiMedia.need("识图");
+                String desc=AiMedia.vision(this,ctx.config,data,
+                    AiMedia.mimeOf(data,"image/jpeg"),caption);
+                log("["+ctx.botName+"] 识图完成："+cut(desc,60));
+                String ask=caption!=null&&caption.trim().length()>0?caption.trim():"看看这张图";
+                return dispatchWithMedia(botId,platform,type,senderId,groupId,
+                    ask+"\n（图片识别结果："+desc+"）",mentioned,groupKey,sender);
+            }else{
+                if(!AiMedia.has(this,ctx.config,"stt","sttProviderId"))
+                    return AiMedia.need("语音转文字");
+                String text=AiMedia.stt(this,ctx.config,data,filename);
+                if(text.length()==0) return "这条语音没听清，你打字跟我说吧。";
+                log("["+ctx.botName+"] 语音转写："+cut(text,60));
+                return dispatchWithMedia(botId,platform,type,senderId,groupId,
+                    text,mentioned,groupKey,sender);
+            }
+        }catch(Exception e){
+            log("["+ctx.botName+"] 媒体处理失败："+e.getMessage());
+            return ("image".equals(kind)?"识图":"语音转文字")
+                +"失败（中文提示：检查模型提供商地址/密钥/模型名）："+e.getMessage();
+        }
     }
     Ctx resolveCtx(String botId,String platform){
         Ctx c=new Ctx();
@@ -1073,15 +1426,32 @@ public class Core {
             final long userId=ev.optLong("user_id",0);
             final long groupId=ev.optLong("group_id",0);
             String text=extractText(ev);
-            if(text.trim().length()==0) return;
+            final String[] media=extractMedia(ev); // {kind,urlOrFile}
+            if(text.trim().length()==0&&media==null) return;
             bumpTodayMsg();
             String from=("group".equals(type)?"QQ群":"QQ私聊")+" "+userId;
             log("["+rt.name()+"] 收到 "+from+": "+cut(text,60));
             final String ftext=text;
             final boolean mentioned=isMentioned(rt,ev);
             new Thread(new Runnable(){public void run(){
-                String reply=dispatchBot(rt.id(),"qq",type,String.valueOf(userId),groupId,ftext,
-                    mentioned,String.valueOf(groupId));
+                final MediaSender sender=new MediaSender(){
+                    public boolean sendImage(byte[] img,String cap){
+                        return sendOneBotMedia(rt,conn,type,userId,groupId,"image",img); }
+                    public boolean sendVoice(byte[] a){
+                        return sendOneBotMedia(rt,conn,type,userId,groupId,"record",a); }
+                };
+                String reply;
+                if(media!=null){
+                    try{
+                        byte[] data=AiMedia.download(media[1],null);
+                        reply=handleMedia(rt.id(),"qq",type,String.valueOf(userId),groupId,
+                            ftext,mentioned||"private".equals(type),String.valueOf(groupId),
+                            media[0],data,"voice".equals(media[0])?"voice.amr":"image.jpg",sender);
+                    }catch(Exception e){ reply="媒体下载失败："+e.getMessage(); }
+                }else{
+                    reply=dispatchWithMedia(rt.id(),"qq",type,String.valueOf(userId),groupId,ftext,
+                        mentioned,String.valueOf(groupId),sender);
+                }
                 if(reply!=null && reply.length()>0){
                     sendOneBot(rt,conn,type,userId,groupId,reply);
                     addMsg("["+rt.name()+"] "+("group".equals(type)?"QQ群":"QQ私聊"),ftext,reply);
@@ -1123,6 +1493,47 @@ public class Core {
             return sb.toString().trim();
         }
         return ev.optString("raw_message","").replaceAll("\\[CQ:[^\\]]+\\]","").trim();
+    }
+    String[] extractMedia(JSONObject ev){
+        Object m=ev.opt("message");
+        if(m instanceof JSONArray){
+            JSONArray a=(JSONArray)m;
+            for(int i=0;i<a.length();i++){
+                JSONObject seg=a.optJSONObject(i); if(seg==null) continue;
+                String t=seg.optString("type",""); JSONObject d=seg.optJSONObject("data");
+                if(d==null) continue;
+                String url=d.optString("url","");
+                if(url.length()==0&&d.optString("file","").startsWith("http"))
+                    url=d.optString("file","");
+                if(url.length()==0) continue;
+                if("image".equals(t)) return new String[]{"image",url};
+                if("record".equals(t)||"voice".equals(t)) return new String[]{"voice",url};
+            }
+        }
+        return null;
+    }
+    boolean sendOneBotMedia(BotRuntime rt,WsConn conn,String type,long userId,long groupId,
+            String segType,byte[] data){
+        try{
+            JSONObject seg=new JSONObject(); seg.put("type",segType);
+            JSONObject d=new JSONObject();
+            d.put("file","base64://"+Base64.getEncoder().encodeToString(data));
+            seg.put("data",d);
+            JSONArray msg=new JSONArray(); msg.put(seg);
+            JSONObject params=new JSONObject(); params.put("message",msg);
+            String action;
+            if("group".equals(type)){ action="send_group_msg"; params.put("group_id",groupId); }
+            else { action="send_private_msg"; params.put("user_id",userId); }
+            JSONObject req=new JSONObject();
+            req.put("action",action); req.put("params",params);
+            req.put("echo","yb"+echoSeq.getAndIncrement());
+            if(conn!=null) conn.sendText(req.toString());
+            else if(rt!=null){
+                synchronized(rt.conns){ for(WsConn c:rt.conns) c.sendText(req.toString()); }
+                if(rt.forward!=null) rt.forward.sendText(req.toString());
+            }
+            return true;
+        }catch(Exception e){ log("OneBot 发媒体失败: "+e.getMessage()); return false; }
     }
     void sendOneBot(BotRuntime rt,WsConn conn,String type,long userId,long groupId,String text){
         try{
@@ -1386,8 +1797,8 @@ public class Core {
                 return "这个指令只有管理员能用。";
             return ctx.botName+" 状态："+(running?"运行中":"未启动")+"\n"+connectionSummary()
                 +"\n今日消息 "+todayMsg.get()+" · 启用扩展 "+pluginCount()
-                +"\n主模型 "+js(ctx.config,"aiModel","未设置")
-                +(js(ctx.config,"aiModel2","").trim().length()>0?" · 备用 "+js(ctx.config,"aiModel2",""):"")
+                +"\n主模型 "+chatModelName(ctx.config,false)
+                +(chatProviderOf(ctx.config,true)!=null?" · 备用 "+chatModelName(ctx.config,true):"")
                 +"\n配置文件 "+(ctx.config==null?"":js(ctx.config,"name",""))+" · 人设 "+(ctx.persona==null?"":js(ctx.persona,"name",""));
         }
         if(pluginOnFor(ctx.config,"remind") && t.startsWith("/提醒 ")){
@@ -1404,6 +1815,89 @@ public class Core {
                 }catch(Exception e){ return "格式：/提醒 分钟 内容"; }
             }
             return "格式：/提醒 分钟 内容";
+        }
+        // 测试版新指令：生图/语音/MCP/Skills
+        if(t.startsWith("/生图 ")||t.startsWith("/画图 ")){
+            String prompt=t.substring(4).trim();
+            if(prompt.length()==0) return "格式：/生图 描述";
+            try{
+                byte[] img=AiMedia.image(this,ctx.config,prompt);
+                MediaSender sender=currentSender.get();
+                if(sender!=null&&sender.sendImage(img,prompt))
+                    return "画好了："+prompt;
+                return "图片生成了，但这个平台暂时发不了图片（微信/QQ官方）。换 QQ个人号、Discord、Telegram 或 Matrix 试试。";
+            }catch(Exception e){
+                return "生图失败（中文提示：检查生图模型提供商地址/密钥/模型名，"
+                    +"需要 OpenAI 兼容的 /images/generations 接口）："+e.getMessage();
+            }
+        }
+        if(t.startsWith("/语音回复")){
+            String arg=t.substring(5).trim();
+            if("开".equals(arg)){ setCfgB("voiceReply",true);
+                return AiMedia.has(this,ctx.config,"tts","ttsProviderId")
+                    ?"语音回复已开，AI 回复会同时发语音。"
+                    :"语音回复已开，但还没配文字转语音模型，先去模型提供商页配。"; }
+            if("关".equals(arg)){ setCfgB("voiceReply",false); return "语音回复已关。"; }
+            return "当前语音回复："+(cfgB("voiceReply",false)?"开":"关")+"。发 /语音回复 开 或 /语音回复 关";
+        }
+        if(t.startsWith("/语音 ")){
+            String say=t.substring(4).trim();
+            if(say.length()==0) return "格式：/语音 内容";
+            try{
+                byte[] audio=AiMedia.tts(this,ctx.config,say);
+                MediaSender sender=currentSender.get();
+                if(sender!=null&&sender.sendVoice(audio)) return null;
+                return "语音生成了，但这个平台暂时发不了语音。";
+            }catch(Exception e){
+                return "文字转语音失败（中文提示：检查 TTS 提供商，需要 OpenAI 兼容的 /audio/speech 接口）："+e.getMessage();
+            }
+        }
+        if(t.equals("/技能")||t.equals("/skills")){
+            StringBuilder sb=new StringBuilder("Skills（影响 AI 回复方式）：");
+            sb.append("\n· 查资料先声明边界：").append(cfgB("skill_search",false)?"开":"关");
+            sb.append("\n· 长文总结：").append(cfgB("skill_summary",false)?"开":"关");
+            sb.append("\n· 群聊助手：").append(cfgB("skill_group",false)?"开":"关");
+            try{
+                JSONArray skills=new JSONArray(cfg("skillsJson","[]"));
+                for(int i=0;i<skills.length();i++){
+                    JSONObject sk=skills.optJSONObject(i); if(sk==null) continue;
+                    sb.append("\n· ").append(sk.optString("name","自定义"))
+                      .append("：").append(sk.optBoolean("enabled",true)?"开":"关");
+                }
+            }catch(Exception ignored){}
+            sb.append("\n在插件页 Skills 标签里改。");
+            return sb.toString();
+        }
+        if(t.equals("/mcp")||t.startsWith("/mcp ")){
+            if(!mcp.configured())
+                return "还没配 MCP。去插件页 MCP 标签填连接地址保存，再发 /mcp 看工具。";
+            try{
+                if(t.equals("/mcp")){
+                    JSONArray tools=mcp.tools(true);
+                    if(tools.length()==0) return "MCP 已连接，但没有工具。";
+                    StringBuilder sb=new StringBuilder("MCP 工具（"+tools.length()+" 个）：");
+                    for(int i=0;i<tools.length();i++){
+                        JSONObject tool=tools.optJSONObject(i); if(tool==null) continue;
+                        sb.append("\n· ").append(tool.optString("name",""))
+                          .append(" ").append(cut(tool.optString("description",""),60));
+                    }
+                    sb.append("\n调用：/mcp call 工具名 {JSON参数}");
+                    return sb.toString();
+                }
+                String rest=t.substring(5).trim();
+                if(rest.startsWith("call ")){
+                    rest=rest.substring(5).trim();
+                    int sp=rest.indexOf(' ');
+                    String name=sp<0?rest:rest.substring(0,sp);
+                    JSONObject args=new JSONObject();
+                    if(sp>=0){ String aj=rest.substring(sp+1).trim();
+                        if(aj.length()>0) args=new JSONObject(aj); }
+                    return mcp.callTool(name,args);
+                }
+                return "格式：/mcp 看工具，/mcp call 工具名 {JSON参数}";
+            }catch(Exception e){
+                return "MCP 调用失败（中文提示：检查地址/令牌，服务要支持 Streamable HTTP）："+e.getMessage();
+            }
         }
         // 外部 Python 插件（异常已在 PluginManager 内隔离）
         try{
@@ -1450,23 +1944,25 @@ public class Core {
             if(limit>0 && used>=limit)
                 return "今日 Token 已达上限（"+used+"/"+limit+"），先暂停 AI 回复。去数据页可调整上限。";
         }
-        // 模型/供应商全在绑定的配置文件里，没有散落的全局设置
-        String base=js(ctx.config,"aiBase","").trim();
-        String key=js(ctx.config,"aiKey","").trim();
-        String model=js(ctx.config,"aiModel","").trim();
+        // API 地址/密钥/模型名只在模型提供商页设置，配置文件只选已配好的
+        JSONObject prov=chatProviderOf(ctx.config,false);
+        String base=prov!=null?js(prov,"base","").trim():js(ctx.config,"aiBase","").trim();
+        String key=prov!=null?js(prov,"key","").trim():js(ctx.config,"aiKey","").trim();
+        String model=prov!=null?js(prov,"model","").trim():js(ctx.config,"aiModel","").trim();
         if(model.length()==0) model="gpt-4o-mini";
-        if(base.length()==0) return "还没设置 AI 接口地址，去平台页打开这个机器人绑定的配置文件，在「模型供应商」里填。";
-        String system=buildSystemPrompt(session,ctx);
+        if(base.length()==0) return "还没选对话模型：先去「模型提供商」页配好对话模型，再到配置文件里选它。";
+        String system=buildSystemPrompt(session,ctx,text);
         try{
             String reply=callModel(base,key,model,session,system,text,ctx);
             rememberExchange(session,text,reply,ctx);
             return reply;
         }catch(Exception e){
             log("["+ctx.botName+"] 主模型请求失败: "+e.getMessage());
-            String model2=js(ctx.config,"aiModel2","").trim();
-            String base2=js(ctx.config,"aiBase2","").trim();
-            String key2=js(ctx.config,"aiKey2","").trim();
-            if(model2.length()>0){
+            JSONObject prov2=chatProviderOf(ctx.config,true);
+            String model2=prov2!=null?js(prov2,"model","").trim():js(ctx.config,"aiModel2","").trim();
+            String base2=prov2!=null?js(prov2,"base","").trim():js(ctx.config,"aiBase2","").trim();
+            String key2=prov2!=null?js(prov2,"key","").trim():js(ctx.config,"aiKey2","").trim();
+            if(prov2!=null||model2.length()>0){
                 try{
                     String reply=callModel(base2.length()>0?base2:base,
                         key2.length()>0?key2:key,model2,session,system,text,ctx);
@@ -1482,7 +1978,7 @@ public class Core {
             return "AI 请求失败（中文提示：检查地址、密钥、模型名）："+e.getMessage();
         }
     }
-    String buildSystemPrompt(String session,Ctx ctx){
+    String buildSystemPrompt(String session,Ctx ctx,String query){
         StringBuilder sb=new StringBuilder();
         sb.append("你的名字是「").append(ctx.botName).append("」。");
         String call=eff(ctx,"ownerCall","");
@@ -1504,6 +2000,16 @@ public class Core {
             sb.append("群聊里注意提取待办和重要通知，回复简洁。");
         String customSkill=cfg("skillCustom","").trim();
         if(customSkill.length()>0) sb.append("自定义技能说明：").append(customSkill);
+        try{
+            JSONArray skills=new JSONArray(cfg("skillsJson","[]"));
+            for(int i=0;i<skills.length();i++){
+                JSONObject sk=skills.optJSONObject(i); if(sk==null) continue;
+                if(!sk.optBoolean("enabled",true)) continue;
+                String c=sk.optString("content","").trim();
+                if(c.length()>0) sb.append("\nSkill「").append(sk.optString("name",""))
+                    .append("」：").append(c.length()>1000?c.substring(0,1000):c);
+            }
+        }catch(Exception ignored){}
         String kbId=js(ctx.config,"kbId","").trim();
         if(kbId.length()>0){
             try{
@@ -1512,10 +2018,9 @@ public class Core {
                     JSONObject kb=kbs.optJSONObject(i);
                     if(kb!=null && kbId.equals(kb.optString("id"))){
                         String content=kb.optString("content","").trim();
-                        if(content.length()>4000) content=content.substring(0,4000);
                         if(content.length()>0)
                             sb.append("\n知识库资料（优先照着回答，没有的不要编）：\n")
-                              .append(content);
+                              .append(kbRetrieve(ctx,query,content));
                         break;
                     }
                 }
@@ -1526,6 +2031,47 @@ public class Core {
             if(mem.length()>0) sb.append("\n关于这个会话的长期记忆：\n").append(mem);
         }
         return sb.toString();
+    }
+    /** 知识库检索：分段关键词打分取候选，配了重排模型再重排，没配降级关键词顺序。 */
+    String kbRetrieve(Ctx ctx,String query,String content){
+        String[] parts=content.split("\\n\\s*\\n");
+        List<String> chunks=new ArrayList<String>();
+        for(String part:parts){
+            String x=part.trim(); if(x.length()==0) continue;
+            while(x.length()>800){ chunks.add(x.substring(0,800)); x=x.substring(800); }
+            if(x.length()>0) chunks.add(x);
+        }
+        if(chunks.size()<=1)
+            return content.length()>4000?content.substring(0,4000):content;
+        final String q=query==null?"":query.toLowerCase(Locale.CHINA);
+        List<Integer> idx=new ArrayList<Integer>();
+        for(int i=0;i<chunks.size();i++) idx.add(i);
+        final List<String> ch=chunks;
+        Collections.sort(idx,new Comparator<Integer>(){
+            public int compare(Integer a,Integer b){
+                return score(ch.get(b),q)-score(ch.get(a),q);
+            }
+            int score(String doc,String query){
+                String d=doc.toLowerCase(Locale.CHINA); int sc=0;
+                for(int i=0;i+1<query.length();i++)
+                    if(d.contains(query.substring(i,i+2))) sc++;
+                return sc;
+            }
+        });
+        List<String> cand=new ArrayList<String>();
+        for(int i=0;i<Math.min(8,idx.size());i++) cand.add(chunks.get(idx.get(i)));
+        List<Integer> order=AiMedia.rerank(this,ctx.config,query,cand);
+        StringBuilder sb=new StringBuilder();
+        if(order!=null){
+            log("知识库重排已生效（"+cand.size()+" 段候选）");
+            for(int i=0;i<Math.min(4,order.size());i++)
+                sb.append(cand.get(order.get(i))).append("\n\n");
+        }else{
+            for(int i=0;i<Math.min(4,cand.size());i++)
+                sb.append(cand.get(i)).append("\n\n");
+        }
+        String out=sb.toString().trim();
+        return out.length()>4000?out.substring(0,4000):out;
     }
     String callModel(String base,String key,String model,String session,
             String system,String text,Ctx ctx) throws Exception{
@@ -1554,11 +2100,42 @@ public class Core {
         try{double pp=Double.parseDouble(js(ctx.config,"aiPresencePenalty","0"));
             if(pp!=0) body.put("presence_penalty",pp);}catch(Exception ignored){}
         body.put("max_tokens",ji(ctx.config,"aiMaxTokens",1024));
+        boolean useMcp=cfgB("mcpAiTools",false)&&mcp.configured();
+        if(useMcp){
+            try{
+                JSONArray tools=mcp.openAiTools();
+                if(tools.length()>0){ body.put("tools",tools); body.put("tool_choice","auto"); }
+                else useMcp=false;
+            }catch(Exception e){ log("MCP 工具列表获取失败，本轮不用工具："+e.getMessage()); useMcp=false; }
+        }
         Map<String,String> headers=new HashMap<String,String>();
         if(key.length()>0){ headers.put("Authorization","Bearer "+key); headers.put("x-api-key",key); }
         String resp=httpPostJson(url,body.toString(),headers,ji(ctx.config,"aiTimeout",60)*1000);
         JSONObject root=new JSONObject(resp);
-        String reply=root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content","").trim();
+        JSONObject firstMsg=root.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+        JSONArray toolCalls=firstMsg.optJSONArray("tool_calls");
+        if(useMcp&&toolCalls!=null&&toolCalls.length()>0){
+            msgs.put(firstMsg);
+            for(int i=0;i<toolCalls.length();i++){
+                JSONObject tc=toolCalls.optJSONObject(i); if(tc==null) continue;
+                JSONObject fn=tc.optJSONObject("function");
+                String name=fn==null?"":fn.optString("name","");
+                JSONObject args=new JSONObject();
+                try{ String aj=fn==null?"":fn.optString("arguments","");
+                    if(aj.trim().length()>0) args=new JSONObject(aj); }catch(Exception ignored){}
+                String result;
+                try{ result=mcp.callTool(name,args); log("MCP 工具已调用："+name); }
+                catch(Exception e){ result="工具调用失败："+e.getMessage(); }
+                JSONObject tm=new JSONObject();
+                tm.put("role","tool"); tm.put("tool_call_id",tc.optString("id",""));
+                tm.put("content",result); msgs.put(tm);
+            }
+            body.put("messages",msgs); body.remove("tools"); body.remove("tool_choice");
+            resp=httpPostJson(url,body.toString(),headers,ji(ctx.config,"aiTimeout",60)*1000);
+            root=new JSONObject(resp);
+            firstMsg=root.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+        }
+        String reply=firstMsg.optString("content","").trim();
         if(reply.length()==0) reply="（模型没有返回内容）";
         // Token 统计
         JSONObject usage=root.optJSONObject("usage");
@@ -1648,8 +2225,8 @@ public class Core {
             SharedPreferences.Editor ed=sp.edit();
             for(String k:new ArrayList<String>(sp.getAll().keySet()))
                 if(k.startsWith("mem_")) ed.remove(k);
-            ed.apply();
-        } else sp.edit().remove(key).apply();
+            ed.commit();
+        } else sp.edit().remove(key).commit();
     }
     public void clearContext(String session){
         history.remove(session);
@@ -1692,7 +2269,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.7");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.1-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -1701,7 +2278,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.1.7");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.2.1-test");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -1862,7 +2439,7 @@ public class Core {
     // ---------- 备份 / 恢复（排除密钥与登录态） ----------
     static boolean isSecretKey(String k){
         if(k.startsWith("wx_")||k.contains("_wx_")) return true;
-        if("botsJson".equals(k)||"configsJson".equals(k)) return true;
+        if("botsJson".equals(k)||"configsJson".equals(k)||"providersJson".equals(k)) return true;
         // 管理员账号（用户名/盐/哈希）不进备份：不泄露哈希，也不能用备份覆盖本机账号
         if(k.startsWith("admin")) return true;
         String[] secret={"aiKey","aiKey2","onebotToken","qqOfficialSecret","mcpToken",
@@ -1874,7 +2451,7 @@ public class Core {
     public String exportBackup(){
         try{
             JSONObject root=new JSONObject();
-            root.put("app","skybot"); root.put("version","0.1.7");
+            root.put("app","skybot"); root.put("version","0.2.1-test");
             root.put("exportedAt",new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date()));
             JSONObject conf=new JSONObject();
             for(Map.Entry<String,?> e:sp.getAll().entrySet()){
@@ -1886,8 +2463,9 @@ public class Core {
             }
             root.put("config",conf);
             root.put("personas",new JSONArray(cfg("personasJson","[]")));
-            root.put("botsSafe",sanitizeStore(bots,new String[]{"secret","discordToken","onebotToken"}));
-            root.put("configsSafe",sanitizeStore(configs,new String[]{"aiKey","aiKey2"}));
+            root.put("botsSafe",sanitizeStore(bots,new String[]{"secret","discordToken","onebotToken","telegramToken","matrixToken"}));
+            root.put("configsSafe",sanitizeStore(configs,new String[]{"aiKey","aiKey2","aiBase","aiModel","aiBase2","aiModel2"}));
+            root.put("providersSafe",sanitizeStore(providers(),new String[]{"key"}));
             setCfg("lastBackupAt",root.optString("exportedAt"));
             return root.toString(2);
         }catch(Exception e){ return "{\"error\":\"导出失败："+e.getMessage()+"\"}"; }
@@ -1920,13 +2498,17 @@ public class Core {
                 else continue;
                 n++;
             }
-            ed.apply();
+            ed.commit();
             JSONArray ps=root.optJSONArray("personas");
             if(ps!=null&&ps.length()>0){ setCfgCommit("personasJson",ps.toString());
                 personas.clear(); personas.addAll(loadStore("personasJson")); }
+            JSONArray pv=root.optJSONArray("providersSafe");
+            if(pv!=null&&pv.length()>0&&providers().isEmpty())
+                setCfgCommit("providersJson",pv.toString());
             JSONArray cs=root.optJSONArray("configsSafe");
             if(cs!=null&&cs.length()>0){ setCfgCommit("configsJson",cs.toString());
                 configs.clear(); configs.addAll(loadStore("configsJson")); }
+            migrateConfigApiToProviders();
             JSONArray bs=root.optJSONArray("botsSafe");
             if(bs!=null&&bs.length()>0){
                 for(BotRuntime rt:new ArrayList<BotRuntime>(runtimes.values())) stopBotRuntime(rt);
@@ -1945,7 +2527,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，只提示、手动下载，不自动安装） ----------
-    public static final String APP_VERSION="0.1.7";
+    public static final String APP_VERSION="0.2.1-test";
     public static final String UPDATE_REPO="youran717/skybot";
     String updateRepo(){
         String repo=cfg("updateRepo","").trim();
@@ -2179,9 +2761,10 @@ public class Core {
         diagSection(sb,"模型配置",new Runnable(){public void run(){
             JSONObject ac=configById(cfg("activeConfigId",""));
             sb.append("试聊配置文件：").append(ac==null?"无":js(ac,"name","")).append("\n");
-            sb.append("主模型：").append(ac==null?"未设置":js(ac,"aiModel","未设置"))
-              .append(ac!=null&&js(ac,"aiBase","").trim().length()>0?"（地址已填）":"（还没填接口地址）").append("\n");
-            sb.append("备用模型：").append(ac!=null&&js(ac,"aiModel2","").trim().length()>0?js(ac,"aiModel2",""):"未设置").append("\n");
+            JSONObject acProv=ac==null?null:chatProviderOf(ac,false);
+            sb.append("主模型：").append(ac==null?"未设置":chatModelName(ac,false))
+              .append(acProv!=null&&js(acProv,"base","").trim().length()>0?"（已选提供商）":"（还没选对话模型）").append("\n");
+            sb.append("备用模型：").append(ac!=null&&chatProviderOf(ac,true)!=null?chatModelName(ac,true):"未设置").append("\n");
         }});
         diagSection(sb,"消息统计",new Runnable(){public void run(){
             sb.append("今日消息：").append(todayMsg.get())

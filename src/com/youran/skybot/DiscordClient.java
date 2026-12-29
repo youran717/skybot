@@ -34,6 +34,9 @@ public class DiscordClient {
         void onState(boolean connected, String text);
         void onMessage(boolean guild, String channelId, String userId,
                        String msgId, String content, boolean mentioned);
+        void onMedia(boolean guild, String channelId, String userId,
+                     String msgId, String content, boolean mentioned,
+                     String kind, String url, String filename);
         void log(String s);
     }
 
@@ -289,13 +292,25 @@ public class DiscordClient {
                     mentioned = true;
             }
         }
-        if (content.length() == 0) {
-            // 没开 Message Content Intent 时普通频道消息内容为空，
-            // @ 和私聊不受影响；空内容直接忽略，不假装读到了
-            return;
-        }
         content = content.replaceAll("<@!?" + botId + ">", "").trim();
-        if (content.length() == 0) content = "/help";
+        JSONArray atts = d.optJSONArray("attachments");
+        if (atts != null && atts.length() > 0) {
+            JSONObject a = atts.optJSONObject(0);
+            if (a != null) {
+                String ct = a.optString("content_type", "");
+                String fn = a.optString("filename", "");
+                String kind = ct.startsWith("image/") ? "image"
+                        : (ct.startsWith("audio/") || fn.endsWith(".ogg")
+                           || fn.endsWith(".mp3") || fn.endsWith(".wav")) ? "voice" : "";
+                if (kind.length() > 0) {
+                    listener.onMedia(guild, d.optString("channel_id", ""), userId,
+                            d.optString("id", ""), content, mentioned || !guild,
+                            kind, a.optString("url", ""), fn);
+                    return;
+                }
+            }
+        }
+        if (content.length() == 0) return;
         listener.onMessage(guild, d.optString("channel_id", ""), userId,
                 d.optString("id", ""), content, mentioned || !guild);
     }
@@ -330,12 +345,41 @@ public class DiscordClient {
         }
     }
 
+    /** multipart 发图片/语音附件。 */
+    public boolean sendFile(String channelId, byte[] data, String filename, String caption) {
+        try {
+            String boundary = "skybot" + System.currentTimeMillis();
+            HttpURLConnection c = (HttpURLConnection) new URL(
+                    "https://discord.com/api/v10/channels/" + channelId + "/messages")
+                    .openConnection();
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setConnectTimeout(30000); c.setReadTimeout(60000);
+            c.setRequestProperty("Authorization", "Bot " + token);
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            OutputStream os = c.getOutputStream();
+            JSONObject payload = new JSONObject();
+            payload.put("content", caption == null ? "" : caption);
+            AiMedia.writePart(os, boundary, "payload_json", payload.toString());
+            os.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\""
+                    + filename + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                    .getBytes("UTF-8"));
+            os.write(data); os.write("\r\n".getBytes("UTF-8"));
+            os.write(("--" + boundary + "--\r\n").getBytes("UTF-8")); os.close();
+            int code = c.getResponseCode();
+            if (code >= 400) throw new java.io.IOException("HTTP " + code);
+            return true;
+        } catch (Exception e) {
+            listener.log("Discord 发附件失败：" + Core.cut(String.valueOf(e.getMessage()), 140));
+            return false;
+        }
+    }
+
     private String httpJson(String method, String url, String body,
                             int timeout) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent", "DiscordBot (SkyBot, 0.1.7)");
+        c.setRequestProperty("User-Agent", "DiscordBot (SkyBot, 0.2.1-test)");
         c.setRequestProperty("Authorization", "Bot " + token);
         if (body != null) {
             c.setDoOutput(true);

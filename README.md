@@ -2,7 +2,7 @@
 
 Sky Bot 是一个安卓优先的开源 AI 机器人框架。打开 App 就能连接微信、QQ 和模型接口，不需要先在手机里装 Termux、Docker 或一整套服务器环境。
 
-当前版本：**0.1.7**（首个公开测试版）
+当前版本：**0.2.1-test**（测试版）
 
 官网：https://youran717.github.io/skybot/
 

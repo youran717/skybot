@@ -27,6 +27,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.Button;
@@ -232,9 +233,10 @@ public class MainActivity extends Activity {
         }, 60);
     }
     /** 弹窗统一走主题样式，深色下不是白底弹窗。
-     * 列表选择器（setItems / setSingleChoiceItems）统一改紧凑小弹窗：
-     * 宽约屏宽 88%、高不超过屏高 60%、内部滚动、行高紧凑，
-     * 多于 6 项时顶部带搜索框过滤，不再几乎全屏。 */
+     * 列表选择器（setItems / setSingleChoiceItems）统一大卡片弹窗：
+     * 宽约屏宽 92%、高不超过屏高 72%、内部滚动；每项圆角卡片
+     * 图标+名称+副标题，选中态高亮带勾选标记，按压有反馈；
+     * 多于 6 项时顶部带搜索框过滤。 */
     AlertDialog.Builder dlg() {
         int id = getResources().getIdentifier(
                 dark ? "AppDialogDark" : "AppDialogLight", "style", getPackageName());
@@ -276,6 +278,33 @@ public class MainActivity extends Activity {
                             .setDuration(180).start();
                 } catch (Exception ignored) {}
             }
+            String pickerIcon(String title, String name) {
+                String t = (title == null ? "" : title) + " " + (name == null ? "" : name);
+                if (t.contains("不使用") || t.contains("不选")) return "ic_close";
+                if (t.contains("模型") || t.contains("提供商")) return "ic_cpu";
+                if (t.contains("人设") || t.contains("人格")) return "ic_user";
+                if (t.contains("配置文件")) return "ic_folder";
+                if (t.contains("知识库")) return "ic_book";
+                if (t.contains("日志")) return "ic_terminal";
+                if (t.contains("镜像")) return "ic_update";
+                if (t.contains("外观") || t.contains("浅色") || t.contains("深色")) return "ic_contrast";
+                if (t.contains("自定义")) return "ic_wrench";
+                if (t.contains("机器人") || t.contains("微信") || t.contains("QQ")
+                        || t.contains("Discord") || t.contains("Telegram")
+                        || t.contains("Matrix")) return "ic_platform";
+                return "ic_list";
+            }
+            android.graphics.drawable.StateListDrawable pickerCardBg(boolean selected) {
+                GradientDrawable normal = round(selected ? ACCENT_SOFT : INPUT_BG, 18);
+                normal.setStroke(dp(selected ? 2 : 1), selected ? ACCENT : LINE);
+                GradientDrawable pressed = round(ACCENT_SOFT, 18);
+                pressed.setStroke(dp(2), ACCENT);
+                android.graphics.drawable.StateListDrawable sd =
+                        new android.graphics.drawable.StateListDrawable();
+                sd.addState(new int[]{android.R.attr.state_pressed}, pressed);
+                sd.addState(new int[]{}, normal);
+                return sd;
+            }
             AlertDialog showCompactPicker() {
                 final CharSequence[] items = pickerItems;
                 final int checked = pickerChecked;
@@ -287,28 +316,31 @@ public class MainActivity extends Activity {
                 GradientDrawable bg = round(CARD, 24);
                 bg.setStroke(dp(1), LINE);
                 rootBox.setBackground(bg);
-                rootBox.setPadding(dp(18), dp(16), dp(18), dp(14));
+                rootBox.setPadding(dp(20), dp(18), dp(20), dp(16));
 
-                TextView titleView = tv(pickerTitle, 16, INK, true);
-                titleView.setPadding(dp(2), 0, dp(2), dp(10));
+                TextView titleView = tv(pickerTitle, 18, INK, true);
+                titleView.setPadding(dp(2), 0, dp(2), dp(4));
                 rootBox.addView(titleView);
+                TextView hintView = tv("点一张卡片选择，带勾的是当前选择", 12, MUTED, false);
+                hintView.setPadding(dp(2), 0, dp(2), dp(12));
+                rootBox.addView(hintView);
 
                 EditText search = null;
                 if (searchable) {
                     search = new EditText(MainActivity.this);
                     search.setHint("搜索名称或地址");
-                    search.setTextSize(14 * fontScale);
+                    search.setTextSize(15 * fontScale);
                     search.setTextColor(INK);
                     search.setHintTextColor(pal.hint);
-                    GradientDrawable sg = round(INPUT_BG, 14);
+                    GradientDrawable sg = round(INPUT_BG, 16);
                     sg.setStroke(dp(1), LINE);
                     search.setBackground(sg);
                     search.setSingleLine(true);
-                    search.setPadding(dp(12), dp(8), dp(12), dp(8));
-                    search.setMinHeight(dp(44));
+                    search.setPadding(dp(14), dp(10), dp(14), dp(10));
+                    search.setMinHeight(dp(52));
                     LinearLayout.LayoutParams sp =
-                            new LinearLayout.LayoutParams(-1, dp(44));
-                    sp.setMargins(0, 0, 0, dp(8));
+                            new LinearLayout.LayoutParams(-1, dp(52));
+                    sp.setMargins(0, 0, 0, dp(12));
                     rootBox.addView(search, sp);
                 }
 
@@ -318,13 +350,11 @@ public class MainActivity extends Activity {
                 sv.setFillViewport(false);
                 sv.addView(listBox);
                 int screenH = getResources().getDisplayMetrics().heightPixels;
-                int maxListH = (int) (screenH * 0.60f)
-                        - dp(searchable ? 118 : 66);
-                int estH = 0;
-                for (CharSequence it : items)
-                    estH += dp(it != null && it.toString().contains("\n") ? 56 : 46);
+                int maxListH = (int) (screenH * 0.72f)
+                        - dp(searchable ? 150 : 86);
+                int estH = items.length * dp(84);
                 rootBox.addView(sv, new LinearLayout.LayoutParams(-1,
-                        Math.max(dp(46), Math.min(estH, maxListH))));
+                        Math.max(dp(84), Math.min(estH, maxListH))));
 
                 final AlertDialog[] holder = new AlertDialog[1];
                 final Runnable[] render = new Runnable[1];
@@ -342,45 +372,91 @@ public class MainActivity extends Activity {
                             if (q.length() > 0
                                     && !raw.toLowerCase(Locale.ROOT).contains(q))
                                 continue;
-                            if (shown > 0) {
-                                View div = new View(MainActivity.this);
-                                div.setBackgroundColor(LINE);
-                                listBox.addView(div,
-                                        new LinearLayout.LayoutParams(-1, dp(1)));
-                            }
                             shown++;
+                            final boolean selected = idx == checked;
                             String[] parts = raw.split("\n", 2);
-                            LinearLayout rowBox = new LinearLayout(MainActivity.this);
-                            rowBox.setOrientation(LinearLayout.VERTICAL);
-                            rowBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-                            rowBox.setBackground(roundedPressBg());
-                            TextView name = tv(parts[0]
-                                    + (idx == checked ? "（当前）" : ""),
-                                    15, INK, idx == checked);
+                            String nameText = parts[0].trim();
+                            String subText = parts.length > 1 ? parts[1].trim() : "";
+                            if (subText.length() == 0)
+                                subText = selected ? "当前选择" : "点选切换到这一项";
+
+                            LinearLayout cardRow = new LinearLayout(MainActivity.this);
+                            cardRow.setOrientation(LinearLayout.HORIZONTAL);
+                            cardRow.setGravity(Gravity.CENTER_VERTICAL);
+                            cardRow.setPadding(dp(14), dp(12), dp(14), dp(12));
+                            cardRow.setMinimumHeight(dp(74));
+                            cardRow.setBackground(pickerCardBg(selected));
+                            cardRow.setClickable(true);
+                            cardRow.setFocusable(true);
+
+                            FrameLayout tile = new FrameLayout(MainActivity.this);
+                            tile.setBackground(round(selected ? ACCENT : ACCENT_SOFT, 14));
+                            ImageView iv = iconView(pickerIcon(pickerTitle, nameText),
+                                    24, selected ? Color.WHITE : ACCENT_DARK);
+                            FrameLayout.LayoutParams ivp =
+                                    new FrameLayout.LayoutParams(dp(24), dp(24));
+                            ivp.gravity = Gravity.CENTER;
+                            tile.addView(iv, ivp);
+                            cardRow.addView(tile,
+                                    new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+                            LinearLayout texts = new LinearLayout(MainActivity.this);
+                            texts.setOrientation(LinearLayout.VERTICAL);
+                            texts.setPadding(dp(12), 0, dp(8), 0);
+                            TextView name = tv(nameText, 16, INK, selected);
                             name.setSingleLine(true);
                             name.setEllipsize(TextUtils.TruncateAt.END);
-                            rowBox.addView(name);
-                            if (parts.length > 1 && parts[1].trim().length() > 0) {
-                                TextView sub = tv(parts[1].trim(), 12, MUTED, false);
-                                sub.setSingleLine(true);
-                                sub.setEllipsize(TextUtils.TruncateAt.END);
-                                sub.setPadding(0, dp(2), 0, 0);
-                                rowBox.addView(sub);
+                            texts.addView(name);
+                            TextView sub = tv(subText, 13, MUTED, false);
+                            sub.setSingleLine(true);
+                            sub.setEllipsize(TextUtils.TruncateAt.END);
+                            sub.setPadding(0, dp(3), 0, 0);
+                            texts.addView(sub);
+                            cardRow.addView(texts,
+                                    new LinearLayout.LayoutParams(0, -2, 1));
+
+                            if (selected) {
+                                FrameLayout check = new FrameLayout(MainActivity.this);
+                                check.setBackground(round(ACCENT, 999));
+                                ImageView ck = iconView("ic_check", 16, Color.WHITE);
+                                FrameLayout.LayoutParams ckp =
+                                        new FrameLayout.LayoutParams(dp(16), dp(16));
+                                ckp.gravity = Gravity.CENTER;
+                                check.addView(ck, ckp);
+                                cardRow.addView(check,
+                                        new LinearLayout.LayoutParams(dp(28), dp(28)));
+                            } else {
+                                cardRow.addView(iconView("ic_chevron_right", 20, MUTED));
                             }
-                            rowBox.setOnClickListener(new View.OnClickListener() {
+
+                            cardRow.setOnTouchListener(new View.OnTouchListener() {
+                                public boolean onTouch(View v, MotionEvent e) {
+                                    if (e.getAction() == MotionEvent.ACTION_DOWN)
+                                        v.animate().scaleX(0.98f).scaleY(0.98f)
+                                                .setDuration(70).start();
+                                    else if (e.getAction() == MotionEvent.ACTION_UP
+                                            || e.getAction() == MotionEvent.ACTION_CANCEL)
+                                        v.animate().scaleX(1f).scaleY(1f)
+                                                .setDuration(90).start();
+                                    return false;
+                                }
+                            });
+                            cardRow.setOnClickListener(new View.OnClickListener() {
                                 public void onClick(View v) {
                                     if (holder[0] != null) holder[0].dismiss();
                                     if (listener != null)
                                         listener.onClick(holder[0], idx);
                                 }
                             });
-                            listBox.addView(rowBox,
-                                    new LinearLayout.LayoutParams(-1, -2));
+                            LinearLayout.LayoutParams lp =
+                                    new LinearLayout.LayoutParams(-1, -2);
+                            lp.setMargins(0, 0, 0, dp(10));
+                            listBox.addView(cardRow, lp);
                         }
                         if (shown == 0) {
-                            TextView empty = tv("没有符合的选项", 13, MUTED, false);
+                            TextView empty = tv("没有符合的选项", 14, MUTED, false);
                             empty.setGravity(Gravity.CENTER);
-                            empty.setPadding(0, dp(18), 0, dp(18));
+                            empty.setPadding(0, dp(24), 0, dp(24));
                             listBox.addView(empty);
                         }
                     }
@@ -403,7 +479,7 @@ public class MainActivity extends Activity {
                 try {
                     android.view.Window w = d.getWindow();
                     int screenW = getResources().getDisplayMetrics().widthPixels;
-                    w.setLayout((int) (screenW * 0.88f),
+                    w.setLayout(Math.min((int) (screenW * 0.92f), dp(560)),
                             android.view.WindowManager.LayoutParams.WRAP_CONTENT);
                     w.setBackgroundDrawable(
                             new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -748,7 +824,7 @@ public class MainActivity extends Activity {
     }
     LinearLayout planRow(String title, String desc) {
         LinearLayout r = featureRow(title, desc);
-        r.addView(tag("计划", 4));
+        r.addView(tag("测试版", 1));
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { planDialog(title, desc); }
         });
@@ -791,7 +867,7 @@ public class MainActivity extends Activity {
                     java.io.StringWriter sw = new java.io.StringWriter();
                     e.printStackTrace(new java.io.PrintWriter(sw));
                     String text = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-                            .format(new Date()) + " Sky Bot 0.1.7 崩溃\n" + sw.toString();
+                            .format(new Date()) + " Sky Bot 0.2.1-test 崩溃\n" + sw.toString();
                     File f = new File(appCtx.getFilesDir(), "crash.log");
                     FileOutputStream out = new FileOutputStream(f, false);
                     out.write(text.getBytes("UTF-8"));
@@ -814,12 +890,58 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return ""; }
     }
 
+    Runnable pendingAutosave = null;
+    /** 表单自动保存：改完停半秒落盘，不点保存退出也不丢。 */
+    void autosaveLater(final Runnable r) {
+        if (pendingAutosave != null) handler.removeCallbacks(pendingAutosave);
+        pendingAutosave = new Runnable() {
+            public void run() { pendingAutosave = null; r.run(); }
+        };
+        handler.postDelayed(pendingAutosave, 500);
+    }
+    void flushAutosave() {
+        if (pendingAutosave != null) {
+            handler.removeCallbacks(pendingAutosave);
+            Runnable r = pendingAutosave;
+            pendingAutosave = null;
+            r.run();
+        }
+    }
+    void watchAutosave(EditText e, final Runnable save) {
+        e.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) { autosaveLater(save); }
+        });
+    }
+    void persistSelections() {
+        if (core == null) return;
+        core.setCfgCommit("selBotId", selectedBotId == null ? "" : selectedBotId);
+        core.setCfgCommit("selConfigId", selectedConfigId == null ? "" : selectedConfigId);
+        core.setCfgCommit("selProviderId", selectedProviderId == null ? "" : selectedProviderId);
+    }
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         installCrashHandler();
         core = Core.get(this);
+        selectedBotId = core.cfg("selBotId", "");
+        selectedConfigId = core.cfg("selConfigId", "");
+        selectedProviderId = core.cfg("selProviderId", "");
         loadTheme();
         showSplash();
+    }
+    protected void onPause() {
+        super.onPause();
+        // 退出/切后台/被杀前：未点保存的表单先落盘，选中项和核心数据同步写盘
+        flushAutosave();
+        persistSelections();
+        if (core != null) core.flushPersistence();
+    }
+    protected void onStop() {
+        super.onStop();
+        flushAutosave();
+        persistSelections();
+        if (core != null) core.flushPersistence();
     }
 
     /**
@@ -863,7 +985,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(18), 0, 0);
         box.addView(name);
-        TextView ver = tv("Sky Bot · v0.1.7", 13, MUTED, false);
+        TextView ver = tv("Sky Bot · v0.2.1 测试版", 13, MUTED, false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(4), 0, 0);
         box.addView(ver);
@@ -1549,8 +1671,8 @@ public class MainActivity extends Activity {
     void themeModeDialog() {
         final String[] modes = {ThemePalette.MODE_LIGHT, ThemePalette.MODE_DARK,
                 ThemePalette.MODE_SYSTEM};
-        String[] labels = {"浅色", "深色",
-                "跟随系统（当前系统：" + (ThemePalette.systemDark(this) ? "深色" : "浅色") + "）"};
+        String[] labels = {"浅色\n明亮界面，白天看更清楚", "深色\n深色界面，晚上不刺眼",
+                "跟随系统\n当前系统是" + (ThemePalette.systemDark(this) ? "深色" : "浅色")};
         int checked = 0;
         for (int i = 0; i < modes.length; i++)
             if (modes[i].equals(themeMode())) checked = i;
@@ -2123,7 +2245,7 @@ public class MainActivity extends Activity {
         spacerV.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(28)));
         box.addView(spacerV);
         drawerItem(box, "ic_gear", "系统设置", "", 7, "settings", -1);
-        TextView ver = tv("v0.1.7", 12, MUTED, false);
+        TextView ver = tv("v0.2.1 测试版", 12, MUTED, false);
         ver.setPadding(dp(12), dp(8), 0, 0);
         box.addView(ver);
 
@@ -2522,7 +2644,7 @@ public class MainActivity extends Activity {
         LinearLayout guide = card();
         JSONObject activeCfg = core.configById(core.cfg("activeConfigId", ""));
         boolean modelDone = activeCfg != null
-                && Core.js(activeCfg, "aiModel", "").trim().length() > 0;
+                && core.chatProviderOf(activeCfg, false) != null;
         boolean botDone = core.bots.size() > 0 && core.botOnlineCount() > 0;
         boolean keepDone = core.cfgB("floatEnabled", false)
                 || core.cfgB("wakeLockOn", true);
@@ -2586,6 +2708,8 @@ public class MainActivity extends Activity {
         if ("qq".equals(p)) return "QQ个人号连接（兼容OneBot v11协议）";
         if ("qqofficial".equals(p)) return "QQ 官方 Bot";
         if ("discord".equals(p)) return "Discord";
+        if ("telegram".equals(p)) return "Telegram";
+        if ("matrix".equals(p)) return "Matrix";
         return "本机通知";
     }
     LinearLayout todoRow(String icon, String title, String desc, String btnText,
@@ -2632,6 +2756,8 @@ public class MainActivity extends Activity {
         if ("wechat".equals(pf)) return "微信 ClawBot";
         if ("qqofficial".equals(pf)) return "QQ 官方 Bot";
         if ("discord".equals(pf)) return "Discord";
+        if ("telegram".equals(pf)) return "Telegram";
+        if ("matrix".equals(pf)) return "Matrix";
         return "QQ 个人号连接";
     }
     void pagePlatform() {
@@ -2647,12 +2773,12 @@ public class MainActivity extends Activity {
         TextView moreTitle = section("更多平台");
         anchor("platform-more", moreTitle);
         LinearLayout more = card();
-        more.addView(tv("这些先留入口，后续按需求逐个接入，不假装已经能用。", 12, MUTED, false));
+        more.addView(tv("Telegram 和 Matrix 已接入（测试版），点上方创建机器人选它们。"
+                + "下面这些先留入口，后续按需求逐个接入，不假装已经能用。", 12, MUTED, false));
         String[][] platforms = {
                 {"企业微信", "群机器人 Webhook / 应用消息"},
                 {"飞书", "企业自建应用机器人"},
                 {"钉钉", "群机器人 / 企业应用"},
-                {"Telegram", "Bot Token 接入"},
                 {"Slack / KOOK / LINE", "后续适配器扩展"},
                 {"微信公众号", "需要域名回调"},
                 {"自定义适配器", "Python 插件扩展新玩法（可扩展）"}};
@@ -2782,8 +2908,28 @@ public class MainActivity extends Activity {
     void chooseFromList(String title, final List<JSONObject> list,
                         final Runnable onPick, final String[] pickedId) {
         final String[] names = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) names[i] = Core.js(list.get(i), "name", "未命名");
-        dlg().setTitle(title).setItems(names, new DialogInterface.OnClickListener() {
+        int checked = -1;
+        for (int i = 0; i < list.size(); i++) {
+            JSONObject o = list.get(i);
+            if (pickedId[0] != null && pickedId[0].equals(Core.js(o, "id", "")))
+                checked = i;
+            String sub = "";
+            if (o.has("prompt")) {
+                sub = Core.js(o, "prompt", "").trim().replace("\n", " ");
+                if (sub.length() == 0) sub = "还没填系统提示";
+                else if (sub.length() > 42) sub = sub.substring(0, 42) + "…";
+            } else if (o.has("personaId")) {
+                JSONObject pe = core.personaOfConfig(o);
+                sub = "人设「" + (pe == null ? "无" : Core.js(pe, "name", ""))
+                        + "」· 模型 " + core.chatModelName(o, false);
+            } else if (o.has("platform")) {
+                sub = platformLabelOf(Core.js(o, "platform", ""));
+            }
+            names[i] = Core.js(o, "name", "未命名")
+                    + (sub.length() > 0 ? "\n" + sub : "");
+        }
+        dlg().setTitle(title).setSingleChoiceItems(names, checked,
+                new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface d, int w) {
                 pickedId[0] = Core.js(list.get(w), "id", "");
                 onPick.run();
@@ -2806,9 +2952,17 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 final String[][] kinds = {{"wechat", "微信 ClawBot"},
                         {"qq", "QQ 个人号（OneBot）"}, {"qqofficial", "QQ 官方 Bot"},
-                        {"discord", "Discord"}};
+                        {"discord", "Discord"}, {"telegram", "Telegram"},
+                        {"matrix", "Matrix"}};
+                String[] subs = {"官方扫码连接，不用公网回调",
+                        "兼容 OneBot v11，对接 LLBot / NapCat",
+                        "官方 Bot，填 AppID / AppSecret",
+                        "官方 Bot Token 连接",
+                        "BotFather 给的 Token，长轮询",
+                        "homeserver 地址加 access token"};
                 String[] names = new String[kinds.length];
-                for (int i = 0; i < kinds.length; i++) names[i] = kinds[i][1];
+                for (int i = 0; i < kinds.length; i++)
+                    names[i] = kinds[i][1] + "\n" + subs[i];
                 dlg().setTitle("创建机器人").setItems(names,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
@@ -2851,7 +3005,10 @@ public class MainActivity extends Activity {
                                     : Core.jb(b, "enabled", true) ? "未连接" : "已停用")
                             + " · " + platformLabelOf(Core.js(b, "platform", "qq"));
                 }
-                dlg().setTitle("选择机器人").setItems(names,
+                int checkedBot = -1;
+                for (int i = 0; i < bs.size(); i++)
+                    if (selectedBotId.equals(Core.js(bs.get(i), "id", ""))) checkedBot = i;
+                dlg().setTitle("选择机器人").setSingleChoiceItems(names, checkedBot,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 selectedBotId = Core.js(bs.get(w), "id", "");
@@ -3123,8 +3280,68 @@ public class MainActivity extends Activity {
                 }
             });
             body.addView(invite);
+        } else if ("telegram".equals(pf)) {
+            body.addView(tv(rt != null && rt.telegram != null
+                    ? rt.telegram.statusText() : "未连接", 13, MUTED, false));
+            body.addView(tv("去 Telegram 找 @BotFather 发 /newbot 建机器人，"
+                    + "把 Bot Token 填这里。长轮询连接，不用公网回调；"
+                    + "群聊里 @机器人 或发指令触发，私聊直接发。Token 只存本机。",
+                    12, MUTED, false));
+            body.addView(label("Bot Token（只存本机）"));
+            fields[0] = input("粘贴 Telegram Bot Token", Core.js(bot, "telegramToken", ""), true);
+            body.addView(fields[0]);
+        } else if ("matrix".equals(pf)) {
+            body.addView(tv(rt != null && rt.matrix != null
+                    ? rt.matrix.statusText() : "未连接", 13, MUTED, false));
+            body.addView(tv("填 homeserver 地址和 access token（在 Matrix 客户端"
+                    + "设置里看，或用账号登录接口获取）。长轮询同步，不用公网回调；"
+                    + "被邀请进房间会自动加入。Token 只存本机。", 12, MUTED, false));
+            body.addView(label("Homeserver 地址"));
+            fields[0] = input("https://matrix.org", Core.js(bot, "matrixServer", ""), false);
+            body.addView(fields[0]);
+            body.addView(label("Access Token（只存本机）"));
+            fields[1] = input("粘贴 access token", Core.js(bot, "matrixToken", ""), true);
+            body.addView(fields[1]);
         }
 
+        final Runnable botAutosave = new Runnable() {
+            public void run() {
+                try {
+                    String n = nameIn.getText().toString().trim();
+                    if (n.length() > 0)
+                        bot.put("name", n.length() > 20 ? n.substring(0, 20) : n);
+                    if ("qq".equals(pf)) {
+                        try {
+                            int port = Integer.parseInt(
+                                    fields[0].getText().toString().trim());
+                            if (port >= 1024 && port <= 65535)
+                                bot.put("onebotPort", port);
+                        } catch (Exception ignored) {}
+                        if (switches[0] != null)
+                            bot.put("onebotReverse", switches[0].isChecked());
+                        bot.put("onebotForward", fields[1].getText().toString().trim());
+                        bot.put("onebotToken", fields[2].getText().toString().trim());
+                    } else if ("qqofficial".equals(pf)) {
+                        bot.put("appId", fields[0].getText().toString().trim());
+                        String sec = fields[1].getText().toString().trim();
+                        if (sec.length() > 0) bot.put("secret", sec);
+                        if (switches[0] != null)
+                            bot.put("sandbox", switches[0].isChecked());
+                    } else if ("discord".equals(pf)) {
+                        bot.put("discordToken", fields[0].getText().toString().trim());
+                    } else if ("telegram".equals(pf)) {
+                        bot.put("telegramToken", fields[0].getText().toString().trim());
+                    } else if ("matrix".equals(pf)) {
+                        bot.put("matrixServer", fields[0].getText().toString().trim());
+                        bot.put("matrixToken", fields[1].getText().toString().trim());
+                    }
+                } catch (Exception ignored) {}
+                core.saveBots();
+            }
+        };
+        watchAutosave(nameIn, botAutosave);
+        for (int fi = 0; fi < fields.length; fi++)
+            if (fields[fi] != null) watchAutosave(fields[fi], botAutosave);
         LinearLayout actions = row();
         actions.setPadding(0, dp(10), 0, 0);
         Button save = btn("保存并连接", true);
@@ -3170,6 +3387,17 @@ public class MainActivity extends Activity {
                         String tok = fields[0].getText().toString().trim();
                         if (tok.length() == 0) { toast("先填 Bot Token"); return; }
                         bot.put("discordToken", tok);
+                    } else if ("telegram".equals(pf)) {
+                        String tok = fields[0].getText().toString().trim();
+                        if (tok.length() == 0) { toast("先填 Bot Token"); return; }
+                        bot.put("telegramToken", tok);
+                    } else if ("matrix".equals(pf)) {
+                        String server = fields[0].getText().toString().trim();
+                        String tok = fields[1].getText().toString().trim();
+                        if (server.length() == 0) { toast("先填 homeserver 地址"); return; }
+                        if (tok.length() == 0) { toast("先填 access token"); return; }
+                        bot.put("matrixServer", server);
+                        bot.put("matrixToken", tok);
                     }
                     bot.put("enabled", true);
                 } catch (Exception ignored) {}
@@ -3310,9 +3538,31 @@ public class MainActivity extends Activity {
                     lenVal[0] = "适中".equals(lenVal[0]) ? "简短"
                             : ("简短".equals(lenVal[0]) ? "详细" : "适中");
                     lenBtn.setText(lenVal[0]);
+                    try { persona.put("replyLen", lenVal[0]); }
+                    catch (Exception ignored) {}
+                    core.savePersonas();
                 }
             });
             body.addView(lenBtn);
+            final Runnable personaAutosave = new Runnable() {
+                public void run() {
+                    try {
+                        String n = nameIn.getText().toString().trim();
+                        if (n.length() > 0) persona.put("name", n);
+                        persona.put("prompt", promptIn.getText().toString());
+                        persona.put("ownerCall", callIn.getText().toString().trim());
+                        persona.put("wakeWords", wakeIn.getText().toString().trim());
+                        persona.put("replyStyle", styleIn.getText().toString().trim());
+                        persona.put("replyLen", lenVal[0]);
+                    } catch (Exception ignored) {}
+                    core.savePersonas();
+                }
+            };
+            watchAutosave(nameIn, personaAutosave);
+            watchAutosave(promptIn, personaAutosave);
+            watchAutosave(callIn, personaAutosave);
+            watchAutosave(wakeIn, personaAutosave);
+            watchAutosave(styleIn, personaAutosave);
             LinearLayout actions = row();
             actions.setPadding(0, dp(10), 0, 0);
             Button save = btn("保存人设", true);
@@ -3401,9 +3651,16 @@ public class MainActivity extends Activity {
                     if (q.length() == 0 || Core.js(c, "name", "").contains(q)) shown.add(c);
                 if (shown.isEmpty()) { toast("没找到名字带「" + q + "」的配置文件"); return; }
                 String[] names = new String[shown.size()];
-                for (int i = 0; i < shown.size(); i++)
-                    names[i] = Core.js(shown.get(i), "name", "配置文件");
-                dlg().setTitle("选择配置文件").setItems(names,
+                int checkedCfg = -1;
+                for (int i = 0; i < shown.size(); i++) {
+                    JSONObject c = shown.get(i);
+                    if (selectedConfigId.equals(Core.js(c, "id", ""))) checkedCfg = i;
+                    JSONObject pe = core.personaOfConfig(c);
+                    names[i] = Core.js(c, "name", "配置文件") + "\n人设「"
+                            + (pe == null ? "无" : Core.js(pe, "name", ""))
+                            + "」· 模型 " + core.chatModelName(c, false);
+                }
+                dlg().setTitle("选择配置文件").setSingleChoiceItems(names, checkedCfg,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 selectedConfigId = Core.js(shown.get(w), "id", "");
@@ -3439,7 +3696,7 @@ public class MainActivity extends Activity {
                     Core.js(config, "name", "配置文件")
                             + (isActive ? "（试聊使用中）" : ""),
                     "人设「" + (persona == null ? "无" : Core.js(persona, "name", "")) + "」"
-                            + " · 模型 " + Core.js(config, "aiModel", "未设置")
+                            + " · 模型 " + core.chatModelName(config, false)
                             + " · 被 " + usedBy + " 个机器人绑定",
                     expandedConfigs, id, body));
             card.addView(body);
@@ -3457,6 +3714,9 @@ public class MainActivity extends Activity {
                     synchronized (core.personas) { ps = new ArrayList<JSONObject>(core.personas); }
                     chooseFromList("选择人设", ps, new Runnable() {
                         public void run() {
+                            try { config.put("personaId", personaId[0]); }
+                            catch (Exception ignored) {}
+                            core.saveConfigs();
                             JSONObject p = core.personaById(personaId[0]);
                             personaBtn.setText((p == null ? "人设" : Core.js(p, "name", ""))
                                     + "（点选切换，保存后生效）");
@@ -3480,16 +3740,26 @@ public class MainActivity extends Activity {
                 public void onClick(View v) {
                     final List<JSONObject> kbs = jsonStore("kbJson");
                     String[] names = new String[kbs.size() + 1];
-                    names[0] = "不使用知识库";
-                    for (int i = 0; i < kbs.size(); i++)
-                        names[i + 1] = Core.js(kbs.get(i), "name", "知识库");
-                    dlg().setTitle("选择知识库").setItems(names,
+                    names[0] = "不使用知识库\n不注入知识库资料";
+                    int checkedKb = 0;
+                    for (int i = 0; i < kbs.size(); i++) {
+                        if (kbId[0].equals(Core.js(kbs.get(i), "id", ""))) checkedKb = i + 1;
+                        String content = Core.js(kbs.get(i), "content", "").trim();
+                        names[i + 1] = Core.js(kbs.get(i), "name", "知识库")
+                                + "\n" + (content.length() == 0 ? "还没有内容"
+                                        : "资料 " + content.length() + " 字");
+                    }
+                    dlg().setTitle("选择知识库").setSingleChoiceItems(names, checkedKb,
                             new DialogInterface.OnClickListener() {
                                 public void onClick(DialogInterface d, int w) {
                                     kbId[0] = w == 0 ? ""
                                             : Core.js(kbs.get(w - 1), "id", "");
+                                    try { config.put("kbId", kbId[0]); }
+                                    catch (Exception ignored) {}
+                                    core.saveConfigs();
                                     kbBtn.setText(w == 0 ? "不使用知识库（点选）"
-                                            : names[w] + "（点选切换，保存后生效）");
+                                            : Core.js(kbs.get(w - 1), "name", "知识库")
+                                                    + "（点选切换，保存后生效）");
                                 }
                             }).show();
                 }
@@ -3515,6 +3785,9 @@ public class MainActivity extends Activity {
                     lenVal[0] = "适中".equals(lenVal[0]) ? "简短"
                             : ("简短".equals(lenVal[0]) ? "详细" : "适中");
                     lenBtn.setText(lenVal[0]);
+                    try { config.put("replyLen", lenVal[0]); }
+                    catch (Exception ignored) {}
+                    core.saveConfigs();
                 }
             });
             gPersona.addView(lenBtn);
@@ -3524,86 +3797,83 @@ public class MainActivity extends Activity {
                             : (persona == null ? "" : Core.js(persona, "replyStyle", "")), false);
             gPersona.addView(styleIn);
 
-            LinearLayout gModel = groupSection(body, "AI · 模型", "从模型提供商选择，或直接填接口地址、密钥、主备模型和生成参数", configTab == 0);
-            gModel.addView(label("模型提供商（从「模型提供商」页选择，自动填地址/密钥/模型）"));
-            final String[] providerId = {Core.js(config, "providerId", "")};
-            JSONObject provSel = providerId[0].length() > 0
-                    ? findIn(jsonStore("providersJson"), providerId[0]) : null;
-            final Button provBtn = btn(provSel == null ? "选择提供商"
-                    : Core.js(provSel, "name", "提供商") + "（点选切换）", false);
-            gModel.addView(provBtn);
-            gModel.addView(label("模型接口地址"));
-            final EditText baseIn = input("https://api.example.com/v1",
-                    Core.js(config, "aiBase", ""), false);
-            gModel.addView(baseIn);
-            gModel.addView(label("API 密钥（只存本机，不导出备份）"));
-            final EditText keyIn = input("sk-...", Core.js(config, "aiKey", ""), true);
-            gModel.addView(keyIn);
-            gModel.addView(label("主模型"));
-            LinearLayout modelRow = row();
-            final EditText modelIn = input("gpt-4o-mini",
-                    Core.js(config, "aiModel", ""), false);
-            modelRow.addView(modelIn, new LinearLayout.LayoutParams(0, -2, 1));
-            Button fetchBtn = btn("获取列表", false);
-            final TextView modelList = tv("", 12, MUTED, false);
-            modelList.setTextIsSelectable(true);
-            fetchBtn.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    final String b = baseIn.getText().toString().trim();
-                    final String k = keyIn.getText().toString().trim();
-                    modelList.setText("获取中…");
-                    new Thread(new Runnable() {
-                        public void run() {
-                            final String r = core.fetchModels(b, k);
-                            handler.post(new Runnable() {
-                                public void run() { modelList.setText(r); }
-                            });
+            LinearLayout gModel = groupSection(body, "AI · 模型",
+                    "API 地址、密钥、模型名在「模型提供商」页设置，这里只选已配好的模型",
+                    configTab == 0);
+            gModel.addView(tv("这里不填 API。每类模型选一个已在「模型提供商」页配好的，"
+                    + "没配的点选会带你去配。", 12, MUTED, false));
+            final String[][] otherKinds = {
+                    {"chat", "对话模型", "providerId"},
+                    {"chat", "备用对话模型", "backupProviderId"},
+                    {"vision", "识图模型", "visionProviderId"},
+                    {"image", "生图模型", "imageProviderId"},
+                    {"stt", "语音转文字模型", "sttProviderId"},
+                    {"tts", "文字转语音模型", "ttsProviderId"},
+                    {"rerank", "重排模型", "rerankProviderId"}};
+            final String[][] otherSel = new String[otherKinds.length][1];
+            for (int oi = 0; oi < otherKinds.length; oi++) {
+                final int oidx = oi;
+                otherSel[oi][0] = Core.js(config, otherKinds[oi][2], "");
+                JSONObject cur = otherSel[oi][0].length() > 0
+                        ? findIn(jsonStore("providersJson"), otherSel[oi][0]) : null;
+                final Button ob = btn(otherKinds[oi][1] + "："
+                        + (cur == null ? "未选择（点选）"
+                                : Core.js(cur, "name", "提供商")
+                                        + (Core.js(cur, "model", "").trim().length() > 0
+                                                ? " · " + Core.js(cur, "model", "") : "")
+                                        + "（点选切换）"),
+                        false);
+                ob.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        final List<JSONObject> provs = providersOfKind(otherKinds[oidx][0]);
+                        if (provs.isEmpty()) {
+                            toast("还没有配" + otherKinds[oidx][1]
+                                    + "，先去「模型提供商」页对应标签新增");
+                            providerTab = kindTabIndex(otherKinds[oidx][0]);
+                            go(8, "providers");
+                            return;
                         }
-                    }).start();
-                }
-            });
-            modelRow.addView(spacer(6));
-            modelRow.addView(fetchBtn);
-            gModel.addView(modelRow);
-            gModel.addView(modelList);
-            provBtn.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    final List<JSONObject> provs = providersOfKind("chat");
-                    if (provs.isEmpty()) {
-                        toast("还没有对话提供商，先去抽屉「模型提供商」页新增");
-                        go(8, "providers");
-                        return;
+                        String[] names = new String[provs.size() + 1];
+                        names[0] = "不使用\n不选这个模型";
+                        int checked = 0;
+                        for (int i = 0; i < provs.size(); i++) {
+                            JSONObject pr = provs.get(i);
+                            if (otherSel[oidx][0].equals(Core.js(pr, "id", "")))
+                                checked = i + 1;
+                            String sub = Core.js(pr, "model", "").trim();
+                            String base = Core.js(pr, "base", "").trim();
+                            names[i + 1] = Core.js(pr, "name", "提供商") + "\n"
+                                    + (sub.length() > 0 ? sub : "还没填模型名")
+                                    + (base.length() > 0 ? " · " + base : "");
+                        }
+                        dlg().setTitle("选择" + otherKinds[oidx][1])
+                                .setSingleChoiceItems(names, checked,
+                                new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d, int w) {
+                                        if (w == 0) {
+                                            otherSel[oidx][0] = "";
+                                            ob.setText(otherKinds[oidx][1]
+                                                    + "：未选择（点选）");
+                                        } else {
+                                            JSONObject pr = provs.get(w - 1);
+                                            otherSel[oidx][0] = Core.js(pr, "id", "");
+                                            ob.setText(otherKinds[oidx][1] + "："
+                                                    + Core.js(pr, "name", "提供商")
+                                                    + (Core.js(pr, "model", "").trim().length() > 0
+                                                            ? " · " + Core.js(pr, "model", "") : "")
+                                                    + "（点选切换，保存后生效）");
+                                        }
+                                        try { config.put(otherKinds[oidx][2],
+                                                otherSel[oidx][0]); }
+                                        catch (Exception ignored) {}
+                                        core.saveConfigs();
+                                    }
+                                }).show();
                     }
-                    String[] names = new String[provs.size()];
-                    for (int i = 0; i < provs.size(); i++)
-                        names[i] = Core.js(provs.get(i), "name", "提供商") + "\n"
-                                + Core.js(provs.get(i), "base", "");
-                    dlg().setTitle("选择模型提供商").setItems(names,
-                            new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d, int w) {
-                                    JSONObject pr = provs.get(w);
-                                    providerId[0] = Core.js(pr, "id", "");
-                                    provBtn.setText(Core.js(pr, "name", "提供商")
-                                            + "（点选切换，保存后生效）");
-                                    baseIn.setText(Core.js(pr, "base", ""));
-                                    String k = Core.js(pr, "key", "");
-                                    if (k.length() > 0) keyIn.setText(k);
-                                    String m = Core.js(pr, "model", "");
-                                    if (m.length() > 0) modelIn.setText(m);
-                                }
-                            }).show();
-                }
-            });
-            gModel.addView(label("备用模型（主模型失败时自动切换，留空不用）"));
-            final EditText model2In = input("例如 deepseek-chat",
-                    Core.js(config, "aiModel2", ""), false);
-            gModel.addView(model2In);
-            gModel.addView(label("备用接口地址 / 密钥（留空用主接口）"));
-            final EditText base2In = input("https://api.example.com/v1",
-                    Core.js(config, "aiBase2", ""), false);
-            gModel.addView(base2In);
-            final EditText key2In = input("sk-...", Core.js(config, "aiKey2", ""), true);
-            gModel.addView(key2In);
+                });
+                gModel.addView(ob);
+            }
+            gModel.addView(label("生成参数（属于这个配置文件，不是 API）"));
             LinearLayout mp1 = row();
             LinearLayout mpL = new LinearLayout(this);
             mpL.setOrientation(LinearLayout.VERTICAL);
@@ -3663,60 +3933,6 @@ public class MainActivity extends Activity {
             final EditText timeoutIn = input("60", Core.js(config, "aiTimeout", "60"), false);
             timeoutIn.setInputType(InputType.TYPE_CLASS_NUMBER);
             gModel.addView(timeoutIn);
-            // 识图/生图/语音/重排模型统一在「模型提供商」页配，这里只选已配好的
-            gModel.addView(label("其他模型（在「模型提供商」页配置，这里只选）"));
-            final String[][] otherKinds = {
-                    {"vision", "识图模型", "visionProviderId"},
-                    {"image", "生图模型", "imageProviderId"},
-                    {"stt", "语音转文字模型", "sttProviderId"},
-                    {"tts", "文字转语音模型", "ttsProviderId"},
-                    {"rerank", "重排模型", "rerankProviderId"}};
-            final String[][] otherSel = new String[otherKinds.length][1];
-            for (int oi = 0; oi < otherKinds.length; oi++) {
-                final int oidx = oi;
-                otherSel[oi][0] = Core.js(config, otherKinds[oi][2], "");
-                JSONObject cur = otherSel[oi][0].length() > 0
-                        ? findIn(jsonStore("providersJson"), otherSel[oi][0]) : null;
-                final Button ob = btn(otherKinds[oi][1] + "："
-                        + (cur == null ? "未选择（点选）"
-                                : Core.js(cur, "name", "提供商") + "（点选切换）"),
-                        false);
-                ob.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) {
-                        final List<JSONObject> provs = providersOfKind(otherKinds[oidx][0]);
-                        if (provs.isEmpty()) {
-                            toast("还没有配" + otherKinds[oidx][1]
-                                    + "，先去「模型提供商」页对应标签新增");
-                            providerTab = kindTabIndex(otherKinds[oidx][0]);
-                            go(8, "providers");
-                            return;
-                        }
-                        String[] names = new String[provs.size() + 1];
-                        names[0] = "不使用";
-                        for (int i = 0; i < provs.size(); i++)
-                            names[i + 1] = Core.js(provs.get(i), "name", "提供商")
-                                    + "\n" + Core.js(provs.get(i), "base", "");
-                        dlg().setTitle("选择" + otherKinds[oidx][1]).setItems(names,
-                                new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface d, int w) {
-                                        if (w == 0) {
-                                            otherSel[oidx][0] = "";
-                                            ob.setText(otherKinds[oidx][1]
-                                                    + "：未选择（点选）");
-                                        } else {
-                                            JSONObject pr = provs.get(w - 1);
-                                            otherSel[oidx][0] = Core.js(pr, "id", "");
-                                            ob.setText(otherKinds[oidx][1] + "："
-                                                    + Core.js(pr, "name", "提供商")
-                                                    + "（点选切换，保存后生效）");
-                                        }
-                                    }
-                                }).show();
-                    }
-                });
-                gModel.addView(ob);
-            }
-
             LinearLayout gPlugin = groupSection(body, "插件", "这个配置文件里每个插件开还是关", configTab == 3);
             final java.util.Set<String> offSet = new java.util.HashSet<String>();
             for (String x : Core.js(config, "pluginsOff", "").split(",")) {
@@ -3776,6 +3992,74 @@ public class MainActivity extends Activity {
             gStrategy.addView(spam);
 
             gStrategy.addView(planRow("好感度 / 心情 / 作息", "关系数值与主动问候"));
+            final Runnable configAutosave = new Runnable() {
+                public void run() {
+                    try {
+                        String n = nameIn.getText().toString().trim();
+                        if (n.length() > 0) config.put("name", n);
+                        config.put("personaId", personaId[0]);
+                        config.put("aiEnabled", aiOn.isChecked());
+                        config.put("kbId", kbId[0]);
+                        for (int oi = 0; oi < otherKinds.length; oi++)
+                            config.put(otherKinds[oi][2], otherSel[oi][0]);
+                        config.put("ownerCall", ownerCallIn.getText().toString().trim());
+                        config.put("wakeWords", wakeIn.getText().toString().trim());
+                        config.put("replyLen", lenVal[0]);
+                        config.put("replyStyle", styleIn.getText().toString().trim());
+                        config.put("aiTemp", tempIn.getText().toString().trim());
+                        config.put("aiTopP", topPIn.getText().toString().trim());
+                        config.put("aiFreqPenalty", freqIn.getText().toString().trim());
+                        config.put("aiPresencePenalty", presIn.getText().toString().trim());
+                        config.put("aiMaxTokens", maxTIn.getText().toString().trim());
+                        config.put("aiRounds", roundsIn.getText().toString().trim());
+                        config.put("aiTimeout", timeoutIn.getText().toString().trim());
+                        StringBuilder off = new StringBuilder();
+                        for (String x : offSet) {
+                            if (off.length() > 0) off.append(",");
+                            off.append(x);
+                        }
+                        config.put("pluginsOff", off.toString());
+                        config.put("groupOnlyAt", groupOnlyAt.isChecked());
+                        config.put("dedupeOn", dedupe.isChecked());
+                        config.put("adminOnlyAi", adminOnly.isChecked());
+                        config.put("memoryOn", memory.isChecked());
+                        config.put("memoryAuto", memoryAuto.isChecked());
+                        config.put("rateUserPerMin",
+                                parseIntOr(rateU.getText().toString(), 0));
+                        config.put("rateGroupPerMin",
+                                parseIntOr(rateG.getText().toString(), 0));
+                        config.put("antispamLimit",
+                                parseIntOr(spam.getText().toString(), 8));
+                    } catch (Exception ignored) {}
+                    core.saveConfigs();
+                }
+            };
+            watchAutosave(nameIn, configAutosave);
+            watchAutosave(ownerCallIn, configAutosave);
+            watchAutosave(wakeIn, configAutosave);
+            watchAutosave(styleIn, configAutosave);
+            watchAutosave(tempIn, configAutosave);
+            watchAutosave(topPIn, configAutosave);
+            watchAutosave(freqIn, configAutosave);
+            watchAutosave(presIn, configAutosave);
+            watchAutosave(maxTIn, configAutosave);
+            watchAutosave(roundsIn, configAutosave);
+            watchAutosave(timeoutIn, configAutosave);
+            watchAutosave(rateU, configAutosave);
+            watchAutosave(rateG, configAutosave);
+            watchAutosave(spam, configAutosave);
+            CompoundButton.OnCheckedChangeListener cfgSwitch =
+                    new CompoundButton.OnCheckedChangeListener() {
+                        public void onCheckedChanged(CompoundButton b, boolean c) {
+                            autosaveLater(configAutosave);
+                        }
+                    };
+            aiOn.setOnCheckedChangeListener(cfgSwitch);
+            groupOnlyAt.setOnCheckedChangeListener(cfgSwitch);
+            dedupe.setOnCheckedChangeListener(cfgSwitch);
+            adminOnly.setOnCheckedChangeListener(cfgSwitch);
+            memory.setOnCheckedChangeListener(cfgSwitch);
+            memoryAuto.setOnCheckedChangeListener(cfgSwitch);
             LinearLayout actions = row();
             actions.setPadding(0, dp(10), 0, 0);
             Button save = btn("保存配置文件", true);
@@ -3788,19 +4072,12 @@ public class MainActivity extends Activity {
                         config.put("personaId", personaId[0]);
                         config.put("aiEnabled", aiOn.isChecked());
                         config.put("kbId", kbId[0]);
-                        config.put("providerId", providerId[0]);
                         for (int oi = 0; oi < otherKinds.length; oi++)
                             config.put(otherKinds[oi][2], otherSel[oi][0]);
                         config.put("ownerCall", ownerCallIn.getText().toString().trim());
                         config.put("wakeWords", wakeIn.getText().toString().trim());
                         config.put("replyLen", lenVal[0]);
                         config.put("replyStyle", styleIn.getText().toString().trim());
-                        config.put("aiBase", baseIn.getText().toString().trim());
-                        config.put("aiKey", keyIn.getText().toString().trim());
-                        config.put("aiModel", modelIn.getText().toString().trim());
-                        config.put("aiModel2", model2In.getText().toString().trim());
-                        config.put("aiBase2", base2In.getText().toString().trim());
-                        config.put("aiKey2", key2In.getText().toString().trim());
                         config.put("aiTemp", tempIn.getText().toString().trim());
                         config.put("aiTopP", topPIn.getText().toString().trim());
                         config.put("aiFreqPenalty", freqIn.getText().toString().trim());
@@ -4246,6 +4523,57 @@ public class MainActivity extends Activity {
         card.addView(save);
         card.addView(planRow("GitHub 安装 Skill", "从仓库安装做事流程，安装前看来源"));
         pageBox.addView(card);
+        LinearLayout mine = card();
+        mine.addView(tv("我的 Skills（测试版）：自己写做事说明，启用后写进 AI 提示词。"
+                + "发 /技能 可查看。", 12, MUTED, false));
+        final java.util.List<JSONObject> skills = jsonStore("skillsJson");
+        for (int i = 0; i < skills.size(); i++) {
+            final JSONObject sk = skills.get(i);
+            LinearLayout r = featureRow(Core.js(sk, "name", "Skill"),
+                    Core.cut(Core.js(sk, "content", ""), 60));
+            Switch sww = sw(Core.jb(sk, "enabled", true));
+            sww.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton b, boolean checked) {
+                    try { sk.put("enabled", checked); } catch (Exception ignored) {}
+                    saveJsonStore("skillsJson", skills);
+                }
+            });
+            r.addView(sww);
+            Button del = btn("删", false);
+            del.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    skills.remove(sk);
+                    saveJsonStore("skillsJson", skills);
+                    showTab(4);
+                }
+            });
+            r.addView(del);
+            mine.addView(r);
+        }
+        final EditText skName = input("Skill 名字，例如 写周报", "", false);
+        mine.addView(skName);
+        final EditText skContent = input("做事说明，例如：先列本周完成，再列下周计划", "", false);
+        skContent.setMinLines(2);
+        mine.addView(skContent);
+        Button addSk = btn("添加 Skill", true);
+        addSk.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                String n = skName.getText().toString().trim();
+                String c = skContent.getText().toString().trim();
+                if (n.length() == 0 || c.length() == 0) { toast("名字和说明都要填"); return; }
+                try {
+                    JSONObject sk = new JSONObject();
+                    sk.put("id", "skill" + System.currentTimeMillis());
+                    sk.put("name", n); sk.put("content", c); sk.put("enabled", true);
+                    skills.add(sk);
+                    saveJsonStore("skillsJson", skills);
+                } catch (Exception ignored) {}
+                toast("已添加，下一次 AI 回复生效");
+                showTab(4);
+            }
+        });
+        mine.addView(addSk);
+        pageBox.addView(mine);
     }
 
     void extMcp() {
@@ -4254,8 +4582,10 @@ public class MainActivity extends Activity {
                 "连接外部工具服务，让 AI 调用搜索、文件、数据库等工具");
         r.addView(tag("计划", 4));
         card.addView(r);
-        card.addView(tv("现在只能保存配置草稿并测试地址能不能连通，"
-                + "AI 工具调用还没接入，不会假装已连接。", 12, MUTED, false));
+        card.addView(tv("已接通基础版（Streamable HTTP）：保存后发 /mcp 看工具，"
+                + "/mcp call 工具名 {参数} 手动调用；打开下面开关后，AI 聊天会"
+                + "自动带工具、需要时自己调用。只支持 HTTP 的 MCP 服务，"
+                + "本地 stdio 服务接不了。", 12, MUTED, false));
         card.addView(label("服务器名称"));
         final EditText name = input("例如 本地文件工具", core.cfg("mcpName", ""), false);
         card.addView(name);
@@ -4268,14 +4598,14 @@ public class MainActivity extends Activity {
         card.addView(token);
         final TextView result = tv("", 12, MUTED, false);
         LinearLayout actions = row();
-        Button save = btn("保存配置草稿", true);
+        Button save = btn("保存 MCP 配置", true);
         save.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 core.setCfg("mcpName", name.getText().toString().trim());
                 core.setCfg("mcpUrl", url.getText().toString().trim());
                 String t = token.getText().toString().trim();
                 if (t.length() > 0) core.setCfg("mcpToken", t);
-                toast("配置草稿已保存（工具调用未接入）");
+                toast("已保存，发 /mcp 看工具列表");
             }
         });
         Button test = btn("测试地址连通", false);
@@ -4293,8 +4623,7 @@ public class MainActivity extends Activity {
                             c.setConnectTimeout(6000);
                             c.setReadTimeout(6000);
                             int code = c.getResponseCode();
-                            msg = "地址可达，HTTP " + code + "。注意：这只说明地址通，"
-                                    + "MCP 工具调用还没接入。";
+                            msg = "地址可达，HTTP " + code + "。保存后发 /mcp 验证工具列表。";
                         } catch (Exception e) {
                             msg = "连不上：" + e.getMessage();
                         }
@@ -4311,8 +4640,11 @@ public class MainActivity extends Activity {
         actions.addView(test, new LinearLayout.LayoutParams(0, -2, 1));
         card.addView(actions);
         card.addView(result);
-        card.addView(tv("MCP 工具可能读写文件或访问网络，接入后默认需要你确认权限，"
-                + "危险操作要二次确认。", 12, pal.warn, false));
+        card.addView(toggleRow("AI 聊天自动用 MCP 工具",
+                "开后对话模型会看到工具列表，需要时自动调用（模型要支持 tool calling）",
+                "mcpAiTools", false));
+        card.addView(tv("MCP 工具可能读写文件或访问网络，只连你信任的服务。"
+                + "AI 自动调用没有逐次确认，危险工具慎开。", 12, pal.warn, false));
         pageBox.addView(card);
     }
 
@@ -5149,7 +5481,7 @@ void pageProfiles() {
         card.addView(kvRow("人设", core.personas.size() + " 个"));
         card.addView(kvRow("配置文件", core.configs.size() + " 个"));
         card.addView(tv("配置文件是最全面的设置集合：人设、称呼、唤醒词、回复长度/风格、"
-                + "模型供应商全参数、插件开关、回复策略都在里面。点「编辑」进去改。", 12, MUTED, false));
+                + "模型选择、插件开关、回复策略都在里面，API 在模型提供商页设置。点「编辑」进去改。", 12, MUTED, false));
         List<JSONObject> cfgList;
         synchronized (core.configs) { cfgList = new ArrayList<JSONObject>(core.configs); }
         for (final JSONObject config : cfgList) {
@@ -5164,7 +5496,7 @@ void pageProfiles() {
             LinearLayout item = featureRow(Core.js(config, "name", "配置文件")
                     + (isActive ? "（试聊使用中）" : ""),
                     "人设「" + (pe == null ? "无" : Core.js(pe, "name", "")) + "」· 模型 "
-                            + Core.js(config, "aiModel", "未设置")
+                            + core.chatModelName(config, false)
                             + " · 被 " + usedBy + " 个机器人绑定");
             Button edit = btn("编辑", true);
             edit.setOnClickListener(new View.OnClickListener() {
@@ -5549,38 +5881,15 @@ void pageProfiles() {
         final String kindName = PROVIDER_KINDS[providerTab][1];
         if (!"chat".equals(kind)) {
             LinearLayout note = card();
-            note.addView(tv(kindName + "功能计划中，还没接通机器人回复，"
-                    + "不会假装能用。配置入口先放在这里，可以先把接口地址、"
-                    + "密钥和模型填好保存，功能上线后在配置文件里选它即可。",
+            note.addView(tv(kindName + "已接通（0.2.1 测试版）：填接口地址、密钥和模型保存，"
+                    + "再去配置文件里选它。需要 OpenAI 兼容接口"
+                    + "（识图 /chat/completions、生图 /images/generations、"
+                    + "语音转文字 /audio/transcriptions、文字转语音 /audio/speech、"
+                    + "重排 /rerank），非兼容的官方原生接口会报错。",
                     12, MUTED, false));
             pageBox.addView(note);
         }
         List<JSONObject> provs = providersOfKind(kind);
-        if ("chat".equals(kind) && provs.isEmpty()) {
-            // 首次从现有配置文件种子生成，不用重填
-            synchronized (core.configs) {
-                for (JSONObject cfg : core.configs) {
-                    String base = Core.js(cfg, "aiBase", "").trim();
-                    if (base.length() == 0) continue;
-                    try {
-                        JSONObject pr = new JSONObject();
-                        pr.put("id", "prov" + System.currentTimeMillis());
-                        pr.put("kind", "chat");
-                        pr.put("name", "默认提供商");
-                        pr.put("base", base);
-                        pr.put("key", Core.js(cfg, "aiKey", ""));
-                        pr.put("model", Core.js(cfg, "aiModel", ""));
-                        provs.add(pr);
-                    } catch (Exception ignored) {}
-                    break;
-                }
-            }
-            if (!provs.isEmpty()) {
-                List<JSONObject> all = jsonStore("providersJson");
-                all.addAll(provs);
-                saveJsonStore("providersJson", all);
-            }
-        }
         Button add = btn("+  新增" + kindName + "提供商（官方预置）", true);
         add.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -5618,10 +5927,18 @@ void pageProfiles() {
             public void onClick(View v) {
                 final List<JSONObject> list = providersOfKind(kind);
                 String[] names = new String[list.size()];
-                for (int i = 0; i < list.size(); i++)
-                    names[i] = Core.js(list.get(i), "name", "提供商") + "\n"
-                            + Core.js(list.get(i), "base", "");
-                dlg().setTitle("选择" + kindName + "提供商").setItems(names,
+                int checkedProv = -1;
+                for (int i = 0; i < list.size(); i++) {
+                    JSONObject pr = list.get(i);
+                    if (selectedProviderId.equals(Core.js(pr, "id", ""))) checkedProv = i;
+                    String model = Core.js(pr, "model", "").trim();
+                    String base = Core.js(pr, "base", "").trim();
+                    names[i] = Core.js(pr, "name", "提供商") + "\n"
+                            + (model.length() > 0 ? model : "还没填模型名")
+                            + (base.length() > 0 ? " · " + base : "");
+                }
+                dlg().setTitle("选择" + kindName + "提供商")
+                        .setSingleChoiceItems(names, checkedProv,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 selectedProviderId = Core.js(list.get(w), "id", "");
@@ -5682,6 +5999,28 @@ void pageProfiles() {
         });
         card.addView(fetch);
         card.addView(modelListBox);
+        final String providerIdForSave = selectedProviderId;
+        final Runnable providerAutosave = new Runnable() {
+            public void run() {
+                List<JSONObject> list = jsonStore("providersJson");
+                JSONObject target = null;
+                for (JSONObject o : list)
+                    if (providerIdForSave.equals(Core.js(o, "id", ""))) target = o;
+                if (target == null) return;
+                try {
+                    target.put("kind", kind);
+                    target.put("name", nameIn.getText().toString().trim());
+                    target.put("base", baseIn.getText().toString().trim());
+                    target.put("key", keyIn.getText().toString().trim());
+                    target.put("model", modelIn.getText().toString().trim());
+                } catch (Exception ignored) {}
+                saveJsonStore("providersJson", list);
+            }
+        };
+        watchAutosave(nameIn, providerAutosave);
+        watchAutosave(baseIn, providerAutosave);
+        watchAutosave(keyIn, providerAutosave);
+        watchAutosave(modelIn, providerAutosave);
         Button save = btn("保存提供商", true);
         save.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -5703,8 +6042,8 @@ void pageProfiles() {
         del.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("删除提供商")
-                        .setMessage("删掉后，用它的配置文件里已填的地址/密钥/模型还在，"
-                                + "只是不能再从列表选它。确定删除？")
+                        .setMessage("删掉后，选了它的配置文件会变成未选择对应模型，"
+                                + "需要重新选一个。确定删除？")
                         .setNegativeButton("取消", null)
                         .setPositiveButton("删除", new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
@@ -5765,6 +6104,23 @@ void pageProfiles() {
             contentIn.setSingleLine(false);
             contentIn.setMinLines(4);
             card.addView(contentIn);
+            final Runnable kbAutosave = new Runnable() {
+                public void run() {
+                    List<JSONObject> all = jsonStore("kbJson");
+                    JSONObject target = null;
+                    for (JSONObject o : all)
+                        if (Core.js(kb, "id", "").equals(Core.js(o, "id", "")))
+                            target = o;
+                    if (target == null) return;
+                    try {
+                        target.put("name", nameIn.getText().toString().trim());
+                        target.put("content", contentIn.getText().toString());
+                    } catch (Exception ignored) {}
+                    saveJsonStore("kbJson", all);
+                }
+            };
+            watchAutosave(nameIn, kbAutosave);
+            watchAutosave(contentIn, kbAutosave);
             Button save = btn("保存", true);
             save.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -5830,10 +6186,15 @@ void pageProfiles() {
         c.addView(kvRow("启动方式", "手动启动（首页点启动，进入应用不自动启动）"));
         c.addView(label("日志级别"));
         final String[] levels = {"全部", "重要", "仅错误"};
+        final String[] levelItems = {"全部\n所有日志都记，排查问题最全",
+                "重要\n只记重要信息和错误", "仅错误\n只记失败和异常"};
         final Button levelBtn = btn(core.cfg("logLevel", "全部") + "（点选）", false);
         levelBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dlg().setTitle("日志级别").setItems(levels,
+                int checkedLevel = 0;
+                for (int i = 0; i < levels.length; i++)
+                    if (levels[i].equals(core.cfg("logLevel", "全部"))) checkedLevel = i;
+                dlg().setTitle("日志级别").setSingleChoiceItems(levelItems, checkedLevel,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 core.setCfg("logLevel", levels[w]);
@@ -5889,11 +6250,16 @@ void pageProfiles() {
         c.addView(proxy);
         c.addView(label("GitHub 镜像源（插件市场下载用）"));
         final String[] mirrorNames = {"不使用", "自定义"};
+        final String[] mirrorItems = {"不使用\n直接连 GitHub 下载",
+                "自定义\n用自己填的镜像前缀下载"};
         final Button mirrorBtn = btn(
                 core.cfg("githubMirrorMode", "不使用") + "（点选）", false);
         mirrorBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dlg().setTitle("GitHub 镜像源").setItems(mirrorNames,
+                int checkedMirror = "自定义".equals(
+                        core.cfg("githubMirrorMode", "不使用")) ? 1 : 0;
+                dlg().setTitle("GitHub 镜像源")
+                        .setSingleChoiceItems(mirrorItems, checkedMirror,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 core.setCfg("githubMirrorMode", mirrorNames[w]);
@@ -6334,7 +6700,7 @@ void pageProfiles() {
         TextView aboutTitle = section("关于");
         anchor("about", aboutTitle);
         LinearLayout about = card();
-        about.addView(kvRow("Sky Bot", "0.1.7"));
+        about.addView(kvRow("Sky Bot", "0.2.1 测试版"));
         LinearLayout updRow = featureRow("检查更新", "更新页看版本列表，手动下载安装包");
         Button updBtn = btn("检查更新", false);
         updBtn.setOnClickListener(new View.OnClickListener() {
@@ -6384,12 +6750,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.1.7：官方文档与开源文案更新");
+        LinearLayout changeRow = featureRow("更新日志", "0.2.1 测试版：修退出丢数据、配置文件去 API、选择弹窗改大");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
