@@ -135,10 +135,440 @@ public class MainActivity extends Activity {
     int dataTab = 0;          // 0统计 1对话 2日志 3追踪
     int configTab = 0;        // 0 AI 1平台与消息 2访问控制 3插件
     FrameLayout pluginPanelOverlay; // 插件 pages 面板全屏层（WebView），null=没打开
+    // ---- 动画状态 ----
+    LinearLayout drawerBox;          // 抽屉内容（菜单项错峰入场）
+    View optionsMenuView;            // 选项菜单内容（关闭反向动画）
+    int dialogOpenCount = 0;         // 有弹窗时提示走系统 Toast（不被弹窗挡住）
+    LinearLayout toastBanner;        // 自制提示条（滑入/滑出）
+    TextView toastBannerText;
+    Runnable toastHideRunnable;
+    boolean animateStatsNext = false; // 切页时统计数字 count-up（同页刷新不重播）
+    boolean themeAnimating = false;   // 主题切换时顶栏图标旋转过渡
+    int lastIntroPage = -1;           // 介绍页方向感知滑动
+    final Map<String, Integer> segmentPrev = new HashMap<String, Integer>();
+    android.animation.ValueAnimator downloadProgressAnim;
     WebView pluginPanelWeb;
     String taskQuery = "";
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+
+    // ================= 动画工具（只用 alpha/translation/scale/rotation） =================
+    // 时长 120-350ms；入场 Decelerate、回弹 Overshoot 适度；不阻塞点击。
+    final android.view.animation.DecelerateInterpolator DECEL =
+            new android.view.animation.DecelerateInterpolator(1.6f);
+    final android.view.animation.OvershootInterpolator OVERSHOOT =
+            new android.view.animation.OvershootInterpolator(1.6f);
+
+    /** 统一按压反馈：按下轻缩+变淡，松开弹性回弹。返回 false 不吃点击/滚动。 */
+    void pressFeedback(final View v, final float pressedScale) {
+        if (v == null) return;
+        v.setOnTouchListener(new View.OnTouchListener() {
+            float baseAlpha = 1f;
+            public boolean onTouch(View view, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    baseAlpha = view.getAlpha();
+                    view.animate().cancel();
+                    view.animate().scaleX(pressedScale).scaleY(pressedScale)
+                            .alpha(baseAlpha * 0.82f)
+                            .setDuration(90).setInterpolator(DECEL).start();
+                } else if (a == MotionEvent.ACTION_UP
+                        || a == MotionEvent.ACTION_CANCEL) {
+                    view.animate().cancel();
+                    view.animate().scaleX(1f).scaleY(1f).alpha(baseAlpha)
+                            .setDuration(180).setInterpolator(OVERSHOOT).start();
+                }
+                return false;
+            }
+        });
+    }
+    void pressFeedback(View v) { pressFeedback(v, 0.97f); }
+
+    /** 给页面里所有可点行/卡片补按压反馈（按钮/开关/输入框自带，跳过）。 */
+    void addPressFeedbackRecursive(View v, int depth, int[] budget) {
+        if (v == null || depth > 6 || budget[0] <= 0) return;
+        budget[0]--;
+        if (v.hasOnClickListeners()
+                && !(v instanceof Button)
+                && !(v instanceof CompoundButton)
+                && !(v instanceof EditText)
+                && !(v instanceof ScrollView)) {
+            pressFeedback(v, 0.985f);
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++)
+                addPressFeedbackRecursive(g.getChildAt(i), depth + 1, budget);
+        }
+    }
+    void addPressFeedbackRecursive(View v) {
+        addPressFeedbackRecursive(v, 0, new int[]{260});
+    }
+
+    /** 单个控件上浮淡入（保留原透明度，如禁用按钮 0.45）。 */
+    void animateIn(View v, long delayMs, int dyDp, float fromScale, long durMs) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return;
+        final float targetAlpha = v.getAlpha() > 0f ? v.getAlpha() : 1f;
+        v.animate().cancel();
+        v.setAlpha(0f);
+        v.setTranslationY(dp(dyDp));
+        if (fromScale != 1f) { v.setScaleX(fromScale); v.setScaleY(fromScale); }
+        v.animate().alpha(targetAlpha).translationY(0)
+                .scaleX(1f).scaleY(1f)
+                .setStartDelay(delayMs).setDuration(durMs)
+                .setInterpolator(DECEL).start();
+    }
+    /** 子项逐个错峰上浮入场（限数量，超出的直接显示，不拖慢整页）。 */
+    void staggerChildren(android.view.ViewGroup parent, int max, long baseDelay,
+                         long stepMs, int dyDp, long durMs) {
+        if (parent == null) return;
+        int shown = 0;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (shown < max)
+                animateIn(child, baseDelay + shown * stepMs, dyDp, 1f, durMs);
+            shown++;
+        }
+    }
+    /** 子项从左侧错峰滑入（抽屉菜单）。 */
+    void staggerChildrenX(android.view.ViewGroup parent, int max) {
+        if (parent == null) return;
+        int shown = 0;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (shown < max) {
+                final float targetAlpha = child.getAlpha() > 0f
+                        ? child.getAlpha() : 1f;
+                child.animate().cancel();
+                child.setAlpha(0f);
+                child.setTranslationX(-dp(20));
+                child.animate().alpha(targetAlpha).translationX(0)
+                        .setStartDelay(30L + shown * 22L).setDuration(240)
+                        .setInterpolator(DECEL).start();
+            }
+            shown++;
+        }
+    }
+    /** 选中态小弹跳。 */
+    void popView(View v) {
+        if (v == null || !v.isAttachedToWindow()) return;
+        final float targetAlpha = v.getAlpha() > 0f ? v.getAlpha() : 1f;
+        v.animate().cancel();
+        v.setScaleX(0.94f); v.setScaleY(0.94f);
+        v.setAlpha(targetAlpha * 0.75f);
+        v.animate().scaleX(1f).scaleY(1f).alpha(targetAlpha)
+                .setDuration(220).setInterpolator(OVERSHOOT).start();
+    }
+    /** 文字变化时轻弹一下（状态/数字刷新）。 */
+    /** 主按钮呼吸脉冲（停止状态的「启动」），离屏/禁用自动停。 */
+    void pulsePrimary(final View v) {
+        v.post(new Runnable() { public void run() {
+            if (v.getWindowToken() == null || !v.isEnabled()
+                    || !v.isShown()) return;
+            v.animate().scaleX(1.035f).scaleY(1.035f)
+                    .setDuration(340).setInterpolator(DECEL)
+                    .withEndAction(new Runnable() { public void run() {
+                        v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(340).setInterpolator(DECEL)
+                                .withEndAction(new Runnable() {
+                                    public void run() { pulsePrimary(v); }
+                                }).start();
+                    } }).start();
+        } });
+    }
+    void pulseText(TextView tv, String text) {
+        if (tv == null) return;
+        if (text != null && text.equals(tv.getText().toString())) return;
+        tv.setText(text);
+        if (!tv.isAttachedToWindow()) return;
+        tv.animate().cancel();
+        tv.setScaleX(1.12f); tv.setScaleY(1.12f); tv.setAlpha(0.55f);
+        tv.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(220).setInterpolator(OVERSHOOT).start();
+    }
+    /** 文字替换淡入上浮（加载完成/状态切换）。 */
+    void setTextFade(TextView tv, String text) {
+        if (tv == null) return;
+        tv.setText(text);
+        if (!tv.isAttachedToWindow()) return;
+        tv.animate().cancel();
+        tv.setAlpha(0.25f); tv.setTranslationY(dp(6));
+        tv.animate().alpha(1f).translationY(0)
+                .setDuration(240).setInterpolator(DECEL).start();
+    }
+    /** 启用/禁用状态透明度过渡（立即改 enabled，动画只动外观）。 */
+    void setEnabledAnimated(View v, boolean enabled) {
+        if (v == null) return;
+        v.setEnabled(enabled);
+        float target = enabled ? 1f : 0.45f;
+        if (!v.isAttachedToWindow()) { v.setAlpha(target); return; }
+        v.animate().cancel();
+        v.animate().alpha(target).scaleX(enabled ? 1f : 0.99f)
+                .scaleY(enabled ? 1f : 0.99f)
+                .setDuration(180).setInterpolator(DECEL).start();
+    }
+    /** 展开/收起：展开上浮淡入+子项错峰；收起反向淡出后隐藏（快速连点不串）。 */
+    void toggleExpand(final LinearLayout body, boolean open) {
+        if (body == null) return;
+        Object tag = body.getTag();
+        final int gen = (tag instanceof Integer ? (Integer) tag : 0) + 1;
+        body.setTag(gen);
+        body.animate().cancel();
+        if (open) {
+            body.setVisibility(View.VISIBLE);
+            body.setAlpha(0f);
+            body.setTranslationY(-dp(8));
+            body.animate().alpha(1f).translationY(0)
+                    .setDuration(230).setInterpolator(DECEL).start();
+            staggerChildren(body, 8, 40, 24, 8, 220);
+        } else {
+            body.animate().alpha(0f).translationY(-dp(6))
+                    .setDuration(160).setInterpolator(DECEL)
+                    .withEndAction(new Runnable() {
+                        public void run() {
+                            Object t = body.getTag();
+                            if (t instanceof Integer && (Integer) t == gen) {
+                                body.setVisibility(View.GONE);
+                                body.setAlpha(1f);
+                                body.setTranslationY(0);
+                            }
+                        }
+                    }).start();
+        }
+    }
+    /** 加载占位：呼吸圆点 + 文字，离开页面自动停。 */
+    LinearLayout loadingPlaceholder(String text) {
+        LinearLayout r = row();
+        r.setPadding(dp(4), dp(14), dp(4), dp(14));
+        final View dot = new View(this);
+        dot.setBackground(round(ACCENT, 999));
+        LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dpLp.setMargins(0, 0, dp(10), 0);
+        r.addView(dot, dpLp);
+        TextView t = tv(text, 13, MUTED, false);
+        r.addView(t);
+        final Runnable[] pulse = new Runnable[1];
+        pulse[0] = new Runnable() {
+            public void run() {
+                if (!dot.isAttachedToWindow()
+                        || dot.getVisibility() != View.VISIBLE) return;
+                dot.animate().alpha(0.25f).scaleX(0.7f).scaleY(0.7f)
+                        .setDuration(320).setInterpolator(DECEL)
+                        .withEndAction(new Runnable() {
+                            public void run() {
+                                if (!dot.isAttachedToWindow()) return;
+                                dot.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                                        .setDuration(320).setInterpolator(DECEL)
+                                        .withEndAction(pulse[0]).start();
+                            }
+                        }).start();
+            }
+        };
+        r.post(pulse[0]);
+        animateIn(r, 0, 8, 1f, 220);
+        return r;
+    }
+    /** 统计数字 count-up（320ms 减速）。 */
+    void countUp(final TextView tv, final long value, final boolean comma) {
+        if (tv == null || value <= 0) return;
+        android.animation.ValueAnimator anim =
+                android.animation.ValueAnimator.ofFloat(0f, (float) value);
+        anim.setDuration(320);
+        anim.setInterpolator(DECEL);
+        anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                long cur = Math.round((Float) a.getAnimatedValue());
+                tv.setText(comma ? String.format(Locale.CHINA, "%,d", cur)
+                        : String.valueOf(cur));
+            }
+        });
+        anim.start();
+    }
+    /**
+     * 分段/标签选中滑动感：页面重建后选中按钮从上次位置方向滑入并弹跳；
+     * 首次出现只做轻弹，不乱滑。
+     */
+    void animateSegmentSelection(String key, int selected, Button... btns) {
+        if (btns == null || selected < 0 || selected >= btns.length) return;
+        Integer prev = segmentPrev.get(key);
+        segmentPrev.put(key, selected);
+        final Button b = btns[selected];
+        if (b == null) return;
+        final int dir = prev == null ? 0
+                : (selected > prev ? 1 : (selected < prev ? -1 : 0));
+        b.post(new Runnable() {
+            public void run() {
+                if (!b.isAttachedToWindow()) return;
+                b.animate().cancel();
+                if (dir != 0) b.setTranslationX(dp(14 * dir));
+                b.setScaleX(0.95f); b.setScaleY(0.95f);
+                b.animate().translationX(0).scaleX(1f).scaleY(1f)
+                        .setDuration(240).setInterpolator(OVERSHOOT).start();
+            }
+        });
+    }
+    /** 抽屉顺序排名（切页方向感知，按抽屉里看到的上下顺序）。 */
+    int drawerRank(int idx) {
+        int[] order = {0, 1, 8, 4, 3, 6, 2, 9, 10, 7, 5, 11};
+        for (int i = 0; i < order.length; i++)
+            if (order[i] == idx) return i;
+        return idx;
+    }
+    /** 弹窗退场：缩放下沉淡出后真正 dismiss，再跑后续动作。 */
+    void dismissDialogAnimated(final AlertDialog d, final Runnable after) {
+        if (d == null) { if (after != null) after.run(); return; }
+        try {
+            View decor = d.getWindow().getDecorView();
+            decor.animate().cancel();
+            decor.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f)
+                    .translationY(dp(14))
+                    .setDuration(150).setInterpolator(DECEL)
+                    .withEndAction(new Runnable() {
+                        public void run() {
+                            try { d.dismiss(); } catch (Exception ignored) {}
+                            if (after != null) after.run();
+                        }
+                    }).start();
+        } catch (Exception e) {
+            try { d.dismiss(); } catch (Exception ignored) {}
+            if (after != null) after.run();
+        }
+    }
+    /**
+     * 弹窗入场：缩放+上移弹性；按钮点击先播退场再执行原点击
+     * （原逻辑若不关弹窗，如校验失败，会自动恢复显示）；
+     * 返回键同样先退场再 cancel。覆盖所有走 dlg()/选择器的弹窗。
+     */
+    void animateDialogIn(final AlertDialog d, final boolean cancelable) {
+        dialogOpenCount++;
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                if (dialogOpenCount > 0) dialogOpenCount--;
+            }
+        });
+        try {
+            final View decor = d.getWindow().getDecorView();
+            decor.animate().cancel();
+            decor.setAlpha(0f);
+            decor.setScaleX(0.92f); decor.setScaleY(0.92f);
+            decor.setTranslationY(dp(22));
+            decor.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0)
+                    .setDuration(260).setInterpolator(OVERSHOOT).start();
+            int[] which = {AlertDialog.BUTTON_POSITIVE,
+                    AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL};
+            for (int i = 0; i < which.length; i++) {
+                final Button b = d.getButton(which[i]);
+                if (b == null) continue;
+                animateIn(b, 70 + i * 35L, 8, 0.96f, 220);
+                b.setOnTouchListener(new View.OnTouchListener() {
+                    public boolean onTouch(View v, MotionEvent e) {
+                        int a = e.getActionMasked();
+                        if (a == MotionEvent.ACTION_DOWN) {
+                            v.animate().cancel();
+                            v.animate().scaleX(0.96f).scaleY(0.96f).alpha(1f)
+                                    .setDuration(80).start();
+                        } else if (a == MotionEvent.ACTION_CANCEL) {
+                            v.animate().scaleX(1f).scaleY(1f)
+                                    .setDuration(140).start();
+                        } else if (a == MotionEvent.ACTION_UP) {
+                            boolean inside = e.getX() >= 0 && e.getY() >= 0
+                                    && e.getX() <= v.getWidth()
+                                    && e.getY() <= v.getHeight();
+                            v.setPressed(false);
+                            if (!inside) {
+                                v.animate().scaleX(1f).scaleY(1f)
+                                        .setDuration(140).start();
+                                return true;
+                            }
+                            // 先退场动画，再触发原按钮逻辑
+                            decor.animate().cancel();
+                            decor.animate().alpha(0f).scaleX(0.94f)
+                                    .scaleY(0.94f).translationY(dp(14))
+                                    .setDuration(150).setInterpolator(DECEL)
+                                    .withEndAction(new Runnable() {
+                                        public void run() {
+                                            b.performClick();
+                                            // 原逻辑没关弹窗（校验失败等）：恢复显示
+                                            handler.postDelayed(new Runnable() {
+                                                public void run() {
+                                                    if (d.isShowing()) {
+                                                        decor.animate().cancel();
+                                                        decor.animate().alpha(1f)
+                                                                .scaleX(1f).scaleY(1f)
+                                                                .translationY(0)
+                                                                .setDuration(200)
+                                                                .setInterpolator(OVERSHOOT)
+                                                                .start();
+                                                        b.animate().scaleX(1f)
+                                                                .scaleY(1f)
+                                                                .setDuration(140).start();
+                                                    }
+                                                }
+                                            }, 60);
+                                        }
+                                    }).start();
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+            }
+            if (cancelable) {
+                d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+                    public boolean onKey(DialogInterface dialog, int keyCode,
+                                         android.view.KeyEvent event) {
+                        if (keyCode == android.view.KeyEvent.KEYCODE_BACK
+                                && event.getAction()
+                                        == android.view.KeyEvent.ACTION_UP) {
+                            try {
+                                decor.animate().cancel();
+                                decor.animate().alpha(0f).scaleX(0.94f)
+                                        .scaleY(0.94f).translationY(dp(14))
+                                        .setDuration(150).setInterpolator(DECEL)
+                                        .withEndAction(new Runnable() {
+                                            public void run() {
+                                                try { d.cancel(); }
+                                                catch (Exception ignored) {}
+                                            }
+                                        }).start();
+                            } catch (Exception e) {
+                                try { d.cancel(); } catch (Exception ignored) {}
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+            }
+        } catch (Exception ignored) {}
+    }
+    /** 选项菜单退场后执行动作。 */
+    void dismissOptionsAnimated(final Runnable after) {
+        final PopupWindow popup = optionsPopup;
+        final View menu = optionsMenuView;
+        if (popup == null || !popup.isShowing()) {
+            if (after != null) after.run();
+            return;
+        }
+        if (menu == null) {
+            popup.dismiss();
+            if (after != null) after.run();
+            return;
+        }
+        menu.animate().cancel();
+        menu.animate().alpha(0f).translationY(-dp(8))
+                .scaleX(0.96f).scaleY(0.96f)
+                .setDuration(140).setInterpolator(DECEL)
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        try { popup.dismiss(); } catch (Exception ignored) {}
+                        if (after != null) after.run();
+                    }
+                }).start();
+    }
 
     void loadTheme() {
         pal = ThemePalette.load(this, core);
@@ -185,6 +615,7 @@ public class MainActivity extends Activity {
                 root.draw(new android.graphics.Canvas(snap));
             }
         } catch (Exception ignored) { snap = null; }
+        themeAnimating = true;
         buildRoot();
         showTab(keepTab);
         if (keepDrawer) openDrawer();
@@ -196,7 +627,9 @@ public class MainActivity extends Activity {
             overlay.setImageBitmap(snap);
             overlay.setScaleType(ImageView.ScaleType.FIT_XY);
             root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
-            overlay.animate().alpha(0f).setDuration(340)
+            overlay.animate().alpha(0f).translationY(dp(8))
+                    .scaleX(1.012f).scaleY(1.012f)
+                    .setDuration(320).setInterpolator(DECEL)
                     .withEndAction(new Runnable() {
                         public void run() { root.removeView(overlay); }
                     }).start();
@@ -255,10 +688,36 @@ public class MainActivity extends Activity {
             CharSequence[] pickerItems = null;
             int pickerChecked = -1;
             DialogInterface.OnClickListener pickerListener = null;
+            boolean dlgCancelable = true;
+            DialogInterface.OnDismissListener dlgDismissListener = null;
+            public AlertDialog.Builder setCancelable(boolean cancelable) {
+                dlgCancelable = cancelable;
+                return super.setCancelable(cancelable);
+            }
+            public AlertDialog.Builder setOnDismissListener(
+                    DialogInterface.OnDismissListener listener) {
+                dlgDismissListener = listener;
+                return super.setOnDismissListener(listener);
+            }
 
             public AlertDialog.Builder setTitle(CharSequence title) {
                 pickerTitle = title == null ? "" : title.toString();
-                return super.setTitle(title);
+                return super.setTitle(tr(title));
+            }
+            public AlertDialog.Builder setMessage(CharSequence message) {
+                return super.setMessage(tr(message));
+            }
+            public AlertDialog.Builder setPositiveButton(CharSequence text,
+                    DialogInterface.OnClickListener listener) {
+                return super.setPositiveButton(tr(text), listener);
+            }
+            public AlertDialog.Builder setNegativeButton(CharSequence text,
+                    DialogInterface.OnClickListener listener) {
+                return super.setNegativeButton(tr(text), listener);
+            }
+            public AlertDialog.Builder setNeutralButton(CharSequence text,
+                    DialogInterface.OnClickListener listener) {
+                return super.setNeutralButton(tr(text), listener);
             }
             public AlertDialog.Builder setItems(CharSequence[] items,
                     DialogInterface.OnClickListener listener) {
@@ -275,32 +734,34 @@ public class MainActivity extends Activity {
                 if (pickerItems != null) return showCompactPicker();
                 AlertDialog d = super.show();
                 styleDialogWindow(d);
-                animateDialogIn(d);
+                final DialogInterface.OnDismissListener userDismiss =
+                        dlgDismissListener;
+                animateDialogIn(d, dlgCancelable);
+                if (userDismiss != null) {
+                    // animateDialogIn 装了计数监听，这里链上用户自己的
+                    d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                        public void onDismiss(DialogInterface dialog) {
+                            if (dialogOpenCount > 0) dialogOpenCount--;
+                            userDismiss.onDismiss(dialog);
+                        }
+                    });
+                }
                 return d;
-            }
-            void animateDialogIn(AlertDialog d) {
-                try {
-                    View decor = d.getWindow().getDecorView();
-                    decor.setAlpha(0f);
-                    decor.setScaleX(0.96f); decor.setScaleY(0.96f);
-                    decor.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                            .setDuration(180).start();
-                } catch (Exception ignored) {}
             }
             String pickerIcon(String title, String name) {
                 String t = (title == null ? "" : title) + " " + (name == null ? "" : name);
                 if (t.contains("不使用") || t.contains("不选")) return "ic_close";
-                if (t.contains("模型") || t.contains("提供商")) return "ic_cpu";
-                if (t.contains("人设") || t.contains("人格")) return "ic_user";
-                if (t.contains("配置文件")) return "ic_folder";
-                if (t.contains("知识库")) return "ic_book";
+                if (t.contains("模型") || t.contains("提供商")) return "ic_box";
+                if (t.contains("人设") || t.contains("人格")) return "ic_heart";
+                if (t.contains("配置文件")) return "ic_sliders";
+                if (t.contains("知识库")) return "ic_book_search";
                 if (t.contains("日志")) return "ic_terminal";
                 if (t.contains("镜像")) return "ic_update";
                 if (t.contains("外观") || t.contains("浅色") || t.contains("深色")) return "ic_contrast";
                 if (t.contains("自定义")) return "ic_wrench";
                 if (t.contains("机器人") || t.contains("微信") || t.contains("QQ")
                         || t.contains("Discord") || t.contains("Telegram")
-                        || t.contains("Matrix")) return "ic_platform";
+                        || t.contains("Matrix")) return "ic_bot";
                 return "ic_list";
             }
             android.graphics.drawable.StateListDrawable pickerCardBg(boolean selected) {
@@ -337,7 +798,7 @@ public class MainActivity extends Activity {
                 EditText search = null;
                 if (searchable) {
                     search = new EditText(MainActivity.this);
-                    search.setHint("搜索名称或地址");
+                    search.setHint(tr("搜索名称或地址"));
                     search.setTextSize(15 * fontScale);
                     search.setTextColor(INK);
                     search.setHintTextColor(pal.hint);
@@ -366,6 +827,7 @@ public class MainActivity extends Activity {
                         Math.max(dp(84), Math.min(estH, maxListH))));
 
                 final AlertDialog[] holder = new AlertDialog[1];
+                final boolean[] firstRender = {true};
                 final Runnable[] render = new Runnable[1];
                 final EditText searchRef = search;
                 render[0] = new Runnable() {
@@ -438,23 +900,18 @@ public class MainActivity extends Activity {
                                 cardRow.addView(iconView("ic_chevron_right", 20, MUTED));
                             }
 
-                            cardRow.setOnTouchListener(new View.OnTouchListener() {
-                                public boolean onTouch(View v, MotionEvent e) {
-                                    if (e.getAction() == MotionEvent.ACTION_DOWN)
-                                        v.animate().scaleX(0.98f).scaleY(0.98f)
-                                                .setDuration(70).start();
-                                    else if (e.getAction() == MotionEvent.ACTION_UP
-                                            || e.getAction() == MotionEvent.ACTION_CANCEL)
-                                        v.animate().scaleX(1f).scaleY(1f)
-                                                .setDuration(90).start();
-                                    return false;
-                                }
-                            });
+                            pressFeedback(cardRow, 0.98f);
                             cardRow.setOnClickListener(new View.OnClickListener() {
                                 public void onClick(View v) {
-                                    if (holder[0] != null) holder[0].dismiss();
-                                    if (listener != null)
-                                        listener.onClick(holder[0], idx);
+                                    popView(v);
+                                    dismissDialogAnimated(holder[0],
+                                            new Runnable() {
+                                                public void run() {
+                                                    if (listener != null)
+                                                        listener.onClick(
+                                                                holder[0], idx);
+                                                }
+                                            });
                                 }
                             });
                             LinearLayout.LayoutParams lp =
@@ -467,6 +924,11 @@ public class MainActivity extends Activity {
                             empty.setGravity(Gravity.CENTER);
                             empty.setPadding(0, dp(24), 0, dp(24));
                             listBox.addView(empty);
+                        }
+                        // 首次打开卡片错峰入场；搜索过滤时不重播，避免闪烁
+                        if (firstRender[0]) {
+                            firstRender[0] = false;
+                            staggerChildren(listBox, 8, 60, 30, 12, 240);
                         }
                     }
                 };
@@ -495,7 +957,7 @@ public class MainActivity extends Activity {
                     w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                     w.setDimAmount(0.45f);
                 } catch (Exception ignored) {}
-                animateDialogIn(d);
+                animateDialogIn(d, true);
                 return d;
             }
         };
@@ -600,6 +1062,7 @@ public class MainActivity extends Activity {
         FrameLayout f = new FrameLayout(this);
         f.setBackground(cardBg());
         f.setContentDescription(desc);
+        pressFeedback(f, 0.92f);
         ImageView iv = iconView(icon, 22, INK);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dp(22), dp(22));
         p.gravity = Gravity.CENTER;
@@ -640,6 +1103,14 @@ public class MainActivity extends Activity {
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(12), 0, 0);
         l.addView(t);
+        final ImageView logoRef = logo;
+        final TextView textRef = t;
+        l.post(new Runnable() {
+            public void run() {
+                animateIn(logoRef, 40, 10, 0.85f, 280);
+                animateIn(textRef, 110, 8, 1f, 240);
+            }
+        });
         return l;
     }
     /** 浅色 / 深色 / 跟随系统三档选择（个性化与数据-系统设置共用）。 */
@@ -648,11 +1119,15 @@ public class MainActivity extends Activity {
         String[][] modes = {
                 {ThemePalette.MODE_LIGHT, t("浅色", "Light"), "ic_sun"},
                 {ThemePalette.MODE_DARK, t("深色", "Dark"), "ic_moon"},
-                {ThemePalette.MODE_SYSTEM, t("跟随系统", "System"), "ic_contrast"}};
+                {ThemePalette.MODE_SYSTEM, t("跟随系统", "System"), "ic_sync"}};
+        Button[] modeBtns = new Button[modes.length];
+        int selectedMode = 0;
         for (int i = 0; i < modes.length; i++) {
             final String m = modes[i][0];
             boolean on = m.equals(themeMode());
+            if (on) selectedMode = i;
             Button b = btnIcon(modes[i][1], modes[i][2], on);
+            modeBtns[i] = b;
             if (!on) b.setBackground(cardBg());
             b.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { setThemeMode(m); }
@@ -660,6 +1135,7 @@ public class MainActivity extends Activity {
             r.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
             if (i < modes.length - 1) r.addView(spacer(8));
         }
+        animateSegmentSelection("themeMode", selectedMode, modeBtns);
         return r;
     }
 
@@ -674,6 +1150,14 @@ public class MainActivity extends Activity {
         return g;
     }
     TextView tv(String s, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(tr(s)); t.setTextSize(size * fontScale); t.setTextColor(color);
+        t.setLineSpacing(0, 1.15f); t.setIncludeFontPadding(false);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+    /** 原样文本（日志/插件名简介等用户数据，不翻译）。 */
+    TextView tvRaw(String s, int size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(size * fontScale); t.setTextColor(color);
         t.setLineSpacing(0, 1.15f); t.setIncludeFontPadding(false);
@@ -713,7 +1197,7 @@ public class MainActivity extends Activity {
                 }
             }
         };
-        b.setText(s); b.setTextSize(14 * fontScale); b.setAllCaps(false);
+        b.setText(tr(s)); b.setTextSize(14 * fontScale); b.setAllCaps(false);
         b.setTextColor(primary ? Color.WHITE : ACCENT_DARK);
         b.setBackground(round(primary ? ACCENT : ACCENT_SOFT, 16));
         b.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -722,22 +1206,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
         bp.setMargins(0, dp(6), 0, dp(6));
         b.setLayoutParams(bp);
-        b.setOnTouchListener(new View.OnTouchListener() {
-            public boolean onTouch(View v, android.view.MotionEvent e) {
-                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN)
-                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start();
-                else if (e.getAction() == android.view.MotionEvent.ACTION_UP
-                        || e.getAction() == android.view.MotionEvent.ACTION_CANCEL)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
-                return false;
-            }
-        });
+        pressFeedback(b, primary ? 0.965f : 0.975f);
         return b;
     }
     /** 选项按钮选中态重绘：切换后立即调用，高亮与保存值一致（0.1.6）。 */
     void styleBtn(Button b, boolean primary) {
         b.setTextColor(primary ? Color.WHITE : ACCENT_DARK);
         b.setBackground(round(primary ? ACCENT : ACCENT_SOFT, 16));
+        if (primary) popView(b);
     }
     Button dangerBtn(String s) {
         Button b = btn(s, false);
@@ -747,7 +1223,7 @@ public class MainActivity extends Activity {
     }
     EditText input(String hint, String value, boolean password) {
         EditText e = new EditText(this);
-        e.setHint(hint); e.setText(value); e.setTextSize(14 * fontScale);
+        e.setHint(tr(hint)); e.setText(value); e.setTextSize(14 * fontScale);
         e.setTextColor(INK); e.setHintTextColor(pal.hint);
         GradientDrawable g = round(INPUT_BG, 16);
         g.setStroke(dp(1), LINE);
@@ -758,6 +1234,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.setMargins(0, dp(4), 0, dp(14));
         e.setLayoutParams(p);
+        e.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                GradientDrawable g2 = round(INPUT_BG, 16);
+                g2.setStroke(dp(hasFocus ? 2 : 1), hasFocus ? ACCENT : LINE);
+                v.setBackground(g2);
+                v.animate().cancel();
+                v.animate().translationY(hasFocus ? -dp(1) : 0)
+                        .scaleX(hasFocus ? 1.005f : 1f)
+                        .scaleY(hasFocus ? 1.005f : 1f)
+                        .setDuration(160).setInterpolator(DECEL).start();
+            }
+        });
         return e;
     }
     TextView label(String s) {
@@ -782,9 +1270,267 @@ public class MainActivity extends Activity {
                     new int[][]{{android.R.attr.state_checked}, {}},
                     new int[]{ACCENT, dark ? 0xFF2A4A68 : 0xFFCFE7FA}));
         }
+        pressFeedback(s, 0.92f);
         return s;
     }
-    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    void toast(final String raw) {
+        final String s = tr(raw);
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(new Runnable() { public void run() { toast(raw); } });
+            return;
+        }
+        // 进 App 后用自制提示条（底部滑入+淡出，不挡点击）；
+        // 弹窗打开/未进 App 时用系统 Toast，避免被弹窗盖住。
+        if (!appEntered || root == null || dialogOpenCount > 0) {
+            Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (toastHideRunnable != null)
+            handler.removeCallbacks(toastHideRunnable);
+        if (toastBanner == null || toastBanner.getParent() != root) {
+            toastBanner = new LinearLayout(this);
+            toastBanner.setOrientation(LinearLayout.HORIZONTAL);
+            toastBanner.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable bg = round(CARD, 16);
+            bg.setStroke(dp(1), LINE);
+            toastBanner.setBackground(bg);
+            toastBanner.setPadding(dp(14), dp(11), dp(14), dp(11));
+            toastBanner.setClickable(false);
+            toastBanner.setFocusable(false);
+            if (Build.VERSION.SDK_INT >= 21)
+                toastBanner.setElevation(dp(10));
+            View dot = new View(this);
+            dot.setBackground(round(ACCENT, 999));
+            LinearLayout.LayoutParams dotLp =
+                    new LinearLayout.LayoutParams(dp(8), dp(8));
+            dotLp.setMargins(0, 0, dp(10), 0);
+            toastBanner.addView(dot, dotLp);
+            toastBannerText = tv("", 13, INK, false);
+            toastBanner.addView(toastBannerText,
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            FrameLayout.LayoutParams lp =
+                    new FrameLayout.LayoutParams(-1, -2);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.setMargins(dp(20), 0, dp(20), dp(26));
+            root.addView(toastBanner, lp);
+            toastBanner.setAlpha(0f);
+            toastBanner.setTranslationY(dp(28));
+        }
+        toastBannerText.setText(s);
+        toastBanner.bringToFront();
+        toastBanner.animate().cancel();
+        toastBanner.animate().alpha(1f).translationY(0)
+                .setDuration(240).setInterpolator(OVERSHOOT).start();
+        final LinearLayout banner = toastBanner;
+        toastHideRunnable = new Runnable() {
+            public void run() {
+                banner.animate().alpha(0f).translationY(dp(20))
+                        .setDuration(220).setInterpolator(DECEL)
+                        .withEndAction(new Runnable() {
+                            public void run() {
+                                if (banner.getParent() == root)
+                                    root.removeView(banner);
+                                if (toastBanner == banner) {
+                                    toastBanner = null;
+                                    toastBannerText = null;
+                                }
+                            }
+                        }).start();
+            }
+        };
+        handler.postDelayed(toastHideRunnable, s != null && s.length() > 30
+                ? 3600 : 2400);
+    }
+
+    // ================= 插件图标（市场/已安装卡片） =================
+    // 异步加载 + 内存缓存 + 失败记录 + 同图去重；固定尺寸，加载中/失败显示首字母色块。
+    static final android.util.LruCache<String, Bitmap> PLUGIN_IMG_CACHE =
+            new android.util.LruCache<String, Bitmap>(96);
+    static final java.util.Set<String> PLUGIN_IMG_FAILED =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    static final Map<String, java.util.List<java.lang.ref.WeakReference<ImageView>>>
+            PLUGIN_IMG_WAITERS = new HashMap<String,
+                    java.util.List<java.lang.ref.WeakReference<ImageView>>>();
+    static final java.util.concurrent.ExecutorService PLUGIN_IMG_EXEC =
+            java.util.concurrent.Executors.newFixedThreadPool(4,
+                    new java.util.concurrent.ThreadFactory() {
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r, "plugin-icon");
+                            t.setDaemon(true);
+                            return t;
+                        }
+                    });
+    static final int[] PLUGIN_TILE_COLORS = {
+            0xFF2F9BF0, 0xFF7B6CF0, 0xFFFF8FB3, 0xFF2FBF9B,
+            0xFFFF9F43, 0xFF4FB2FA, 0xFF9B7BF0, 0xFF3EC6B8};
+
+    String pluginInitial(String name) {
+        String n = name == null ? "" : name.trim();
+        String[] prefixes = {"astrbot_plugin_", "astrbot-plugin-",
+                "skybot-plugin-", "skybot_plugin_"};
+        String low = n.toLowerCase(Locale.ROOT);
+        for (String pre : prefixes)
+            if (low.startsWith(pre)) { n = n.substring(pre.length()); break; }
+        n = n.replaceAll("^[\\s_\\-]+", "");
+        if (n.length() == 0) return "S";
+        int cp = n.codePointAt(0);
+        return new String(Character.toChars(cp)).toUpperCase(Locale.ROOT);
+    }
+    /** 固定尺寸插件图标：首字母色块占位，图片加载成功后淡入覆盖。 */
+    FrameLayout pluginIconView(String displayName, List<String> candidates,
+                               int sizeDp) {
+        FrameLayout box = new FrameLayout(this);
+        int color = PLUGIN_TILE_COLORS[Math.abs(
+                (displayName == null ? "S" : displayName).hashCode())
+                % PLUGIN_TILE_COLORS.length];
+        box.setBackground(round(color, 14));
+        TextView initial = tv(pluginInitial(displayName),
+                Math.max(14, sizeDp / 2 - 4), Color.WHITE, true);
+        initial.setGravity(Gravity.CENTER);
+        box.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+        final ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setAlpha(0f);
+        final int radius = dp(14);
+        iv.setClipToOutline(true);
+        iv.setOutlineProvider(new ViewOutlineProvider() {
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(),
+                        view.getHeight(), radius);
+            }
+        });
+        box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        box.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(sizeDp), dp(sizeDp)));
+        loadPluginIcon(iv, candidates);
+        return box;
+    }
+    void loadPluginIcon(final ImageView iv, List<String> candidates) {
+        if (iv == null || candidates == null || candidates.isEmpty()) return;
+        final java.util.List<String> urls = new ArrayList<String>();
+        for (String u : candidates)
+            if (u != null && u.trim().length() > 0 && !urls.contains(u.trim()))
+                urls.add(u.trim());
+        if (urls.isEmpty()) return;
+        final String key = urls.toString();
+        iv.setTag(key);
+        for (String u : urls) {
+            Bitmap cached = PLUGIN_IMG_CACHE.get(u);
+            if (cached != null) {
+                iv.setImageBitmap(cached);
+                iv.setAlpha(0f);
+                iv.animate().alpha(1f).setDuration(200)
+                        .setInterpolator(DECEL).start();
+                return;
+            }
+        }
+        synchronized (PLUGIN_IMG_WAITERS) {
+            java.util.List<java.lang.ref.WeakReference<ImageView>> waiters =
+                    PLUGIN_IMG_WAITERS.get(key);
+            if (waiters != null) {
+                waiters.add(new java.lang.ref.WeakReference<ImageView>(iv));
+                return;
+            }
+            waiters = new ArrayList<java.lang.ref.WeakReference<ImageView>>();
+            waiters.add(new java.lang.ref.WeakReference<ImageView>(iv));
+            PLUGIN_IMG_WAITERS.put(key, waiters);
+        }
+        PLUGIN_IMG_EXEC.execute(new Runnable() {
+            public void run() {
+                Bitmap bmp = null;
+                for (String u : urls) {
+                    if (PLUGIN_IMG_FAILED.contains(u)) continue;
+                    bmp = PLUGIN_IMG_CACHE.get(u);
+                    if (bmp == null) bmp = fetchPluginBitmap(u);
+                    if (bmp != null) {
+                        PLUGIN_IMG_CACHE.put(u, bmp);
+                        break;
+                    }
+                    PLUGIN_IMG_FAILED.add(u);
+                }
+                final Bitmap result = bmp;
+                handler.post(new Runnable() {
+                    public void run() {
+                        java.util.List<java.lang.ref.WeakReference<ImageView>>
+                                waiters;
+                        synchronized (PLUGIN_IMG_WAITERS) {
+                            waiters = PLUGIN_IMG_WAITERS.remove(key);
+                        }
+                        if (result == null || waiters == null) return;
+                        for (java.lang.ref.WeakReference<ImageView> ref
+                                : waiters) {
+                            ImageView target = ref.get();
+                            // 防复用错图：tag 对不上说明视图已换内容
+                            if (target == null || !key.equals(target.getTag()))
+                                continue;
+                            target.setImageBitmap(result);
+                            target.setAlpha(0f);
+                            target.setScaleX(0.92f);
+                            target.setScaleY(0.92f);
+                            target.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                                    .setDuration(240)
+                                    .setInterpolator(OVERSHOOT).start();
+                        }
+                    }
+                });
+            }
+        });
+    }
+    /** 下载/读本地图标并采样解码（最大约 192px，限 3MB，超时短）。 */
+    Bitmap fetchPluginBitmap(String url) {
+        try {
+            byte[] data;
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL(url).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(8000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent", "SkyBOT/" + Core.APP_VERSION);
+                if (c.getResponseCode() >= 400) { c.disconnect(); return null; }
+                String type = c.getContentType();
+                if (type != null && !type.startsWith("image/")
+                        && !type.contains("octet-stream")) {
+                    c.disconnect();
+                    return null;
+                }
+                InputStream in = c.getInputStream();
+                java.io.ByteArrayOutputStream bos =
+                        new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > 3 * 1024 * 1024) {
+                        in.close(); c.disconnect();
+                        return null;
+                    }
+                }
+                in.close();
+                c.disconnect();
+                data = bos.toByteArray();
+            } else if (url.startsWith("/")) {
+                File f = new File(url);
+                if (!f.isFile() || f.length() > 3 * 1024 * 1024) return null;
+                data = java.nio.file.Files.readAllBytes(f.toPath());
+            } else {
+                return null; // 相对路径无仓库可补全时走占位
+            }
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 192
+                    && bounds.outHeight / (sample * 2) >= 192)
+                sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        } catch (Exception e) {
+            return null;
+        }
+    }
     TextView section(String s) {
         TextView t = tv(s, 17, INK, true);
         t.setPadding(dp(2), dp(22), 0, dp(8));
@@ -835,6 +1581,7 @@ public class MainActivity extends Activity {
     LinearLayout planRow(String title, String desc) {
         LinearLayout r = featureRow(title, desc);
         r.addView(tag("测试版", 1));
+        pressFeedback(r, 0.985f);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { planDialog(title, desc); }
         });
@@ -987,10 +1734,20 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams avp = new LinearLayout.LayoutParams(dp(104), dp(104));
         avp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(avatarBox, avp);
-        // 轻动画：头像淡入 + 轻微上浮
+        // 轻动画：头像上浮淡入后呼吸一次（放大-回落，不循环拖慢进入）
         avatarBox.setAlpha(0f);
         avatarBox.setTranslationY(dp(16));
-        avatarBox.animate().alpha(1f).translationY(0).setDuration(450).start();
+        avatarBox.setScaleX(0.92f); avatarBox.setScaleY(0.92f);
+        final FrameLayout avatarRef = avatarBox;
+        avatarBox.animate().alpha(1f).translationY(0)
+                .scaleX(1.04f).scaleY(1.04f)
+                .setDuration(340).setInterpolator(OVERSHOOT)
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        avatarRef.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(300).setInterpolator(DECEL).start();
+                    }
+                }).start();
 
         TextView name = tv(core.botName(), 26, INK, true);
         name.setGravity(Gravity.CENTER);
@@ -1022,6 +1779,11 @@ public class MainActivity extends Activity {
 
         splash.addView(box, new FrameLayout.LayoutParams(-1, -1));
         setContentView(splash);
+        animateIn(name, 90, 12, 1f, 300);
+        animateIn(ver, 170, 10, 1f, 280);
+        animateIn(slogan, 230, 10, 1f, 280);
+        animateIn(barWrap, 300, 8, 1f, 260);
+        animateIn(status, 340, 8, 1f, 260);
 
         final String[] steps = {"正在加载配置…", "正在加载插件…", "正在准备连接…"};
         final int totalWidth = dp(200);
@@ -1029,12 +1791,14 @@ public class MainActivity extends Activity {
             final int idx = i;
             handler.postDelayed(new Runnable() {
                 public void run() {
-                    status.setText(steps[idx]);
+                    if (idx > 0) setTextFade(status, steps[idx]);
+                    else status.setText(steps[idx]);
                     android.animation.ValueAnimator anim =
                             android.animation.ValueAnimator.ofInt(
                                     bar.getLayoutParams().width,
                                     totalWidth * (idx + 1) / steps.length);
-                    anim.setDuration(220);
+                    anim.setDuration(240);
+                    anim.setInterpolator(DECEL);
                     anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
                         public void onAnimationUpdate(android.animation.ValueAnimator a) {
                             bar.getLayoutParams().width = (Integer) a.getAnimatedValue();
@@ -1119,7 +1883,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (pluginPanelOverlay != null) { closePluginPanel(); return; }
         if (optionsPopup != null && optionsPopup.isShowing()) {
-            optionsPopup.dismiss(); return;
+            dismissOptionsAnimated(null); return;
         }
         if (drawerOpen) { closeDrawer(); return; }
         if ("intro".equals(screenName)) {
@@ -1153,8 +1917,18 @@ public class MainActivity extends Activity {
                 int res = getResources().getIdentifier(
                         introImgs[introPage], "drawable", getPackageName());
                 if (res != 0) introImg.setImageResource(res);
+                int dir = lastIntroPage < 0 ? 0
+                        : (introPage > lastIntroPage ? 1
+                                : (introPage < lastIntroPage ? -1 : 0));
+                lastIntroPage = introPage;
+                introImg.animate().cancel();
                 introImg.setAlpha(0f);
-                introImg.animate().alpha(1f).setDuration(300).start();
+                introImg.setTranslationX(dp(30 * dir));
+                introImg.setScaleX(dir == 0 ? 0.98f : 1f);
+                introImg.setScaleY(dir == 0 ? 0.98f : 1f);
+                introImg.animate().alpha(1f).translationX(0)
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(300).setInterpolator(DECEL).start();
             }
         };
         // 左右滑动翻页；点图内跳过/箭头/「开始旅程」区域。
@@ -1277,10 +2051,9 @@ public class MainActivity extends Activity {
         boolean allAgreed = true;
         for (int i = 0; i < 3; i++)
             if (agreeBoxes[i] == null || !agreeBoxes[i].isChecked()) allAgreed = false;
-        accountContinueBtn.setEnabled(allAgreed);
-        accountContinueBtn.setAlpha(allAgreed ? 1f : 0.45f);
+        setEnabledAnimated(accountContinueBtn, allAgreed);
         if (accountErrorText != null && !allAgreed)
-            accountErrorText.setText("勾选全部三份协议后才能继续，点协议名可看全文");
+            accountErrorText.setText(tr("勾选全部三份协议后才能继续，点协议名可看全文"));
     }
 
     void showAccountSetup() {
@@ -1335,8 +2108,8 @@ public class MainActivity extends Activity {
                 int color = score <= 1 ? pal.danger : score == 2 ? pal.warn : pal.success;
                 for (int i = 0; i < 4; i++)
                     segs[i].setBackground(round(i < score ? color : LINE, 999));
-                strengthText.setText(s.length() == 0 ? "密码强度：未填写"
-                        : "密码强度：" + AdminAccount.strengthLabel(score));
+                strengthText.setText(tr(s.length() == 0 ? "密码强度：未填写"
+                        : "密码强度：" + AdminAccount.strengthLabel(score)));
                 strengthText.setTextColor(s.length() == 0 ? MUTED : color);
             }
             public void afterTextChanged(android.text.Editable s) {}
@@ -1395,6 +2168,8 @@ public class MainActivity extends Activity {
         sv.addView(box);
         root2.addView(sv, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root2);
+        staggerChildren(box, 8, 30, 45, 14, 280);
+        addPressFeedbackRecursive(box);
         updateAccountContinue();
     }
 
@@ -1410,12 +2185,12 @@ public class MainActivity extends Activity {
             if (agreeBoxes[i] == null || !agreeBoxes[i].isChecked()) allAgreed = false;
         if (err == null && !allAgreed) err = "请先勾选全部三份协议";
         if (err != null) {
-            accountErrorText.setText(err);
+            accountErrorText.setText(tr(err));
             toast(err);
             return;
         }
         if (!AdminAccount.create(core, user, pw)) {
-            accountErrorText.setText("账号创建失败，请重试");
+            accountErrorText.setText(tr("账号创建失败，请重试"));
             return;
         }
         core.setCfg("agreementsVersion", Agreements.VERSION);
@@ -1467,6 +2242,8 @@ public class MainActivity extends Activity {
         box.addView(skip, new LinearLayout.LayoutParams(-1, -2));
         root2.addView(box, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root2);
+        staggerChildren(box, 7, 30, 50, 14, 300);
+        animateIn(logo, 0, 12, 0.9f, 320);
     }
 
     void showUnlock() {
@@ -1509,21 +2286,36 @@ public class MainActivity extends Activity {
                 } else {
                     unlockFails++;
                     unlockPwInput.setText("");
+                    // 密码错误轻抖一下
+                    unlockPwInput.animate().translationX(dp(8))
+                            .setDuration(60).withEndAction(new Runnable() {
+                                public void run() {
+                                    unlockPwInput.animate()
+                                            .translationX(-dp(6))
+                                            .setDuration(70)
+                                            .withEndAction(new Runnable() {
+                                                public void run() {
+                                                    unlockPwInput.animate()
+                                                            .translationX(0)
+                                                            .setDuration(80)
+                                                            .start();
+                                                }
+                                            }).start();
+                                }
+                            }).start();
                     if (unlockFails >= 5) {
-                        unlock.setEnabled(false);
-                        unlock.setAlpha(0.45f);
-                        errText.setText("密码错误次数太多，30 秒后再试");
+                        setEnabledAnimated(unlock, false);
+                        errText.setText(tr("密码错误次数太多，30 秒后再试"));
                         handler.postDelayed(new Runnable() {
                             public void run() {
                                 unlockFails = 0;
-                                unlock.setEnabled(true);
-                                unlock.setAlpha(1f);
+                                setEnabledAnimated(unlock, true);
                                 errText.setText("");
                             }
                         }, 30000);
                     } else {
-                        errText.setText("密码不对，再试一次（还可试 "
-                                + (5 - unlockFails) + " 次）");
+                        errText.setText(tr("密码不对，再试一次（还可试 "
+                                + (5 - unlockFails) + " 次）"));
                     }
                 }
             }
@@ -1538,6 +2330,8 @@ public class MainActivity extends Activity {
         box.addView(forgot, new LinearLayout.LayoutParams(-1, -2));
         root2.addView(box, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root2);
+        staggerChildren(box, 7, 30, 50, 14, 300);
+        animateIn(logo, 0, 12, 0.9f, 320);
     }
 
     void forgotPasswordDialog() {
@@ -1568,7 +2362,10 @@ public class MainActivity extends Activity {
         // 启动页 -> 首页过渡
         if (root != null) {
             root.setAlpha(0f); root.setTranslationY(dp(18));
-            root.animate().alpha(1f).translationY(0).setDuration(320).start();
+            root.setScaleX(0.99f); root.setScaleY(0.99f);
+            root.animate().alpha(1f).translationY(0)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(340).setInterpolator(DECEL).start();
         }
         handler.postDelayed(new Runnable() {
             public void run() {
@@ -1583,6 +2380,8 @@ public class MainActivity extends Activity {
     }
 
     void buildRoot() {
+        toastBanner = null;
+        toastBannerText = null;
         root = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, new int[]{BG1, BG2});
@@ -1628,11 +2427,19 @@ public class MainActivity extends Activity {
         TextView optionsText = tv("选项", 15, INK, false);
         optionsText.setPadding(dp(2), 0, 0, 0);
         optionsBtn.addView(optionsText);
+        pressFeedback(optionsBtn, 0.94f);
         optionsBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { optionsMenuDialog(v); }
         });
         head.addView(optionsBtn);
         main.addView(head);
+        staggerChildren(head, 5, 20, 40, 8, 240);
+        if (themeAnimating) {
+            themeAnimating = false;
+            themeBtn.setRotation(-90f);
+            themeBtn.animate().rotation(0f)
+                    .setDuration(320).setInterpolator(OVERSHOOT).start();
+        }
 
         scroll = new ScrollView(this);
         pageBox = new LinearLayout(this);
@@ -1717,13 +2524,1013 @@ public class MainActivity extends Activity {
      * 不是居中大弹窗。圆角卡片、图标+文字行、细分隔线；主题行右侧
      * 显示当前模式，点开在菜单内展开三档；锁定行红色。点菜单外关闭。
      */
-    String uiLang() { return core.cfg("language", "zh"); }
+// ================= 四语言（简体/繁體/日本語/English） =================
+    // 中央字典 + 短语替换，覆盖抽屉/页面标题/按钮/弹窗/toast/状态词/空状态/市场界面词；
+    // 用户数据（机器人名、插件名、聊天内容、日志原文）不翻译：只匹配已知界面词。
+    String uiLang() {
+        String l = core == null ? "zh" : core.cfg("language", "zh");
+        if ("zh-TW".equals(l) || "ja".equals(l) || "en".equals(l)) return l;
+        return "zh";
+    }
+    String langLabel(String lang) {
+        if ("zh-TW".equals(lang)) return "繁體中文";
+        if ("ja".equals(lang)) return "日本語";
+        if ("en".equals(lang)) return "English";
+        return "简体中文";
+    }
+    void setLanguage(String lang) {
+        core.setCfgCommit("language", lang);
+        // 整树重绘当前页（保留页签/滚动/抽屉），带主题同款交叉淡入
+        applyThemeAnimated();
+        toast(tr("语言：") + langLabel(lang));
+    }
     String t(String zh, String en) {
-        return "en".equals(uiLang()) ? en : zh;
+        String l = uiLang();
+        if ("en".equals(l)) return en;
+        if ("zh".equals(l)) return zh;
+        return tr(zh);
+    }
+    static final String[][] I18N_EN = {
+        {"总览", "Overview"},
+        {"机器人", "Bots"},
+        {"模型提供商", "Model Providers"},
+        {"插件", "Plugins"},
+        {"配置文件", "Config Profiles"},
+        {"数据与日志", "Data & Logs"},
+        {"人格设定", "Personas"},
+        {"知识库", "Knowledge Base"},
+        {"未来任务", "Scheduled Tasks"},
+        {"系统设置", "Settings"},
+        {"试聊", "Try Chat"},
+        {"更新", "Updates"},
+        {"系统", "System"},
+        {"扩展", "Extensions"},
+        {"选项", "Options"},
+        {"主题", "Theme"},
+        {"语言", "Language"},
+        {"浅色", "Light"},
+        {"深色", "Dark"},
+        {"跟随系统", "System"},
+        {"当前", "Current"},
+        {"检查更新", "Check for Updates"},
+        {"修改账户", "Change Account"},
+        {"锁定", "Lock"},
+        {"菜单", "Menu"},
+        {"关闭菜单", "Close menu"},
+        {"服务运行中", "Service running"},
+        {"服务已停止", "Service stopped"},
+        {"在总览点启动", "Start it from Overview"},
+        {"手机直跑 · 不用服务器", "Runs on your phone · No server needed"},
+        {"取消", "Cancel"},
+        {"知道了", "Got it"},
+        {"关闭", "Close"},
+        {"保存", "Save"},
+        {"删除", "Delete"},
+        {"确认", "Confirm"},
+        {"重试", "Retry"},
+        {"刷新", "Refresh"},
+        {"搜索", "Search"},
+        {"安装", "Install"},
+        {"卸载", "Uninstall"},
+        {"编辑", "Edit"},
+        {"复制", "Copy"},
+        {"查看", "View"},
+        {"打开", "Open"},
+        {"展开", "Expand"},
+        {"收起", "Collapse"},
+        {"选择", "Select"},
+        {"全部", "All"},
+        {"自定义", "Custom"},
+        {"不使用", "None"},
+        {"不选", "None"},
+        {"无", "None"},
+        {"未知", "Unknown"},
+        {"已保存", "Saved"},
+        {"已删除", "Deleted"},
+        {"已安装", "Installed"},
+        {"已连接", "Connected"},
+        {"未连接", "Not connected"},
+        {"已断开", "Disconnected"},
+        {"已失效", "Expired"},
+        {"已停止", "Stopped"},
+        {"已关闭", "Off"},
+        {"已开启", "On"},
+        {"已启用", "Enabled"},
+        {"已停用", "Disabled"},
+        {"运行中", "Running"},
+        {"运行正常", "Running normally"},
+        {"启动", "Start"},
+        {"重启", "Restart"},
+        {"停止", "Stop"},
+        {"发送", "Send"},
+        {"清空", "Clear"},
+        {"备份", "Backup"},
+        {"恢复", "Restore"},
+        {"导入", "Import"},
+        {"导出", "Export"},
+        {"分享", "Share"},
+        {"下载", "Download"},
+        {"上传", "Upload"},
+        {"创建", "Create"},
+        {"新增", "Add"},
+        {"添加", "Add"},
+        {"完成", "Done"},
+        {"失败", "Failed"},
+        {"成功", "Success"},
+        {"错误", "Error"},
+        {"警告", "Warning"},
+        {"说明", "Details"},
+        {"关于", "About"},
+        {"帮助", "Help"},
+        {"外观", "Appearance"},
+        {"常规", "General"},
+        {"网络", "Network"},
+        {"安全", "Security"},
+        {"维护", "Maintenance"},
+        {"统计", "Stats"},
+        {"对话", "Chat"},
+        {"日志", "Logs"},
+        {"追踪", "Traces"},
+        {"会话", "Sessions"},
+        {"消息", "Messages"},
+        {"模型", "Model"},
+        {"提供商", "Provider"},
+        {"人设", "Persona"},
+        {"人格", "Persona"},
+        {"技能", "Skills"},
+        {"工具", "Tools"},
+        {"分类", "Categories"},
+        {"名称", "Name"},
+        {"作者", "Author"},
+        {"版本", "Version"},
+        {"星标", "Stars"},
+        {"权限", "Permissions"},
+        {"状态", "Status"},
+        {"类型", "Type"},
+        {"来源", "Source"},
+        {"地址", "Address"},
+        {"端口", "Port"},
+        {"账号", "Account"},
+        {"密码", "Password"},
+        {"用户名", "Username"},
+        {"邮箱", "Email"},
+        {"密钥", "API Key"},
+        {"温度", "Temperature"},
+        {"时区", "Timezone"},
+        {"镜像", "Mirror"},
+        {"镜像源", "Mirror source"},
+        {"存储", "Storage"},
+        {"内存", "Memory"},
+        {"电池", "Battery"},
+        {"通知", "Notifications"},
+        {"自启动", "Auto-start"},
+        {"唤醒锁", "Wake Lock"},
+        {"悬浮窗小球", "Floating Ball"},
+        {"测试版", "Beta"},
+        {"计划", "Planned"},
+        {"已内置", "Built-in"},
+        {"去设置", "Set up"},
+        {"去配置", "Configure"},
+        {"去开启", "Enable"},
+        {"已完成", "Done"},
+        {"未填写", "Not set"},
+        {"未设置", "Not set"},
+        {"未命名", "Untitled"},
+        {"未知作者", "Unknown author"},
+        {"当前选择", "Current selection"},
+        {"点选切换到这一项", "Tap to switch to this item"},
+        {"点一张卡片选择，带勾的是当前选择", "Tap a card to select; the check marks the current choice"},
+        {"没有符合的选项", "No matching options"},
+        {"搜索名称或地址", "Search name or address"},
+        {"加载中…", "Loading…"},
+        {"正在加载配置…", "Loading config…"},
+        {"正在加载插件…", "Loading plugins…"},
+        {"正在准备连接…", "Preparing connections…"},
+        {"早上好", "Good morning"},
+        {"上午好", "Good morning"},
+        {"中午好", "Good noon"},
+        {"下午好", "Good afternoon"},
+        {"晚上好", "Good evening"},
+        {"夜深了", "It's late"},
+        {"SkyBOT正在运行", "SkyBOT is running"},
+        {"SkyBOT已停止", "SkyBOT is stopped"},
+        {"今日 Token 使用量", "Tokens used today"},
+        {"今日消息量", "Messages today"},
+        {"今日消息", "Messages today"},
+        {"今日 Token", "Tokens today"},
+        {"活跃会话", "Active sessions"},
+        {"系统状态", "System Status"},
+        {"运行时长", "Uptime"},
+        {"快速引导", "Quick Setup"},
+        {"相关资源", "Resources"},
+        {"配置 AI 模型", "Configure AI Model"},
+        {"配置平台机器人", "Configure Platform Bots"},
+        {"保活设置", "Keep-alive Settings"},
+        {"插件市场", "Plugin Market"},
+        {"已安装的 Python 插件", "Installed Python Plugins"},
+        {"刷新市场", "Refresh Market"},
+        {"正在获取市场…", "Fetching market…"},
+        {"SkyBOT 市场", "SkyBOT Market"},
+        {"AstrBot 市场", "AstrBot Market"},
+        {"搜索插件名 / 作者 / 简介", "Search plugin name / author / description"},
+        {"刷新插件", "Refresh plugins"},
+        {"导入插件", "Import plugin"},
+        {"删除插件", "Delete Plugin"},
+        {"打开面板", "Open Panel"},
+        {"插件配置", "Plugin Config"},
+        {"选择面板", "Choose Panel"},
+        {"一键安装示例插件（/hello）", "Install example plugin (/hello)"},
+        {"从 GitHub 获取并安装", "Fetch & Install from GitHub"},
+        {"下载并导入 AstrBot 插件", "Download & Import AstrBot Plugin"},
+        {"保存索引并刷新", "Save Index & Refresh"},
+        {"检查中…", "Checking…"},
+        {"测试中…", "Testing…"},
+        {"已是最新", "Up to date"},
+        {"有新版本", "New version available"},
+        {"应用内下载安装", "Download & Install in App"},
+        {"稍后再说", "Later"},
+        {"更新日志", "Changelog"},
+        {"版本列表", "Versions"},
+        {"当前版本", "Current Version"},
+        {"重新检查", "Check Again"},
+        {"包含预发布版本", "Include pre-releases"},
+        {"正在获取更新日志…", "Fetching changelog…"},
+        {"正在获取版本列表…", "Fetching versions…"},
+        {"暂无更新日志。", "No changelog yet."},
+        {"仓库还没有发布版本。", "No releases in the repo yet."},
+        {"版本列表加载失败。", "Failed to load versions."},
+        {"暂无版本。", "No versions yet."},
+        {"发布时间", "Published"},
+        {"预发布", "Pre-release"},
+        {"当前版本）", "current version)"},
+        {"可更新", "Update available"},
+        {"创建机器人", "+  Create Bot"},
+        {"更多平台", "More Platforms"},
+        {"消息平台", "Messaging Platforms"},
+        {"平台与消息", "Platforms & Messages"},
+        {"访问控制", "Access Control"},
+        {"识图", "Vision"},
+        {"生图", "Image Generation"},
+        {"语音转文字", "Speech to Text"},
+        {"文字转语音", "Text to Speech"},
+        {"重排", "Rerank"},
+        {"语音", "Voice"},
+        {"图片", "Image"},
+        {"文件", "File"},
+        {"群聊", "Group chat"},
+        {"私聊", "Private chat"},
+        {"管理员", "Admin"},
+        {"白名单", "Whitelist"},
+        {"黑名单", "Blacklist"},
+        {"唤醒词", "Wake words"},
+        {"回复长度", "Reply length"},
+        {"简短", "Short"},
+        {"适中", "Medium"},
+        {"详细", "Detailed"},
+        {"系统提示", "System prompt"},
+        {"性格", "Personality"},
+        {"称呼", "Addressing"},
+        {"长期记忆", "Long-term memory"},
+        {"记忆", "Memory"},
+        {"知识库多库", "Multiple knowledge bases"},
+        {"创建知识库", "Create Knowledge Base"},
+        {"保存名字", "Save Name"},
+        {"机器人名字", "Bot Name"},
+        {"上传头像", "Upload Avatar"},
+        {"恢复默认", "Restore Default"},
+        {"圆形裁切头像", "Circular avatar crop"},
+        {"预置头像（点一下切换）", "Preset avatars (tap to switch)"},
+        {"头像历史（点一下切回）", "Avatar history (tap to restore)"},
+        {"主题色（浅蓝默认，点色板切换并保存）", "Theme color (tap a swatch to switch & save)"},
+        {"深浅外观（立即生效并保存，重启保留）", "Light/Dark (applies immediately, kept after restart)"},
+        {"字体大小", "Font Size"},
+        {"小", "Small"},
+        {"标准", "Standard"},
+        {"大", "Large"},
+        {"浅蓝", "Light Blue"},
+        {"紫色", "Purple"},
+        {"粉色", "Pink"},
+        {"绿色", "Green"},
+        {"橙色", "Orange"},
+        {"上传背景图", "Upload Background Image"},
+        {"首页卡片排序", "Home Card Order"},
+        {"桌面小组件", "Home Widgets"},
+        {"未开启", "Off"},
+        {"开机自启动", "Start on Boot"},
+        {"运行与保活", "Runtime & Keep-alive"},
+        {"数据与备份", "Data & Backup"},
+        {"账号与安全", "Account & Security"},
+        {"App 锁", "App Lock"},
+        {"修改密码", "Change Password"},
+        {"忘记密码？", "Forgot password?"},
+        {"解锁", "Unlock"},
+        {"重新查看介绍", "View Intro Again"},
+        {"导出备份", "Export Backup"},
+        {"导入备份", "Import Backup"},
+        {"崩溃日志", "Crash Log"},
+        {"诊断", "Diagnostics"},
+        {"开始诊断", "Run Diagnostics"},
+        {"导出诊断包", "Export Diagnostics"},
+        {"连接诊断", "Connection Diagnostics"},
+        {"错误诊断", "Error Diagnostics"},
+        {"清空全部上下文", "Clear All Context"},
+        {"导出记录", "Export Records"},
+        {"消息记录", "Message Records"},
+        {"会话管理", "Session Management"},
+        {"清空缓存", "Clear Cache"},
+        {"缓存清理", "Cache Cleanup"},
+        {"插件更新检查", "Plugin Update Check"},
+        {"重启 SkyBOT", "Restart SkyBOT"},
+        {"关于 SkyBOT", "About SkyBOT"},
+        {"开源协议（MIT）", "Open Source License (MIT)"},
+        {"隐私协议", "Privacy Policy"},
+        {"使用协议", "Terms of Service"},
+        {"设置本机管理员账号", "Set Up Local Admin Account"},
+        {"创建账号并进入", "Create Account & Enter"},
+        {"返回介绍页", "Back to Intro"},
+        {"开始设置", "Start Setup"},
+        {"跳过，稍后设置", "Skip for now"},
+        {"连接微信 / QQ 开始聊", "Connect WeChat / QQ to start chatting"},
+        {"显示或隐藏密码", "Show or hide password"},
+        {"新密码", "New Password"},
+        {"确认密码", "Confirm Password"},
+        {"密码强度：未填写", "Password strength: not entered"},
+        {"名字不能为空", "Name cannot be empty"},
+        {"请选择", "Please select"},
+        {"选择人设", "Choose Persona"},
+        {"选择配置文件", "Choose Config Profile"},
+        {"选择试聊配置文件", "Choose Try-chat Profile"},
+        {"选择模型", "Choose Model"},
+        {"选择提供商", "Choose Provider"},
+        {"不使用知识库（点选）", "No knowledge base (tap to choose)"},
+        {"本机通知", "Local Notification"},
+        {"微信", "WeChat"},
+        {"企业微信", "WeCom"},
+        {"飞书", "Feishu"},
+        {"钉钉", "DingTalk"},
+        {"群公告", "Group announcements"},
+        {"禁言踢人", "Mute / Kick"},
+        {"自动化", "Automation"},
+        {"群管理", "Group management"},
+        {"仅错误", "Errors only"},
+        {"全部日志", "All logs"},
+        {"分享日志", "Share Logs"},
+        {"导出 Trace", "Export Trace"},
+        {"任务内容", "Task content"},
+        {"每天重复", "Repeat daily"},
+        {"立即执行", "Run Now"},
+        {"创建任务", "Create Task"},
+        {"定时任务", "Scheduled Tasks"},
+        {"记住轮数", "Remembered turns"},
+        {"邀请链接", "Invite Link"},
+        {"重新扫码", "Scan Again"},
+        {"断开", "Disconnect"},
+        {"连接", "Connect"},
+        {"验证", "Verify"},
+        {"保存配置", "Save Config"},
+        {"保存设置", "Save Settings"},
+        {"保存 Token 设置", "Save Token Settings"},
+        {"每日 Token 上限", "Daily Token Limit"},
+        {"每日上限（Token）", "Daily limit (tokens)"},
+        {"每千 Token 单价（元，可选）", "Price per 1K tokens (CNY, optional)"},
+        {"聊天试聊", "Try Chat"},
+        {"发消息试聊", "Send a message to try"},
+        {"你好，今天想聊什么？", "Hi, what would you like to chat about today?"},
+        {"思考中…", "Thinking…"},
+        {"无回复", "No reply"},
+        {"试聊已切换到这个配置文件", "Try chat switched to this profile"},
+        {"镜像源已切换", "Mirror switched"},
+        {"当前镜像源", "Current mirror"},
+        {"自定义镜像源地址（留空不用）", "Custom mirror URL (leave empty to ignore)"},
+        {"包名（多个用空格分开，可带版本如 requests==2.32.0）", "Package names (space-separated, e.g. requests==2.32.0)"},
+        {"安装库", "Install Packages"},
+        {"已安装的库", "Installed Packages"},
+        {"共", "Total"},
+        {"个功能", "features"},
+        {"已启用内置", "built-ins enabled"},
+        {"没找到这个插件，换个关键词或分类试试", "No plugin found; try another keyword or category"},
+        {"还没有 Python 插件。点右下角加号导入本地 zip，从 GitHub 或市场安装，或一键装示例插件", "No Python plugins yet. Tap + to import a local zip, install from GitHub/market, or install the example."},
+        {"还没有会话。QQ / 微信发消息或试聊后会出现在这里", "No sessions yet. They appear after QQ/WeChat messages or try chat."},
+        {"还没有消息记录，收到第一条消息后会出现在这里", "No message records yet; they appear after the first message."},
+        {"还没有长期记忆。聊天时发「记住：我喜欢喝奶茶」就会记下来", "No long-term memory yet. Send “remember: I like milk tea” in chat to save one."},
+        {"还没有定时任务。创建后到点会发到所选平台", "No scheduled tasks yet. They will send to the chosen platform on time."},
+        {"暂无机器人，点「创建机器人」新建一个", "No bots yet. Tap “Create Bot” to add one."},
+        {"插件已启用", "Plugin enabled"},
+        {"插件已停用", "Plugin disabled"},
+        {"插件配置已保存，插件已重载", "Plugin config saved and reloaded"},
+        {"插件配置已保存", "Plugin config saved"},
+        {"示例插件已安装，在聊天里发 /hello 试试", "Example plugin installed; send /hello in chat"},
+        {"市场已刷新", "Market refreshed"},
+        {"正在下载", "Downloading"},
+        {"下载完成", "Download complete"},
+        {"下载更新失败", "Update download failed"},
+        {"检查更新失败。", "Update check failed."},
+        {"暂时拿不到更新日志，检查网络后点重新检查。", "Changelog unavailable; check network and retry."},
+        {"外观：", "Appearance: "},
+        {"语言：", "Language: "},
+        {"作者：", "Author: "},
+        {"权限：", "Permissions: "},
+        {"当前：", "Current: "},
+        {"版本 ", "Version "},
+        {"失败：", "Failed: "},
+        {"成功：", "Success: "},
+        {"说明：", "Note: "},
+        {"类型：", "Type: "},
+        {"来源：", "Source: "},
+        {"会话：", "Session: "},
+        {"插件：", "Plugin: "},
+        {"关闭 ", "Close "},
+        {"删除「", "Delete “"},
+        {"人设「", "Persona “"},
+        {"」· 模型 ", "” · Model "},
+        {"（点选切换）", "(tap to switch)"},
+        {"（点选）", "(tap to choose)"},
+        {"（点选切换，保存后生效）", "(tap to switch, applies after save)"},
+        {" 在线", " online"},
+        {" 个", " "},
+        {" 条", " "},
+        {" 次）", " tries)"},
+        {"秒", "s"},
+        {"分", "m"},
+        {"小时", "h"},
+        {"已用 ", "Used "},
+        {"可用", "available"},
+        {"开", "On"},
+        {"关", "Off"},
+        {"云", "Cloud"},
+        {"星", "Star"},
+        {"猫", "Cat"},
+        {"鲸", "Whale"},
+        {"完成基础配置，立即开始使用 SkyBOT。", "Finish the basic setup and start using SkyBOT."},
+        {"文档与生态资源，帮助你更好地使用 SkyBOT。", "Docs and ecosystem resources to help you use SkyBOT."},
+        {"人格管人设本体：名字、系统提示、性格。称呼、唤醒词、回复风格在这里是默认值，配置文件里可以覆盖，以配置文件为准。", "Personas define the character itself: name, system prompt, personality. Address, wake words and reply style here are defaults; config profiles can override them."},
+        {"配置文件是最全面的设置集合：模型、人格、插件、策略都在这里，机器人绑定哪个就全按那个生效。", "A config profile is the full settings set: model, persona, plugins and policies. A bot follows whichever profile it is bound to."},
+        {"对话、识图、生图、语音、重排的模型接口都在这里统一配置，配置文件里只选已配好的模型。", "Configure chat, vision, image, voice and rerank model APIs here; config profiles only pick from configured models."},
+        {"把资料文本存成知识库，在配置文件里选用后，内容会注入 AI 提示，让机器人照着资料回答。本地文本版，不联网、不上传。", "Store text as a knowledge base; when selected in a config profile it is injected into the AI prompt. Local text only, no network, no upload."},
+        {"定时提醒和主动消息都在这里。服务关闭时任务不会执行，启动后过期的任务会补执行一次。", "Scheduled reminders and proactive messages live here. Tasks do not run while the service is off; overdue tasks run once after start."},
+        {"进入应用不会自动启动，点「启动」后 SkyBOT 才开始运行：QQ 个人号连接端口开始监听，微信 / QQ / Discord / 插件按已启用状态连接。", "Opening the app does not auto-start. Tap Start and SkyBOT begins: the QQ personal-account port listens, and WeChat / QQ / Discord / plugins connect as enabled."},
+        {"数据来自 GitHub Releases（youran717/skybot），应用内下载安装包带进度，下载完弹系统安装，覆盖安装数据保留。", "Data comes from GitHub Releases (youran717/skybot). Download in-app with progress, then the system installer opens; overwrite install keeps your data."},
+        {"本地运行 · 手机即服务器", "Runs locally · your phone is the server"},
+        {"搜索配置文件…", "Search config profiles…"},
+        {"搜索机器人…", "Search bots…"},
+        {"搜索模型…", "Search models…"},
+        {"搜索插件…", "Search plugins…"},
+        {"搜索人设…", "Search personas…"},
+        {"搜索知识库…", "Search knowledge bases…"},
+    };
+    static final String[][] I18N_EN_PHRASE = {
+        {"插件市场", "plugin market"},
+        {"模型提供商", "model provider"},
+        {"配置文件", "config profile"},
+        {"人格设定", "persona settings"},
+        {"知识库", "knowledge base"},
+        {"未来任务", "scheduled tasks"},
+        {"数据与日志", "data & logs"},
+        {"系统设置", "settings"},
+        {"管理员账号", "admin account"},
+        {"管理员", "admin"},
+        {"机器人", "bot"},
+        {"插件", "plugin"},
+        {"人设", "persona"},
+        {"模型", "model"},
+        {"提供商", "provider"},
+        {"市场", "market"},
+        {"安装", "install"},
+        {"下载", "download"},
+        {"保存", "save"},
+        {"删除", "delete"},
+        {"关闭", "turn off"},
+        {"打开", "open"},
+        {"启动", "start"},
+        {"重启", "restart"},
+        {"停止", "stop"},
+        {"连接", "connect"},
+        {"断开", "disconnect"},
+        {"登录", "log in"},
+        {"注册", "register"},
+        {"密码", "password"},
+        {"账号", "account"},
+        {"配置", "config"},
+        {"设置", "settings"},
+        {"选择", "select"},
+        {"点选", "tap to select"},
+        {"切换", "switch"},
+        {"刷新", "refresh"},
+        {"搜索", "search"},
+        {"查看", "view"},
+        {"编辑", "edit"},
+        {"复制", "copy"},
+        {"导入", "import"},
+        {"导出", "export"},
+        {"备份", "backup"},
+        {"恢复", "restore"},
+        {"更新", "update"},
+        {"检查", "check"},
+        {"日志", "logs"},
+        {"数据", "data"},
+        {"消息", "message"},
+        {"会话", "session"},
+        {"记忆", "memory"},
+        {"权限", "permission"},
+        {"作者", "author"},
+        {"版本", "version"},
+        {"星标", "stars"},
+        {"简介", "description"},
+        {"名称", "name"},
+        {"地址", "address"},
+        {"端口", "port"},
+        {"密钥", "API key"},
+        {"文件", "file"},
+        {"图片", "image"},
+        {"语音", "voice"},
+        {"视频", "video"},
+        {"网络", "network"},
+        {"存储", "storage"},
+        {"内存", "memory"},
+        {"缓存", "cache"},
+        {"通知", "notification"},
+        {"外观", "appearance"},
+        {"主题", "theme"},
+        {"语言", "language"},
+        {"字体", "font"},
+        {"头像", "avatar"},
+        {"名字", "name"},
+        {"主页", "home"},
+        {"首页", "home"},
+        {"总览", "overview"},
+        {"统计", "stats"},
+        {"对话", "chat"},
+        {"群聊", "group chat"},
+        {"私聊", "private chat"},
+        {"平台", "platform"},
+        {"服务", "service"},
+        {"运行", "running"},
+        {"已连接", "connected"},
+        {"未连接", "not connected"},
+        {"已安装", "installed"},
+        {"已启用", "enabled"},
+        {"已停用", "disabled"},
+        {"已保存", "saved"},
+        {"已删除", "deleted"},
+        {"失败", "failed"},
+        {"成功", "success"},
+        {"错误", "error"},
+        {"警告", "warning"},
+        {"未知", "unknown"},
+        {"未填写", "not set"},
+        {"未设置", "not set"},
+        {"不能为空", "cannot be empty"},
+        {"请先", "please first"},
+        {"请", "please"},
+        {"检查网络", "check your network"},
+        {"重试", "retry"},
+        {"稍后", "later"},
+        {"立即", "now"},
+        {"自动", "automatically"},
+        {"手动", "manually"},
+        {"默认", "default"},
+        {"当前", "current"},
+        {"全部", "all"},
+        {"没有", "no"},
+        {"还没有", "not yet"},
+        {"暂无", "none yet"},
+        {"可以", "can"},
+        {"需要", "needs"},
+        {"不要", "do not"},
+        {"不会", "will not"},
+        {"已经", "already"},
+        {"正在", "in progress: "},
+        {"完成", "done"},
+        {"开始", "start"},
+        {"结束", "end"},
+        {"创建", "create"},
+        {"新增", "add"},
+        {"添加", "add"},
+        {"清空", "clear"},
+        {"清理", "clean up"},
+        {"启用", "enable"},
+        {"停用", "disable"},
+        {"开启", "turn on"},
+        {"允许", "allow"},
+        {"禁止", "block"},
+        {"仅", "only"},
+        {"每个", "each"},
+        {"每次", "every time"},
+        {"每天", "daily"},
+        {"今天", "today"},
+        {"本机", "this device"},
+        {"手机", "phone"},
+        {"电脑", "computer"},
+        {"浏览器", "browser"},
+        {"链接", "link"},
+        {"二维码", "QR code"},
+        {"扫码", "scan"},
+        {"微信", "WeChat"},
+        {"官方", "official"},
+        {"个人号", "personal account"},
+        {"群", "group"},
+        {"用户", "user"},
+        {"好友", "friend"},
+        {"回复", "reply"},
+        {"发送", "send"},
+        {"接收", "receive"},
+        {"处理", "process"},
+        {"加载", "load"},
+        {"准备", "prepare"},
+        {"获取", "fetch"},
+        {"列表", "list"},
+        {"详情", "details"},
+        {"说明", "description"},
+        {"提示", "note"},
+        {"中文提示", "note"},
+        {"检查更新", "check for updates"},
+        {"新版本", "new version"},
+        {"最新版本", "latest version"},
+        {"覆盖安装", "overwrite install"},
+        {"数据保留", "data kept"},
+        {"只装信任来源", "only install from trusted sources"},
+        {"在本机运行代码", "runs code on this device"},
+        {"点", "tap"},
+        {"后", "after"},
+        {"前", "before"},
+        {"里", "in"},
+        {"中", "in"},
+        {"和", "and"},
+        {"与", "and"},
+        {"或", "or"},
+        {"的", " "},
+        {"了", " "},
+        {"是", "is"},
+        {"在", "at"},
+        {"到", "to"},
+        {"从", "from"},
+        {"为", "for"},
+        {"对", "for"},
+        {"把", " "},
+        {"被", " "},
+        {"让", "let"},
+        {"给", "give"},
+        {"用", "use"},
+        {"有", "has"},
+        {"无", "none"},
+        {"个", " "},
+        {"条", " "},
+        {"次", "times"},
+        {"分钟", "minutes"},
+        {"秒钟", "seconds"},
+        {"小时", "hours"},
+        {"天", "days"},
+        {"（", " ("},
+        {"）", ")"},
+        {"：", ": "},
+        {"，", ", "},
+        {"。", ". "},
+        {"「", "“"},
+        {"」", "”"},
+        {"、", ", "},
+        {"；", "; "},
+        {"？", "?"},
+        {"！", "!"},
+    };
+    static final String[][] I18N_JA = {
+        {"总览", "概要"},
+        {"机器人", "ボット"},
+        {"模型提供商", "モデルプロバイダー"},
+        {"插件", "プラグイン"},
+        {"配置文件", "設定プロファイル"},
+        {"数据与日志", "データとログ"},
+        {"人格设定", "ペルソナ設定"},
+        {"知识库", "ナレッジベース"},
+        {"未来任务", "スケジュールタスク"},
+        {"系统设置", "システム設定"},
+        {"试聊", "試しチャット"},
+        {"更新", "更新"},
+        {"系统", "システム"},
+        {"扩展", "拡張"},
+        {"选项", "オプション"},
+        {"主题", "テーマ"},
+        {"语言", "言語"},
+        {"浅色", "ライト"},
+        {"深色", "ダーク"},
+        {"跟随系统", "システムに従う"},
+        {"当前", "現在"},
+        {"检查更新", "更新を確認"},
+        {"修改账户", "アカウント変更"},
+        {"锁定", "ロック"},
+        {"菜单", "メニュー"},
+        {"取消", "キャンセル"},
+        {"知道了", "了解"},
+        {"关闭", "閉じる"},
+        {"保存", "保存"},
+        {"删除", "削除"},
+        {"确认", "確認"},
+        {"重试", "再試行"},
+        {"刷新", "更新"},
+        {"搜索", "検索"},
+        {"安装", "インストール"},
+        {"编辑", "編集"},
+        {"复制", "コピー"},
+        {"查看", "表示"},
+        {"打开", "開く"},
+        {"展开", "展開"},
+        {"收起", "折りたたむ"},
+        {"选择", "選択"},
+        {"全部", "すべて"},
+        {"自定义", "カスタム"},
+        {"不使用", "使用しない"},
+        {"无", "なし"},
+        {"未知", "不明"},
+        {"已保存", "保存しました"},
+        {"已删除", "削除しました"},
+        {"已安装", "インストール済み"},
+        {"已连接", "接続済み"},
+        {"未连接", "未接続"},
+        {"已停止", "停止中"},
+        {"已关闭", "オフ"},
+        {"已开启", "オン"},
+        {"已启用", "有効"},
+        {"已停用", "無効"},
+        {"运行中", "実行中"},
+        {"运行正常", "正常に実行中"},
+        {"启动", "起動"},
+        {"重启", "再起動"},
+        {"发送", "送信"},
+        {"清空", "クリア"},
+        {"备份", "バックアップ"},
+        {"恢复", "復元"},
+        {"导入", "インポート"},
+        {"导出", "エクスポート"},
+        {"下载", "ダウンロード"},
+        {"上传", "アップロード"},
+        {"创建", "作成"},
+        {"新增", "追加"},
+        {"完成", "完了"},
+        {"失败", "失敗"},
+        {"成功", "成功"},
+        {"错误", "エラー"},
+        {"外观", "外観"},
+        {"常规", "一般"},
+        {"网络", "ネットワーク"},
+        {"安全", "セキュリティ"},
+        {"维护", "メンテナンス"},
+        {"统计", "統計"},
+        {"对话", "チャット"},
+        {"日志", "ログ"},
+        {"追踪", "トレース"},
+        {"会话", "セッション"},
+        {"消息", "メッセージ"},
+        {"模型", "モデル"},
+        {"提供商", "プロバイダー"},
+        {"人设", "ペルソナ"},
+        {"技能", "スキル"},
+        {"名称", "名前"},
+        {"作者", "作者"},
+        {"版本", "バージョン"},
+        {"星标", "スター"},
+        {"权限", "権限"},
+        {"状态", "状態"},
+        {"地址", "アドレス"},
+        {"端口", "ポート"},
+        {"账号", "アカウント"},
+        {"密码", "パスワード"},
+        {"用户名", "ユーザー名"},
+        {"密钥", "APIキー"},
+        {"存储", "ストレージ"},
+        {"内存", "メモリ"},
+        {"通知", "通知"},
+        {"测试版", "ベータ版"},
+        {"已内置", "内蔵"},
+        {"去设置", "設定する"},
+        {"去配置", "設定する"},
+        {"已完成", "完了"},
+        {"未填写", "未入力"},
+        {"未设置", "未設定"},
+        {"未命名", "無題"},
+        {"未知作者", "不明な作者"},
+        {"当前选择", "現在の選択"},
+        {"没有符合的选项", "一致する選択肢がありません"},
+        {"加载中…", "読み込み中…"},
+        {"正在加载配置…", "設定を読み込み中…"},
+        {"正在加载插件…", "プラグインを読み込み中…"},
+        {"正在准备连接…", "接続を準備中…"},
+        {"早上好", "おはようございます"},
+        {"上午好", "おはようございます"},
+        {"中午好", "こんにちは"},
+        {"下午好", "こんにちは"},
+        {"晚上好", "こんばんは"},
+        {"夜深了", "夜遅くですね"},
+        {"SkyBOT正在运行", "SkyBOT 実行中"},
+        {"SkyBOT已停止", "SkyBOT 停止中"},
+        {"今日 Token 使用量", "今日のトークン使用量"},
+        {"今日消息量", "今日のメッセージ数"},
+        {"活跃会话", "アクティブセッション"},
+        {"系统状态", "システム状態"},
+        {"运行时长", "稼働時間"},
+        {"快速引导", "クイックセットアップ"},
+        {"相关资源", "関連リソース"},
+        {"配置 AI 模型", "AIモデルを設定"},
+        {"配置平台机器人", "プラットフォームボットを設定"},
+        {"保活设置", "常駐設定"},
+        {"插件市场", "プラグインマーケット"},
+        {"刷新市场", "マーケットを更新"},
+        {"正在获取市场…", "マーケット取得中…"},
+        {"SkyBOT 市场", "SkyBOT マーケット"},
+        {"AstrBot 市场", "AstrBot マーケット"},
+        {"搜索插件名 / 作者 / 简介", "プラグイン名 / 作者 / 説明を検索"},
+        {"删除插件", "プラグインを削除"},
+        {"打开面板", "パネルを開く"},
+        {"插件配置", "プラグイン設定"},
+        {"创建机器人", "+  ボットを作成"},
+        {"更多平台", "その他のプラットフォーム"},
+        {"平台与消息", "プラットフォームとメッセージ"},
+        {"访问控制", "アクセス制御"},
+        {"识图", "画像認識"},
+        {"生图", "画像生成"},
+        {"语音转文字", "音声認識"},
+        {"文字转语音", "音声合成"},
+        {"重排", "リランク"},
+        {"群聊", "グループチャット"},
+        {"私聊", "プライベートチャット"},
+        {"管理员", "管理者"},
+        {"唤醒词", "ウェイクワード"},
+        {"回复长度", "返信の長さ"},
+        {"简短", "短い"},
+        {"适中", "標準"},
+        {"详细", "詳細"},
+        {"系统提示", "システムプロンプト"},
+        {"长期记忆", "長期メモリ"},
+        {"创建知识库", "ナレッジベースを作成"},
+        {"保存名字", "名前を保存"},
+        {"机器人名字", "ボット名"},
+        {"上传头像", "アバターをアップロード"},
+        {"恢复默认", "デフォルトに戻す"},
+        {"字体大小", "フォントサイズ"},
+        {"小", "小"},
+        {"标准", "標準"},
+        {"大", "大"},
+        {"未开启", "オフ"},
+        {"开机自启动", "起動時に開始"},
+        {"运行与保活", "実行と常駐"},
+        {"数据与备份", "データとバックアップ"},
+        {"账号与安全", "アカウントとセキュリティ"},
+        {"修改密码", "パスワード変更"},
+        {"忘记密码？", "パスワードを忘れた？"},
+        {"解锁", "ロック解除"},
+        {"重新查看介绍", "紹介を再表示"},
+        {"导出备份", "バックアップをエクスポート"},
+        {"导入备份", "バックアップをインポート"},
+        {"崩溃日志", "クラッシュログ"},
+        {"开始诊断", "診断を開始"},
+        {"导出诊断包", "診断をエクスポート"},
+        {"连接诊断", "接続診断"},
+        {"清空缓存", "キャッシュをクリア"},
+        {"关于 SkyBOT", "SkyBOT について"},
+        {"隐私协议", "プライバシーポリシー"},
+        {"使用协议", "利用規約"},
+        {"创建账号并进入", "アカウントを作成して入る"},
+        {"开始设置", "セットアップ開始"},
+        {"跳过，稍后设置", "スキップ（後で設定）"},
+        {"新密码", "新しいパスワード"},
+        {"确认密码", "パスワード確認"},
+        {"名字不能为空", "名前は空にできません"},
+        {"选择人设", "ペルソナを選択"},
+        {"选择配置文件", "設定プロファイルを選択"},
+        {"本机通知", "ローカル通知"},
+        {"微信", "WeChat"},
+        {"群公告", "グループ告知"},
+        {"禁言踢人", "ミュート / キック"},
+        {"自动化", "自動化"},
+        {"群管理", "グループ管理"},
+        {"分享日志", "ログを共有"},
+        {"每天重复", "毎日繰り返す"},
+        {"立即执行", "今すぐ実行"},
+        {"重新扫码", "再スキャン"},
+        {"断开", "切断"},
+        {"连接", "接続"},
+        {"保存配置", "設定を保存"},
+        {"聊天试聊", "試しチャット"},
+        {"发消息试聊", "メッセージを送信して試す"},
+        {"思考中…", "考え中…"},
+        {"检查中…", "確認中…"},
+        {"测试中…", "テスト中…"},
+        {"已是最新", "最新です"},
+        {"有新版本", "新しいバージョンがあります"},
+        {"应用内下载安装", "アプリ内でダウンロードしてインストール"},
+        {"稍后再说", "後で"},
+        {"更新日志", "変更履歴"},
+        {"版本列表", "バージョン一覧"},
+        {"当前版本", "現在のバージョン"},
+        {"重新检查", "再確認"},
+        {"包含预发布版本", "プレリリースを含む"},
+        {"发布时间", "公開日"},
+        {"预发布", "プレリリース"},
+        {"外观：", "外観: "},
+        {"语言：", "言語: "},
+        {"作者：", "作者: "},
+        {"权限：", "権限: "},
+        {"当前：", "現在: "},
+        {"（点选切换）", "(タップで切替)"},
+        {"（点选）", "(タップで選択)"},
+        {" 在线", " オンライン"},
+        {"秒", "秒"},
+        {"分", "分"},
+        {"小时", "時間"},
+        {"开", "オン"},
+        {"关", "オフ"},
+        {"完成基础配置，立即开始使用 SkyBOT。", "基本設定を完了して SkyBOT を使い始めましょう。"},
+        {"文档与生态资源，帮助你更好地使用 SkyBOT。", "SkyBOT のドキュメントと関連リソースです。"},
+        {"人格管人设本体：名字、系统提示、性格。称呼、唤醒词、回复风格在这里是默认值，配置文件里可以覆盖，以配置文件为准。", "ペルソナは名前・システムプロンプト・性格を定義します。呼び方やウェイクワード、返信スタイルはここがデフォルトで、設定プロファイルで上書きできます。"},
+        {"配置文件是最全面的设置集合：模型、人格、插件、策略都在这里，机器人绑定哪个就全按那个生效。", "設定プロファイルはモデル・ペルソナ・プラグイン・ポリシーをまとめた設定セットです。ボットは紐づけたプロファイルに従います。"},
+        {"对话、识图、生图、语音、重排的模型接口都在这里统一配置，配置文件里只选已配好的模型。", "チャット・画像認識・画像生成・音声・リランクのモデルAPIをここで設定し、プロファイルでは設定済みモデルを選ぶだけです。"},
+        {"把资料文本存成知识库，在配置文件里选用后，内容会注入 AI 提示，让机器人照着资料回答。本地文本版，不联网、不上传。", "テキストをナレッジベースとして保存し、プロファイルで選ぶとAIプロンプトに注入されます。ローカルのみでアップロードしません。"},
+        {"定时提醒和主动消息都在这里。服务关闭时任务不会执行，启动后过期的任务会补执行一次。", "スケジュールリマインダーと能動メッセージです。サービス停止中は実行されず、起動後に期限切れ分を1回実行します。"},
+        {"进入应用不会自动启动，点「启动」后 SkyBOT 才开始运行：QQ 个人号连接端口开始监听，微信 / QQ / Discord / 插件按已启用状态连接。", "アプリを開いても自動起動しません。「起動」をタップすると QQ ポートが待ち受け、WeChat / QQ / Discord / プラグインが有効状態で接続します。"},
+        {"数据来自 GitHub Releases（youran717/skybot），应用内下载安装包带进度，下载完弹系统安装，覆盖安装数据保留。", "データは GitHub Releases（youran717/skybot）から取得します。アプリ内で進捗付きダウンロード後、システムインストーラーが開きます。上書きでもデータは保持されます。"},
+        {"本地运行 · 手机即服务器", "ローカル実行 · スマホがサーバー"},
+        {"搜索配置文件…", "設定プロファイルを検索…"},
+        {"搜索机器人…", "ボットを検索…"},
+        {"搜索模型…", "モデルを検索…"},
+        {"搜索插件…", "プラグインを検索…"},
+        {"搜索人设…", "ペルソナを検索…"},
+        {"搜索知识库…", "ナレッジベースを検索…"},
+        {"手机直跑 · 不用服务器", "スマホで直接実行 · サーバー不要"},
+    };
+    static final String TW_CHARS = "简簡体體这這里裡个個们們为為与與对對时時间間设設关關开開闭閉启啟动動态態选選择擇项項页頁图圖标標识識认認证證码碼号號帐賬户戶录錄单單双雙击擊点點扫掃连連断斷网網络絡线線蓝藍绿綠红紅黄黃浅淺颜顏题題观觀确確验驗检檢测測调調错錯误誤报報记記忆憶载載导導备備还還删刪缓緩储儲内內盘盤电電压壓唤喚锁鎖权權许許员員账賬钥鑰会會话話讯訊志誌统統数數据據库庫来來务務试試语語屉屜组組扩擴机機总總览覽称稱长長适適详詳创創头頭历歷圆圓预預传傳运運溃潰诊診于於协協议議隐隱并並进進绍紹过過后後显顯强強写寫档檔飞飛书書钉釘仅僅复複执執价價发發么麼无無换換镜鏡当當义義带帶装裝没沒键鍵词詞类類从從场場现現条條欢歡暂暫败敗说說云雲猫貓鲸鯨软軟计計视視频頻细細准準业業";
+    static Map<String, String> i18nMap(String[][] pairs) {
+        Map<String, String> m = new HashMap<String, String>();
+        for (String[] p : pairs) m.put(p[0], p[1]);
+        return m;
+    }
+    static java.util.List<String[]> i18nPhrases(String[][] pairs) {
+        java.util.List<String[]> list =
+                new ArrayList<String[]>(java.util.Arrays.asList(pairs));
+        java.util.Collections.sort(list, new java.util.Comparator<String[]>() {
+            public int compare(String[] a, String[] b) {
+                return b[0].length() - a[0].length();
+            }
+        });
+        return list;
+    }
+    static final Map<String, String> I18N_EN_MAP = i18nMap(I18N_EN);
+    static final Map<String, String> I18N_JA_MAP = i18nMap(I18N_JA);
+    static final java.util.List<String[]> I18N_EN_PHRASES =
+            i18nPhrases(I18N_EN_PHRASE);
+    static final java.util.List<String[]> I18N_JA_PHRASES =
+            i18nPhrases(I18N_JA);
+    String toTraditional(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            int idx = TW_CHARS.indexOf(c);
+            if (idx >= 0 && idx % 2 == 0 && idx + 1 < TW_CHARS.length())
+                sb.append(TW_CHARS.charAt(idx + 1));
+            else sb.append(c);
+        }
+        return sb.toString()
+                .replace("軟件", "軟體").replace("網絡", "網路")
+                .replace("默認", "預設").replace("配置文件", "設定檔")
+                .replace("機器人", "機器人").replace("數據", "資料")
+                .replace("日誌", "日誌").replace("視頻", "影片")
+                .replace("信息", "資訊").replace("用戶", "使用者");
+    }
+    /** 界面字符串翻译入口（tv/btn/弹窗/toast 等统一走这里）。 */
+    String tr(String s) {
+        if (s == null || s.length() == 0) return s;
+        String lang = uiLang();
+        if ("zh".equals(lang)) return s;
+        // 语言名本身不翻译
+        if ("简体中文".equals(s) || "繁體中文".equals(s)
+                || "日本語".equals(s) || "English".equals(s)) return s;
+        boolean hasZh = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) { hasZh = true; break; }
+        }
+        if (!hasZh) return s;
+        if ("zh-TW".equals(lang)) return toTraditional(s);
+        if (s.length() > 600) return s; // 协议/更新日志/日志长文本不机翻
+        Map<String, String> exact = "ja".equals(lang)
+                ? I18N_JA_MAP : I18N_EN_MAP;
+        String hit = exact.get(s);
+        if (hit != null) return hit;
+        java.util.List<String[]> phrases = "ja".equals(lang)
+                ? I18N_JA_PHRASES : I18N_EN_PHRASES;
+        String out = s;
+        for (String[] p : phrases)
+            if (out.contains(p[0])) out = out.replace(p[0], p[1]);
+        if ("ja".equals(lang)) {
+            out = out.replace("（", "(").replace("）", ")")
+                    .replace("：", ": ").replace("，", "、")
+                    .replace("。", "。");
+        }
+        return out;
+    }
+    CharSequence tr(CharSequence s) {
+        return s == null ? null : tr(s.toString());
     }
     void optionsMenuDialog(View anchor) {
         if (optionsPopup != null && optionsPopup.isShowing()) {
-            optionsPopup.dismiss();
+            dismissOptionsAnimated(null);
             return;
         }
         final LinearLayout menu = new LinearLayout(this);
@@ -1742,28 +3549,22 @@ public class MainActivity extends Activity {
                 ThemePalette.modeLabel(themeMode()), true, false, null);
         // 取主题行右侧箭头，展开时翻转方向。
         themeChevron[0] = (ImageView) themeRow.getChildAt(themeRow.getChildCount() - 1);
+        pressFeedback(themeRow, 0.98f);
         themeRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                boolean open = themeBox.getVisibility() != View.VISIBLE;
-                if (open) {
-                    themeBox.setVisibility(View.VISIBLE);
-                    themeBox.setAlpha(0f);
-                    themeBox.setTranslationY(-dp(6));
-                    themeBox.animate().alpha(1f).translationY(0)
-                            .setDuration(150).start();
-                } else {
-                    themeBox.setVisibility(View.GONE);
-                }
+                boolean open = themeBox.getVisibility() != View.VISIBLE
+                        || themeBox.getAlpha() < 0.5f;
+                toggleExpand(themeBox, open);
                 if (themeChevron[0] != null)
                     themeChevron[0].animate().rotation(open ? 90f : 0f)
-                            .setDuration(150).start();
+                            .setDuration(200).setInterpolator(DECEL).start();
             }
         });
         menu.addView(themeRow);
         String[][] modes = {
                 {ThemePalette.MODE_LIGHT, t("浅色", "Light"), "ic_sun"},
                 {ThemePalette.MODE_DARK, t("深色", "Dark"), "ic_moon"},
-                {ThemePalette.MODE_SYSTEM, t("跟随系统", "System"), "ic_contrast"}};
+                {ThemePalette.MODE_SYSTEM, t("跟随系统", "System"), "ic_sync"}};
         for (int i = 0; i < modes.length; i++) {
             final String mode = modes[i][0];
             boolean current = mode.equals(themeMode());
@@ -1780,34 +3581,33 @@ public class MainActivity extends Activity {
         final LinearLayout langBox = new LinearLayout(this);
         langBox.setOrientation(LinearLayout.VERTICAL);
         langBox.setVisibility(View.GONE);
-        LinearLayout languageRow = optionsMenuRow("ic_globe",
-                t("语言", "Language"),
-                "en".equals(uiLang()) ? "English" : "简体中文",
-                true, false, null);
+        LinearLayout languageRow = optionsMenuRow("ic_translate",
+                t("语言", "Language"), langLabel(uiLang()), true, false, null);
+        final ImageView langChevron = (ImageView) languageRow.getChildAt(
+                languageRow.getChildCount() - 1);
+        pressFeedback(languageRow, 0.98f);
         languageRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                langBox.setVisibility(langBox.getVisibility()
-                        != View.VISIBLE ? View.VISIBLE : View.GONE);
+                boolean open = langBox.getVisibility() != View.VISIBLE
+                        || langBox.getAlpha() < 0.5f;
+                toggleExpand(langBox, open);
+                langChevron.animate().rotation(open ? 90f : 0f)
+                        .setDuration(200).setInterpolator(DECEL).start();
             }
         });
         menu.addView(languageRow);
-        String[][] langs = {{"zh", "简体中文"}, {"en", "English"}};
+        String[][] langs = {{"zh", "简体中文"}, {"zh-TW", "繁體中文"},
+                {"ja", "日本語"}, {"en", "English"}};
         for (int i = 0; i < langs.length; i++) {
             final String lang = langs[i][0];
-            langBox.addView(optionsMenuSubRow("ic_globe", langs[i][1], null,
+            langBox.addView(optionsMenuSubRow("ic_translate", langs[i][1], null,
                     lang.equals(uiLang()), new Runnable() {
-                        public void run() {
-                            core.setCfg("language", lang);
-                            toast("en".equals(lang)
-                                    ? "Language: English (menu labels)"
-                                    : "语言：简体中文");
-                            showTab(tab);
-                        }
+                        public void run() { setLanguage(lang); }
                     }));
         }
         menu.addView(langBox);
         menu.addView(optionsMenuDivider());
-        menu.addView(optionsMenuRow("ic_update", t("检查更新", "Check for updates"), null, false, false,
+        menu.addView(optionsMenuRow("ic_arrow_up_circle", t("检查更新", "Check for updates"), null, false, false,
                 new Runnable() { public void run() { showTab(11); } }));
         menu.addView(optionsMenuDivider());
         menu.addView(optionsMenuRow("ic_user", t("修改账户", "Change account"), null, false, false,
@@ -1831,14 +3631,23 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 21) popup.setElevation(dp(12));
         popup.setOnDismissListener(new PopupWindow.OnDismissListener() {
             public void onDismiss() {
-                if (optionsPopup == popup) optionsPopup = null;
+                if (optionsPopup == popup) {
+                    optionsPopup = null;
+                    optionsMenuView = null;
+                }
             }
         });
         optionsPopup = popup;
+        optionsMenuView = menu;
         menu.setAlpha(0f);
-        menu.setTranslationY(-dp(8));
+        menu.setTranslationY(-dp(10));
+        menu.setScaleX(0.94f); menu.setScaleY(0.94f);
+        menu.setPivotX(width);
+        menu.setPivotY(0);
         popup.showAsDropDown(anchor, 0, dp(6), Gravity.END);
-        menu.animate().alpha(1f).translationY(0).setDuration(160).start();
+        menu.animate().alpha(1f).translationY(0).scaleX(1f).scaleY(1f)
+                .setDuration(220).setInterpolator(OVERSHOOT).start();
+        staggerChildren(menu, 10, 40, 26, 8, 220);
     }
     /** 选项菜单一行：左图标 + 文字，右侧可放当前值 / 箭头 / 对勾。 */
     LinearLayout optionsMenuRow(String icon, String label, String right,
@@ -1863,11 +3672,11 @@ public class MainActivity extends Activity {
             c.setLayoutParams(cp);
             r.addView(c);
         }
+        pressFeedback(r, 0.98f);
         if (action != null) {
             r.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    if (optionsPopup != null) optionsPopup.dismiss();
-                    action.run();
+                    dismissOptionsAnimated(action);
                 }
             });
         }
@@ -1892,10 +3701,11 @@ public class MainActivity extends Activity {
             check.setLayoutParams(cp);
             r.addView(check);
         }
+        pressFeedback(r, 0.98f);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (optionsPopup != null) optionsPopup.dismiss();
-                action.run();
+                popView(v);
+                dismissOptionsAnimated(action);
             }
         });
         return r;
@@ -2003,13 +3813,15 @@ public class MainActivity extends Activity {
         section("更新日志");
         final LinearLayout logCard = card();
         final TextView logText = tv("加载中…", 14, INK, false);
+        final LinearLayout logLoading = loadingPlaceholder("正在获取更新日志…");
+        logCard.addView(logLoading);
         logText.setTextIsSelectable(true);
         logCard.addView(logText);
         pageBox.addView(logCard);
         section("版本列表");
         final LinearLayout listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        listBox.addView(tv("加载中…", 13, MUTED, false));
+        listBox.addView(loadingPlaceholder("正在获取版本列表…"));
         pageBox.addView(listBox);
         final boolean includePre = core.cfgB("updatePrerelease", false);
         preSw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
@@ -2024,28 +3836,29 @@ public class MainActivity extends Activity {
                 handler.post(new Runnable() {
                     public void run() {
                         if (tab != 11) return;
+                        logCard.removeView(logLoading);
                         listBox.removeAllViews();
                         if (!"ok".equals(o.optString("state", ""))) {
-                            bannerText.setText(o.optString("message", "检查更新失败。"));
-                            logText.setText("暂时拿不到更新日志，检查网络后点重新检查。");
+                            setTextFade(bannerText, tr(o.optString("message", "检查更新失败。")));
+                            setTextFade(logText, tr("暂时拿不到更新日志，检查网络后点重新检查。"));
                             listBox.addView(tv("版本列表加载失败。", 13, MUTED, false));
                             return;
                         }
                         org.json.JSONArray list = o.optJSONArray("releases");
                         if (list == null || list.length() == 0) {
-                            bannerText.setText("仓库还没有发布版本。");
-                            logText.setText("暂无更新日志。");
+                            setTextFade(bannerText, tr("仓库还没有发布版本。"));
+                            setTextFade(logText, tr("暂无更新日志。"));
                             listBox.addView(tv("暂无版本。", 13, MUTED, false));
                             return;
                         }
                         String cachedNote = o.optBoolean("cached", false)
                                 ? "\n" + o.optString("message", "") : "";
                         if (o.optBoolean("hasNew", false))
-                            bannerText.setText("有新版本 " + o.optString("latestTag", "")
-                                    + " 可用，在下面版本列表点查看，应用内下载安装。" + cachedNote);
+                            setTextFade(bannerText, tr("有新版本 " + o.optString("latestTag", "")
+                                    + " 可用，在下面版本列表点查看，应用内下载安装。") + cachedNote);
                         else
-                            bannerText.setText("已是最新版本（当前 v" + Core.APP_VERSION
-                                    + "，仓库最新 " + o.optString("latestTag", "") + "）。" + cachedNote);
+                            setTextFade(bannerText, tr("已是最新版本（当前 v" + Core.APP_VERSION
+                                    + "，仓库最新 " + o.optString("latestTag", "") + "）。") + cachedNote);
                         org.json.JSONObject first = list.optJSONObject(0);
                         String body = first == null ? "" : first.optString("body", "").trim();
                         if (body.length() > 1200)
@@ -2076,6 +3889,8 @@ public class MainActivity extends Activity {
                             c.addView(view);
                             listBox.addView(c);
                         }
+                        staggerChildren(listBox, 8, 30, 35, 12, 250);
+                        addPressFeedbackRecursive(listBox);
                     }
                 });
             }
@@ -2199,13 +4014,29 @@ public class MainActivity extends Activity {
                                 public void run() {
                                     int pct = tt > 0
                                             ? (int) (dl * 100 / tt) : 0;
-                                    bar.setProgress(pct);
-                                    status.setText("正在下载 " + apkName + "："
+                                    if (downloadProgressAnim != null)
+                                        downloadProgressAnim.cancel();
+                                    downloadProgressAnim =
+                                            android.animation.ValueAnimator
+                                                    .ofInt(bar.getProgress(), pct);
+                                    downloadProgressAnim.setDuration(260);
+                                    downloadProgressAnim.setInterpolator(DECEL);
+                                    downloadProgressAnim.addUpdateListener(
+                                            new android.animation.ValueAnimator
+                                                    .AnimatorUpdateListener() {
+                                                public void onAnimationUpdate(
+                                                        android.animation.ValueAnimator a) {
+                                                    bar.setProgress(
+                                                            (Integer) a.getAnimatedValue());
+                                                }
+                                            });
+                                    downloadProgressAnim.start();
+                                    status.setText(tr("正在下载 " + apkName + "："
                                             + String.format(Locale.US,
                                                     "%.2f / %.2f MB（%d%% · %.2f MB/s）",
                                                     dl / 1048576.0,
                                                     tt / 1048576.0, pct,
-                                                    dl / secs / 1048576.0));
+                                                    dl / secs / 1048576.0)));
                                 }
                             });
                         }
@@ -2463,25 +4294,39 @@ public class MainActivity extends Activity {
     void openDrawer() {
         drawerOpen = true;
         buildDrawer();
+        drawerMask.animate().cancel();
+        drawer.animate().cancel();
         drawerMask.setVisibility(View.VISIBLE);
         drawerMask.setAlpha(0f);
-        drawerMask.animate().alpha(1f).setDuration(220).start();
+        drawerMask.animate().alpha(1f).setDuration(260)
+                .setInterpolator(DECEL).start();
         drawer.setVisibility(View.VISIBLE);
         drawer.setTranslationX(-dp(drawerWidthDp));
-        drawer.animate().translationX(0).setDuration(260)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+        drawer.setAlpha(0.96f);
+        drawer.animate().translationX(0).alpha(1f).setDuration(280)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
                 .start();
+        staggerChildrenX(drawerBox, 16);
     }
     void closeDrawer() {
+        if (!drawerOpen && drawer.getVisibility() != View.VISIBLE) return;
         drawerOpen = false;
-        drawerMask.animate().alpha(0f).setDuration(200)
+        drawerMask.animate().cancel();
+        drawer.animate().cancel();
+        drawerMask.animate().alpha(0f).setDuration(220)
+                .setInterpolator(DECEL)
                 .withEndAction(new Runnable() {
-                    public void run() { drawerMask.setVisibility(View.GONE); }
+                    public void run() {
+                        if (!drawerOpen) drawerMask.setVisibility(View.GONE);
+                    }
                 }).start();
-        drawer.animate().translationX(-dp(drawerWidthDp)).setDuration(230)
-                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+        drawer.animate().translationX(-dp(drawerWidthDp)).alpha(0.96f)
+                .setDuration(240)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.4f))
                 .withEndAction(new Runnable() {
-                    public void run() { drawer.setVisibility(View.GONE); }
+                    public void run() {
+                        if (!drawerOpen) drawer.setVisibility(View.GONE);
+                    }
                 }).start();
     }
     void buildDrawer() {
@@ -2521,16 +4366,16 @@ public class MainActivity extends Activity {
         try { taskCount = core.tasks().length(); } catch (Exception ignored) {}
         drawerGroup(box, "系统");
         drawerItem(box, "ic_home", "总览", "", 0, null, -1);
-        drawerItem(box, "ic_users", "机器人",
+        drawerItem(box, "ic_bot", "机器人",
                 online > 0 ? online + " 在线" : "", 1, "platform-bots", 10);
-        drawerItem(box, "ic_cpu", "模型提供商", "", 8, "providers", -1);
-        drawerItem(box, "ic_plugin", "插件",
+        drawerItem(box, "ic_box", "模型提供商", "", 8, "providers", -1);
+        drawerItem(box, "ic_puzzle", "插件",
                 pluginsOn > 0 ? String.valueOf(pluginsOn) : "", 4, null, 0);
-        drawerItem(box, "ic_folder", "配置文件", "", 3, "platform-configs", 12);
-        drawerItem(box, "ic_data", "数据与日志", "", 6, "diagnostics", -1);
+        drawerItem(box, "ic_sliders", "配置文件", "", 3, "platform-configs", 12);
+        drawerItem(box, "ic_database", "数据与日志", "", 6, "diagnostics", -1);
         drawerGroup(box, "扩展");
-        drawerItem(box, "ic_user", "人格设定", "", 2, "platform-personas", 11);
-        drawerItem(box, "ic_book", "知识库", "", 9, "knowledge", -1);
+        drawerItem(box, "ic_heart", "人格设定", "", 2, "platform-personas", 11);
+        drawerItem(box, "ic_book_search", "知识库", "", 9, "knowledge", -1);
         drawerItem(box, "ic_clock", "未来任务",
                 taskCount > 0 ? String.valueOf(taskCount) : "", 10, "tasks", -1);
 
@@ -2543,6 +4388,7 @@ public class MainActivity extends Activity {
         box.addView(ver);
 
         ds.addView(box);
+        drawerBox = box;
         drawer.addView(ds, new LinearLayout.LayoutParams(-1, -1));
     }
     void drawerGroup(LinearLayout box, String s) {
@@ -2572,6 +4418,13 @@ public class MainActivity extends Activity {
             r.addView(tag(desc, selected ? 0 : 3));
         } else {
             r.addView(iconView("ic_chevron_right", 18, MUTED));
+        }
+        pressFeedback(r, 0.98f);
+        if (selected) {
+            final View tile = r.getChildAt(0);
+            tile.post(new Runnable() {
+                public void run() { popView(tile); }
+            });
         }
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -2614,8 +4467,13 @@ public class MainActivity extends Activity {
         if (pageBuilt && scroll != null && tab >= 0 && tab < 12)
             tabScrollY[tab] = scroll.getScrollY();
         final int fromTab = tab;
+        final boolean pageChanged = idx != fromTab || !pageBuilt;
+        animateStatsNext = pageChanged;
         tab = idx;
-        if (subtitleView != null) subtitleView.setText(PAGE_NAMES[idx]);
+        if (subtitleView != null) {
+            if (pageChanged) setTextFade(subtitleView, tr(PAGE_NAMES[idx]));
+            else subtitleView.setText(tr(PAGE_NAMES[idx]));
+        }
         anchors.clear();
         homeCtlTitle = null; homeCtlTag = null; homeCtlDesc = null;
         homeStartBtn = null; homeRestartBtn = null; homeStopBtn = null;
@@ -2635,27 +4493,51 @@ public class MainActivity extends Activity {
         else if (idx == 10) pageFutureTasks();
         else pageUpdate();
         pageBuilt = true;
-        if (pluginFabView != null)
-            pluginFabView.setVisibility(idx == 4 && extPane == 0
-                    ? View.VISIBLE : View.GONE);
-        // 页面切换动画：按方向轻滑 + 淡入；卡片逐个入场
-        if (idx != fromTab) {
+        if (pluginFabView != null) {
+            boolean showFab = idx == 4 && extPane == 0;
+            boolean wasVisible = pluginFabView.getVisibility() == View.VISIBLE;
+            pluginFabView.setVisibility(showFab ? View.VISIBLE : View.GONE);
+            if (showFab && !wasVisible) {
+                pluginFabView.animate().cancel();
+                pluginFabView.setAlpha(0f);
+                pluginFabView.setTranslationY(dp(24));
+                pluginFabView.setScaleX(0.85f);
+                pluginFabView.setScaleY(0.85f);
+                pluginFabView.animate().alpha(1f).translationY(0)
+                        .scaleX(1f).scaleY(1f)
+                        .setStartDelay(120).setDuration(280)
+                        .setInterpolator(OVERSHOOT).start();
+            }
+        }
+        // 页面切换动画：按抽屉顺序方向滑入+淡入；卡片/列表行错峰上浮
+        // 同页刷新只做轻量错峰，避免每次操作整页闪烁
+        pageBox.animate().cancel();
+        if (pageChanged) {
+            int dir = drawerRank(idx) >= drawerRank(fromTab) ? 1 : -1;
             pageBox.setAlpha(0f);
-            pageBox.setTranslationX(dp(idx > fromTab ? 26 : -26));
-            pageBox.animate().alpha(1f).translationX(0).setDuration(240)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                    .start();
+            pageBox.setTranslationX(dp(30 * dir));
+            pageBox.animate().alpha(1f).translationX(0).setDuration(260)
+                    .setInterpolator(DECEL).start();
+        } else {
+            pageBox.setAlpha(1f);
+            pageBox.setTranslationX(0);
         }
-        for (int i = 0; i < pageBox.getChildCount(); i++) {
+        staggerChildren(pageBox, pageChanged ? 14 : 9, 20,
+                pageChanged ? 26 : 18, pageChanged ? 14 : 8,
+                pageChanged ? 250 : 210);
+        // 卡片内部行再错峰一层（只前几张卡、每卡限 6 行，防卡顿）
+        int nestedCards = 0;
+        for (int i = 0; i < pageBox.getChildCount() && nestedCards < 5; i++) {
             View child = pageBox.getChildAt(i);
-            child.setAlpha(0f);
-            child.setTranslationY(dp(14));
-            child.animate().alpha(1f).translationY(0)
-                    .setStartDelay(Math.min(i * 35L, 280L))
-                    .setDuration(260)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                    .start();
+            if (child instanceof LinearLayout
+                    && !"tabrow".equals(child.getTag())
+                    && ((LinearLayout) child).getChildCount() > 1) {
+                staggerChildren((LinearLayout) child, 6, 60 + i * 26L,
+                        20, 8, 220);
+                nestedCards++;
+            }
         }
+        addPressFeedbackRecursive(pageBox);
         final String target = pendingAnchor;
         pendingAnchor = null;
         final int restoreY = tabScrollY[idx];
@@ -2681,9 +4563,9 @@ public class MainActivity extends Activity {
         if (!core.running) return "—";
         long up = System.currentTimeMillis() - core.startAt;
         long sec = up / 1000;
-        if (sec < 60) return sec + "秒";
-        if (sec < 3600) return (sec / 60) + "分" + (sec % 60) + "秒";
-        return (sec / 3600) + "小时" + ((sec % 3600) / 60) + "分";
+        if (sec < 60) return sec + tr("秒");
+        if (sec < 3600) return (sec / 60) + tr("分") + (sec % 60) + tr("秒");
+        return (sec / 3600) + tr("小时") + ((sec % 3600) / 60) + tr("分");
     }
     String serverDescText() {
         String ip = core.lanIp();
@@ -2708,9 +4590,9 @@ public class MainActivity extends Activity {
     void updateHomeDynamic() {
         if (homeCtlTitle == null) return;
         boolean running = core.running;
-        homeCtlTitle.setText(running ? "SkyBOT正在运行" : "SkyBOT已停止");
+        pulseText(homeCtlTitle, tr(running ? "SkyBOT正在运行" : "SkyBOT已停止"));
         if (homeCtlTag != null) {
-            homeCtlTag.setText(running ? "运行正常" : "已停止");
+            pulseText(homeCtlTag, tr(running ? "运行正常" : "已停止"));
             homeCtlTag.setTextColor(running ? pal.success : MUTED);
             homeCtlTag.setBackground(round(running ? pal.successBg : pal.grayBg, 999));
         }
@@ -2718,23 +4600,14 @@ public class MainActivity extends Activity {
             homeCtlDesc.setText(running ? serverDescText()
                     : "点启动后 SkyBOT 就开始运行：QQ 个人号连接端口开始监听，"
                     + "微信 / QQ / Discord / 插件按已启用状态连接。");
-        if (homeStartBtn != null) {
-            homeStartBtn.setEnabled(!running);
-            homeStartBtn.setAlpha(running ? 0.45f : 1f);
-        }
-        if (homeRestartBtn != null) {
-            homeRestartBtn.setEnabled(running);
-            homeRestartBtn.setAlpha(running ? 1f : 0.45f);
-        }
-        if (homeStopBtn != null) {
-            homeStopBtn.setEnabled(running);
-            homeStopBtn.setAlpha(running ? 1f : 0.45f);
-        }
+        setEnabledAnimated(homeStartBtn, !running);
+        setEnabledAnimated(homeRestartBtn, running);
+        setEnabledAnimated(homeStopBtn, running);
         int connected = core.botOnlineCount();
         if (homeConnectedVal != null)
             homeConnectedVal.setText(String.valueOf(connected));
         if (homeTodayVal != null)
-            homeTodayVal.setText(String.valueOf(core.todayMsg.get()));
+            pulseText(homeTodayVal, String.valueOf(core.todayMsg.get()));
         if (homeExtVal != null)
             homeExtVal.setText(String.valueOf(
                     core.pluginCount() + countEnabledExtPlugins()));
@@ -2744,7 +4617,15 @@ public class MainActivity extends Activity {
     // ---------- 首页 ----------
     LinearLayout statCard(String num, String lab, String sub) {
         LinearLayout c = card();
-        c.addView(tv(num, 25, ACCENT_DARK, true));
+        TextView numView = tv(num, 25, ACCENT_DARK, true);
+        c.addView(numView);
+        if (animateStatsNext && num != null
+                && num.matches("[0-9][0-9,]*")) {
+            try {
+                long v = Long.parseLong(num.replace(",", ""));
+                if (v > 0) countUp(numView, v, num.contains(","));
+            } catch (Exception ignored) {}
+        }
         c.addView(tv(lab, 12, MUTED, false));
         if (sub != null && sub.length() > 0) c.addView(tv(sub, 12, MUTED, false));
         return c;
@@ -2775,23 +4656,40 @@ public class MainActivity extends Activity {
         return v;
     }
     /** AstrBot 式横向标签行：选中胶囊高亮，点了回调切页内标签。 */
-    void tabRow(String[] labels, int selected, final java.util.function.IntConsumer onPick) {
-        // 页签等宽平分、超出一行自动换行，不横向滚动，
-        // 避免最右边页签被切一半（0.1.5 修插件页截图）。
+    void tabRow(String[] labels, int selected,
+                final java.util.function.IntConsumer onPick) {
+        tabRow(labels, null, selected, onPick);
+    }
+    /**
+     * 横向标签行：等宽平分、超出一行换行；选中胶囊 + 底部指示条
+     * 从上次选中位置滑动过来（页面重建后按方向补间），可带图标。
+     */
+    void tabRow(String[] labels, String[] icons, int selected,
+                final java.util.function.IntConsumer onPick) {
+        String key = "tab:" + java.util.Arrays.toString(labels);
+        Integer prev = segmentPrev.get(key);
+        segmentPrev.put(key, selected);
+        final int prevIdx = prev == null ? selected : prev;
         int perRow = labels.length <= 4 ? Math.max(labels.length, 1) : 3;
         for (int start = 0; start < labels.length; start += perRow) {
             LinearLayout tabs = row();
             int end = Math.min(start + perRow, labels.length);
+            Button selectedBtn = null;
             for (int i = start; i < end; i++) {
                 final int idx = i;
-                Button b = btn(labels[i], i == selected);
+                Button b = icons != null && i < icons.length
+                        && icons[i] != null
+                        ? btnIcon(labels[i], icons[i], i == selected)
+                        : btn(labels[i], i == selected);
                 if (i != selected) b.setBackground(cardBg());
+                else selectedBtn = b;
                 b.setMinHeight(dp(46));
                 b.setMinWidth(0);
                 b.setTextSize(13 * fontScale);
                 b.setPadding(dp(6), dp(8), dp(6), dp(8));
                 b.setSingleLine(true);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                LinearLayout.LayoutParams lp =
+                        new LinearLayout.LayoutParams(0, -2, 1);
                 lp.setMargins(0, dp(6), i < end - 1 ? dp(8) : 0,
                         end >= labels.length ? dp(12) : dp(2));
                 b.setLayoutParams(lp);
@@ -2800,7 +4698,45 @@ public class MainActivity extends Activity {
                 });
                 tabs.addView(b);
             }
-            pageBox.addView(tabs);
+            if (selectedBtn == null) {
+                tabs.setTag("tabrow");
+                pageBox.addView(tabs);
+                continue;
+            }
+            // 指示条覆盖层：定位到选中按钮底部，从上次列位置滑入
+            FrameLayout wrap = new FrameLayout(this);
+            wrap.setTag("tabrow");
+            wrap.addView(tabs, new FrameLayout.LayoutParams(-1, -2));
+            final View indicator = new View(this);
+            indicator.setBackground(round(ACCENT, 999));
+            indicator.setAlpha(0f);
+            wrap.addView(indicator, new FrameLayout.LayoutParams(dp(28), dp(3)));
+            pageBox.addView(wrap);
+            final Button selBtn = selectedBtn;
+            final int col = selected - start;
+            final int prevCol = Math.max(0, Math.min(perRow - 1,
+                    prevIdx - start));
+            final int prevRowStart = (prevIdx / perRow) * perRow;
+            final boolean sameRow = prevRowStart == start;
+            wrap.post(new Runnable() {
+                public void run() {
+                    if (selBtn.getWidth() <= 0) return;
+                    FrameLayout.LayoutParams ilp =
+                            (FrameLayout.LayoutParams) indicator.getLayoutParams();
+                    ilp.gravity = Gravity.TOP | Gravity.LEFT;
+                    ilp.leftMargin = selBtn.getLeft()
+                            + (selBtn.getWidth() - dp(28)) / 2;
+                    ilp.topMargin = selBtn.getBottom() - dp(3);
+                    indicator.setLayoutParams(ilp);
+                    int dx = sameRow
+                            ? (prevCol - col) * (selBtn.getWidth() + dp(8)) : 0;
+                    indicator.setTranslationX(dx);
+                    indicator.setAlpha(dx == 0 ? 0f : 1f);
+                    indicator.animate().alpha(1f).translationX(0)
+                            .setDuration(260).setInterpolator(DECEL).start();
+                    if (prevIdx != selected) popView(selBtn);
+                }
+            });
         }
     }
     /** AstrBot 式下拉选择器按钮：左图标+名字+说明，右下拉箭头。 */
@@ -2875,6 +4811,7 @@ public class MainActivity extends Activity {
         Button stop = dangerBtn("关闭");
         homeStartBtn = start; homeRestartBtn = restart; homeStopBtn = stop;
         start.setEnabled(!running); restart.setEnabled(running); stop.setEnabled(running);
+        if (!running) pulsePrimary(start);
         if (!running) { restart.setAlpha(0.45f); stop.setAlpha(0.45f); }
         else start.setAlpha(0.45f);
         start.setOnClickListener(new View.OnClickListener() {
@@ -2974,6 +4911,7 @@ public class MainActivity extends Activity {
         r.addView(mark, 0);
         ((LinearLayout) r.getChildAt(1)).setPadding(dp(10), 0, 0, 0);
         r.addView(tag(done ? "已完成" : "去配置", done ? 1 : 0));
+        pressFeedback(r, 0.985f);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { go(page, anchorName); }
         });
@@ -2982,6 +4920,7 @@ public class MainActivity extends Activity {
     LinearLayout resourceRow(String title, String desc, final String url) {
         LinearLayout r = featureRow(title, desc);
         r.addView(tv("›", 20, MUTED, false));
+        pressFeedback(r, 0.985f);
         r.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (url != null) {
@@ -3111,15 +5050,14 @@ public class MainActivity extends Activity {
         final TextView chev = tv(openDefault ? "收起" : "展开", 12, ACCENT_DARK, true);
         chev.setPadding(dp(10), dp(6), 0, dp(6));
         head.addView(chev);
+        pressFeedback(head, 0.99f);
         head.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                boolean open = body.getVisibility() != View.VISIBLE;
-                body.setVisibility(open ? View.VISIBLE : View.GONE);
-                chev.setText(open ? "收起" : "展开");
-                if (open) {
-                    body.setAlpha(0f);
-                    body.animate().alpha(1f).setDuration(200).start();
-                }
+                boolean open = body.getVisibility() != View.VISIBLE
+                        || body.getAlpha() < 0.5f;
+                chev.setText(tr(open ? "收起" : "展开"));
+                popView(chev);
+                toggleExpand(body, open);
             }
         });
         parent.addView(head);
@@ -3153,17 +5091,14 @@ public class MainActivity extends Activity {
         head.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
         final TextView chev = tv(expanded.contains(id) ? "收起" : "展开", 12, ACCENT_DARK, true);
         head.addView(chev);
+        pressFeedback(head, 0.99f);
         head.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 boolean open = !expanded.contains(id);
                 if (open) expanded.add(id); else expanded.remove(id);
-                body.setVisibility(open ? View.VISIBLE : View.GONE);
-                chev.setText(open ? "收起" : "展开");
-                if (open) {
-                    body.setAlpha(0f);
-                    body.setTranslationY(dp(-6));
-                    body.animate().alpha(1f).translationY(0).setDuration(220).start();
-                }
+                chev.setText(tr(open ? "收起" : "展开"));
+                popView(chev);
+                toggleExpand(body, open);
             }
         });
         return head;
@@ -3499,9 +5434,9 @@ public class MainActivity extends Activity {
             final Runnable refreshAddr = new Runnable() {
                 public void run() {
                     String p = fields[0].getText().toString().trim();
-                    addrHint.setText("保存后立即切换监听。这个机器人的 LLBot / NapCat 反向 WS 地址填 ws://"
+                    addrHint.setText(tr("保存后立即切换监听。这个机器人的 LLBot / NapCat 反向 WS 地址填 ws://"
                             + core.lanIp() + ":" + (p.length() > 0 ? p : "端口")
-                            + "（兼容 OneBot v11 协议，Sky Bot 只是适配这个协议）");
+                            + "（兼容 OneBot v11 协议，Sky Bot 只是适配这个协议）"));
                 }
             };
             refreshAddr.run();
@@ -3836,7 +5771,7 @@ public class MainActivity extends Activity {
                 public void onClick(View v) {
                     lenVal[0] = "适中".equals(lenVal[0]) ? "简短"
                             : ("简短".equals(lenVal[0]) ? "详细" : "适中");
-                    lenBtn.setText(lenVal[0]);
+                    lenBtn.setText(tr(lenVal[0]));
                     try { persona.put("replyLen", lenVal[0]); }
                     catch (Exception ignored) {}
                     core.savePersonas();
@@ -4017,8 +5952,8 @@ public class MainActivity extends Activity {
                             catch (Exception ignored) {}
                             core.saveConfigs();
                             JSONObject p = core.personaById(personaId[0]);
-                            personaBtn.setText((p == null ? "人设" : Core.js(p, "name", ""))
-                                    + "（点选切换，保存后生效）");
+                            personaBtn.setText(tr((p == null ? "人设" : Core.js(p, "name", ""))
+                                    + "（点选切换，保存后生效）"));
                         }
                     }, personaId);
                 }
@@ -4056,9 +5991,9 @@ public class MainActivity extends Activity {
                                     try { config.put("kbId", kbId[0]); }
                                     catch (Exception ignored) {}
                                     core.saveConfigs();
-                                    kbBtn.setText(w == 0 ? "不使用知识库（点选）"
+                                    kbBtn.setText(tr(w == 0 ? "不使用知识库（点选）"
                                             : Core.js(kbs.get(w - 1), "name", "知识库")
-                                                    + "（点选切换，保存后生效）");
+                                                    + "（点选切换，保存后生效）"));
                                 }
                             }).show();
                 }
@@ -4083,7 +6018,7 @@ public class MainActivity extends Activity {
                 public void onClick(View v) {
                     lenVal[0] = "适中".equals(lenVal[0]) ? "简短"
                             : ("简短".equals(lenVal[0]) ? "详细" : "适中");
-                    lenBtn.setText(lenVal[0]);
+                    lenBtn.setText(tr(lenVal[0]));
                     try { config.put("replyLen", lenVal[0]); }
                     catch (Exception ignored) {}
                     core.saveConfigs();
@@ -4151,16 +6086,16 @@ public class MainActivity extends Activity {
                                     public void onClick(DialogInterface d, int w) {
                                         if (w == 0) {
                                             otherSel[oidx][0] = "";
-                                            ob.setText(otherKinds[oidx][1]
-                                                    + "：未选择（点选）");
+                                            ob.setText(tr(otherKinds[oidx][1]
+                                                    + "：未选择（点选）"));
                                         } else {
                                             JSONObject pr = provs.get(w - 1);
                                             otherSel[oidx][0] = Core.js(pr, "id", "");
-                                            ob.setText(otherKinds[oidx][1] + "："
+                                            ob.setText(tr(otherKinds[oidx][1] + "："
                                                     + Core.js(pr, "name", "提供商")
                                                     + (Core.js(pr, "model", "").trim().length() > 0
                                                             ? " · " + Core.js(pr, "model", "") : "")
-                                                    + "（点选切换，保存后生效）");
+                                                    + "（点选切换，保存后生效）"));
                                         }
                                         try { config.put(otherKinds[oidx][2],
                                                 otherSel[oidx][0]); }
@@ -4463,13 +6398,13 @@ public class MainActivity extends Activity {
                 Core.BotRuntime rt = core.runtimeOf(id);
                 if (rt == null || rt.weixin == null || pageBox == null) continue;
                 TextView status = (TextView) pageBox.findViewWithTag("wxstatus_" + id);
-                if (status != null) status.setText(rt.weixin.stateText());
+                if (status != null) status.setText(tr(rt.weixin.stateText()));
                 Button connect = (Button) pageBox.findViewWithTag("wxconnect_" + id);
                 if (connect != null) {
                     String st = rt.weixin.state();
-                    connect.setText("connected".equals(st) ? "已连接"
+                    connect.setText(tr("connected".equals(st) ? "已连接"
                             : ("stale".equals(st) || "failed".equals(st) || "expired".equals(st))
-                            ? "重新扫码" : "连接微信");
+                            ? "重新扫码" : "连接微信"));
                 }
                 View verifyRow = pageBox.findViewWithTag("wxverify_" + id);
                 if (verifyRow != null)
@@ -4514,7 +6449,9 @@ public class MainActivity extends Activity {
     void pageExt() {
         bigTitle("插件");
         String[] panes = {"插件", "pip 库", "技能", "MCP", "管理行为"};
-        tabRow(panes, extPane, new java.util.function.IntConsumer() {
+        tabRow(panes, new String[]{"ic_puzzle", "ic_package_down", "ic_zap",
+                "ic_server_network", "ic_wrench"}, extPane,
+                new java.util.function.IntConsumer() {
             public void accept(int idx) { extPane = idx; showTab(4); }
         });
         if (extPane == 0) extPlugins();
@@ -4536,10 +6473,14 @@ public class MainActivity extends Activity {
         segMarket.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { pluginTab = 1; showTab(4); }
         });
+        segInstalled.setMinHeight(dp(48));
+        segMarket.setMinHeight(dp(48));
         seg.addView(segInstalled, new LinearLayout.LayoutParams(0, -2, 1));
         seg.addView(spacer(8));
         seg.addView(segMarket, new LinearLayout.LayoutParams(0, -2, 1));
         pageBox.addView(seg);
+        animateSegmentSelection("pluginTab", pluginTab,
+                segInstalled, segMarket);
         if (pluginTab == 1) { pagePythonPlugins(); return; }
         LinearLayout card = card();
         anchor("ext-market", card);
@@ -4578,7 +6519,8 @@ public class MainActivity extends Activity {
                             x.setCompoundDrawablePadding(dp(5));
                         }
                     }
-                    renderBuiltinPlugins(listBox, search.getText().toString(), cat[0]);
+                    popView(v);
+                    renderBuiltinPlugins(listBox, search.getText().toString(), cat[0], true);
                 }
             });
             catBtns.add(b);
@@ -4597,11 +6539,11 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {
-                renderBuiltinPlugins(listBox, s.toString(), cat[0]);
+                renderBuiltinPlugins(listBox, s.toString(), cat[0], false);
             }
             public void afterTextChanged(android.text.Editable s) {}
         });
-        renderBuiltinPlugins(listBox, "", "all");
+        renderBuiltinPlugins(listBox, "", "all", false);
         pageBox.addView(card);
 
         pagePythonPlugins();
@@ -4616,7 +6558,8 @@ public class MainActivity extends Activity {
         try { startActivityForResult(i, REQ_PLUGIN_IMPORT); }
         catch (Exception e) { toast("打不开文件选择器：" + e.getMessage()); }
     }
-    void renderBuiltinPlugins(LinearLayout listBox, String query, String cat) {
+    void renderBuiltinPlugins(LinearLayout listBox, String query, String cat,
+                              boolean animate) {
         listBox.removeAllViews();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.CHINA);
         int shown = 0;
@@ -4653,6 +6596,7 @@ public class MainActivity extends Activity {
         if (shown == 0) listBox.addView(emptyState("没找到这个插件，换个关键词或分类试试"));
         listBox.addView(tv("共 " + shown + " 个功能 · 已启用内置 " + core.pluginCount() + " 个",
                 12, MUTED, false), 0);
+        if (animate) staggerChildren(listBox, 10, 20, 24, 10, 230);
     }
 
     // ---------- pip 库（纯 Python 第三方库） ----------
@@ -4688,7 +6632,7 @@ public class MainActivity extends Activity {
             mb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     core.setCfg("pipIndexUrl", url);
-                    mirrorText.setText("当前：" + url);
+                    mirrorText.setText(tr("当前：") + url);
                     for (int j = 0; j < mirrorBtns.length; j++)
                         styleBtn(mirrorBtns[j], mirrors[j].equals(url));
                     toast("镜像源已切换");
@@ -4722,7 +6666,7 @@ public class MainActivity extends Activity {
                         .setPositiveButton("确认安装", new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 installBtn.setEnabled(false);
-                                pipLog.setText("正在安装 " + text + " …\n");
+                                pipLog.setText(tr("正在安装 " + text + " …\n"));
                                 new Thread(new Runnable() { public void run() {
                                     try {
                                         core.pluginManager.pipInstall(specs, index,
@@ -4912,7 +6856,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 final String u = url.getText().toString().trim();
                 if (u.length() == 0) { toast("先填连接地址"); return; }
-                result.setText("测试中…");
+                result.setText(tr("测试中…"));
                 new Thread(new Runnable() {
                     public void run() {
                         String msg;
@@ -4928,7 +6872,7 @@ public class MainActivity extends Activity {
                         }
                         final String fmsg = msg;
                         handler.post(new Runnable() {
-                            public void run() { result.setText(fmsg); }
+                            public void run() { result.setText(tr(fmsg)); }
                         });
                     }
                 }).start();
@@ -5047,11 +6991,11 @@ public class MainActivity extends Activity {
         final Button platformBtn = btn("本机通知", false);
         platformBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if ("local".equals(platform[0])) { platform[0] = "wechat"; platformBtn.setText("微信 ClawBot（填微信用户ID）"); }
-                else if ("wechat".equals(platform[0])) { platform[0] = "qq"; type[0] = "private"; platformBtn.setText("QQ 个人号私聊（填QQ号）"); }
-                else if ("qq".equals(platform[0]) && "private".equals(type[0])) { type[0] = "group"; platformBtn.setText("QQ 个人号群聊（填群号）"); }
-                else if ("qq".equals(platform[0])) { platform[0] = "qqofficial"; platformBtn.setText("QQ 官方 Bot（只能本机通知）"); }
-                else { platform[0] = "local"; type[0] = "private"; platformBtn.setText("本机通知"); }
+                if ("local".equals(platform[0])) { platform[0] = "wechat"; platformBtn.setText(tr("微信 ClawBot（填微信用户ID）")); }
+                else if ("wechat".equals(platform[0])) { platform[0] = "qq"; type[0] = "private"; platformBtn.setText(tr("QQ 个人号私聊（填QQ号）")); }
+                else if ("qq".equals(platform[0]) && "private".equals(type[0])) { type[0] = "group"; platformBtn.setText(tr("QQ 个人号群聊（填群号）")); }
+                else if ("qq".equals(platform[0])) { platform[0] = "qqofficial"; platformBtn.setText(tr("QQ 官方 Bot（只能本机通知）")); }
+                else { platform[0] = "local"; type[0] = "private"; platformBtn.setText(tr("本机通知")); }
             }
         });
         create.addView(platformBtn);
@@ -5121,10 +7065,14 @@ public class MainActivity extends Activity {
                 core.setCfg("marketSource", "astrbot"); showTab(4);
             }
         });
+        segSky.setMinHeight(dp(48));
+        segAstr.setMinHeight(dp(48));
         seg.addView(segSky, new LinearLayout.LayoutParams(0, -2, 1));
         seg.addView(spacer(8));
         seg.addView(segAstr, new LinearLayout.LayoutParams(0, -2, 1));
         card.addView(seg);
+        animateSegmentSelection("marketSource", astrbot ? 1 : 0,
+                segSky, segAstr);
         card.addView(tv(astrbot
                 ? "AstrBot 官方插件市场（索引 cloud.astrbot.app）：列表显示"
                     + "名称、作者、简介和星标，点安装走 AstrBot 插件导入"
@@ -5135,6 +7083,10 @@ public class MainActivity extends Activity {
                     + "Topic：skybot-plugin，就会出现在这里；点安装走该仓库 "
                     + "Release 里的 skybot-plugin-*.zip 资产。",
                 12, MUTED, false));
+        TextView marketDesc = (TextView) card.getChildAt(card.getChildCount() - 1);
+        marketDesc.setMaxLines(3);
+        marketDesc.setEllipsize(TextUtils.TruncateAt.END);
+        marketDesc.setPadding(0, dp(8), 0, dp(4));
         if (astrbot) {
             card.addView(label("AstrBot 市场索引 URL（留空用官方源）"));
             final EditText idx = input(
@@ -5163,11 +7115,21 @@ public class MainActivity extends Activity {
                 astrbot ? pm.astrbotMarket : pm.githubMarket);
         // 搜索（AstrBot 市场条目多，先显示前 60 个，可搜索缩小范围）
         LinearLayout searchRow = row();
+        searchRow.setPadding(0, dp(6), 0, 0);
         final EditText search = input("搜索插件名 / 作者 / 简介",
                 marketSearchText, false);
-        searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams searchLp =
+                new LinearLayout.LayoutParams(0, dp(52), 1);
+        searchLp.setMargins(0, 0, 0, 0);
+        search.setLayoutParams(searchLp);
+        searchRow.addView(search);
         searchRow.addView(spacer(8));
-        Button doSearch = btn("搜索", false);
+        Button doSearch = btnIcon("搜索", "ic_book_search", false);
+        doSearch.setMinHeight(dp(52));
+        LinearLayout.LayoutParams doSearchLp =
+                new LinearLayout.LayoutParams(-2, dp(52));
+        doSearchLp.setMargins(0, 0, 0, 0);
+        doSearch.setLayoutParams(doSearchLp);
         doSearch.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 marketSearchText = search.getText().toString().trim();
@@ -5176,8 +7138,10 @@ public class MainActivity extends Activity {
         });
         searchRow.addView(doSearch);
         card.addView(searchRow);
-        Button refresh = btn(loading ? "正在获取市场…" : "刷新市场", false);
+        Button refresh = btnIcon(loading ? "正在获取市场…" : "刷新市场",
+                "ic_restart", false);
         refresh.setEnabled(!loading);
+        if (loading) refresh.setAlpha(0.45f);
         refresh.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { fetchMarketUi(true); }
         });
@@ -5192,8 +7156,9 @@ public class MainActivity extends Activity {
                 shown.add(g);
         }
         if (loading) {
-            card.addView(tv(astrbot ? "正在从 AstrBot 官方市场获取插件列表…"
-                    : "正在从 GitHub 获取插件列表…", 13, MUTED, false));
+            card.addView(loadingPlaceholder(astrbot
+                    ? "正在从 AstrBot 官方市场获取插件列表…"
+                    : "正在从 GitHub 获取插件列表…"));
         } else if (error.length() > 0) {
             card.addView(tv(error, 13, pal.danger, false));
             Button retry = btn("重试", true);
@@ -5218,24 +7183,66 @@ public class MainActivity extends Activity {
         int limit = Math.min(60, shown.size());
         for (int i = 0; i < limit; i++) {
             final PluginManager.GithubPlugin g = shown.get(i);
+            // 单列清爽卡片：左固定图标，右标题/小字/两行简介，下整宽安装按钮
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(0, dp(8), 0, dp(8));
-            item.addView(tv(g.displayName.length() > 0 ? g.displayName : g.name,
-                    15, INK, true));
+            GradientDrawable itemBg = round(INPUT_BG, 16);
+            itemBg.setStroke(dp(1), LINE);
+            item.setBackground(itemBg);
+            item.setPadding(dp(14), dp(14), dp(14), dp(12));
+            LinearLayout.LayoutParams itemLp =
+                    new LinearLayout.LayoutParams(-1, -2);
+            itemLp.setMargins(0, dp(10), 0, 0);
+            item.setLayoutParams(itemLp);
+
+            LinearLayout head = row();
+            head.setGravity(Gravity.TOP);
+            String display = g.displayName.length() > 0
+                    ? g.displayName : g.name;
+            FrameLayout icon = pluginIconView(display, g.imageUrls, 56);
+            LinearLayout.LayoutParams iconLp =
+                    new LinearLayout.LayoutParams(dp(56), dp(56));
+            iconLp.setMargins(0, 0, dp(12), 0);
+            head.addView(icon, iconLp);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView title = tvRaw(display, 16, INK, true);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(title);
             String updated = g.updatedAt.length() >= 10
                     ? g.updatedAt.substring(0, 10) : g.updatedAt;
-            item.addView(tv("作者：" + (g.owner.length() > 0 ? g.owner : "未知作者")
-                    + (g.version.length() > 0 ? " · v" + g.version : "")
-                    + " · 星标 " + g.stars
-                    + (updated.length() > 0 ? " · 更新 " + updated : "")
-                    + " · " + (astrbot ? "AstrBot 插件" : "SkyBOT 插件"),
-                    12, MUTED, false));
-            if (g.description.length() > 0)
-                item.addView(tv(g.description.length() > 220
-                        ? g.description.substring(0, 220) + "…"
-                        : g.description, 12, MUTED, false));
-            Button install = btn("安装", true);
+            StringBuilder meta = new StringBuilder();
+            meta.append(g.owner.length() > 0 ? g.owner : tr("未知作者"));
+            if (g.stars > 0) meta.append(" · ").append(tr("星标"))
+                    .append(" ").append(g.stars);
+            if (g.version.length() > 0)
+                meta.append(" · v").append(g.version);
+            if (updated.length() > 0)
+                meta.append(" · ").append(updated);
+            TextView metaView = tv(meta.toString(), 12, MUTED, false);
+            metaView.setSingleLine(true);
+            metaView.setEllipsize(TextUtils.TruncateAt.END);
+            metaView.setPadding(0, dp(3), 0, 0);
+            texts.addView(metaView);
+            if (g.description.length() > 0) {
+                TextView desc = tvRaw(g.description, 13, MUTED, false);
+                desc.setMaxLines(2);
+                desc.setEllipsize(TextUtils.TruncateAt.END);
+                desc.setLineSpacing(dp(2), 1f);
+                desc.setPadding(0, dp(6), 0, 0);
+                texts.addView(desc);
+            }
+            head.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+            item.addView(head);
+
+            Button install = btnIcon("安装", "ic_package_down", true);
+            install.setMinHeight(dp(48));
+            LinearLayout.LayoutParams installLp =
+                    new LinearLayout.LayoutParams(-1, -2);
+            installLp.setMargins(0, dp(12), 0, 0);
+            install.setLayoutParams(installLp);
             install.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     final String link = g.downloadUrl.length() > 0
@@ -5463,17 +7470,47 @@ public class MainActivity extends Activity {
             for (final PluginManager.PluginInfo m : core.pluginManager.market) {
                 LinearLayout item = new LinearLayout(this);
                 item.setOrientation(LinearLayout.VERTICAL);
-                item.setPadding(0, dp(8), 0, dp(8));
+                GradientDrawable itemBg = round(INPUT_BG, 16);
+                itemBg.setStroke(dp(1), LINE);
+                item.setBackground(itemBg);
+                item.setPadding(dp(14), dp(14), dp(14), dp(12));
+                LinearLayout.LayoutParams itemLp =
+                        new LinearLayout.LayoutParams(-1, -2);
+                itemLp.setMargins(0, dp(10), 0, 0);
+                item.setLayoutParams(itemLp);
                 PluginManager.PluginInfo local = core.pluginManager.findInstalled(m.id);
                 boolean hasUpdate = local != null
                         && PluginManager.compareVersion(m.version, local.version) > 0;
-                item.addView(tv(m.name + "  v" + m.version
+                LinearLayout head = row();
+                head.setGravity(Gravity.TOP);
+                FrameLayout icon = pluginIconView(m.name, m.imageUrls, 56);
+                LinearLayout.LayoutParams iconLp =
+                        new LinearLayout.LayoutParams(dp(56), dp(56));
+                iconLp.setMargins(0, 0, dp(12), 0);
+                head.addView(icon, iconLp);
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                TextView title = tv(m.name + "  v" + m.version
                         + (hasUpdate ? "（可更新）" : local != null ? "（已安装）" : ""),
-                        15, INK, true));
-                item.addView(tv("作者：" + (m.author.length() > 0 ? m.author : "未填写")
-                        + " · 权限：" + m.permissionText(), 12, MUTED, false));
-                if (m.description.length() > 0)
-                    item.addView(tv(m.description, 12, MUTED, false));
+                        16, INK, true);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(title);
+                TextView meta = tv("作者：" + (m.author.length() > 0 ? m.author : "未填写")
+                        + " · 权限：" + m.permissionText(), 12, MUTED, false);
+                meta.setSingleLine(true);
+                meta.setEllipsize(TextUtils.TruncateAt.END);
+                meta.setPadding(0, dp(3), 0, 0);
+                texts.addView(meta);
+                if (m.description.length() > 0) {
+                    TextView desc = tvRaw(m.description, 13, MUTED, false);
+                    desc.setMaxLines(2);
+                    desc.setEllipsize(TextUtils.TruncateAt.END);
+                    desc.setPadding(0, dp(6), 0, 0);
+                    texts.addView(desc);
+                }
+                head.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+                item.addView(head);
                 if (m.warning != null && m.warning.length() > 0)
                     item.addView(tv("命名提示：" + m.warning, 12, MUTED, false));
                 if (m.error.length() > 0) {
@@ -5519,15 +7556,35 @@ public class MainActivity extends Activity {
                     new ArrayList<PluginManager.PluginInfo>(core.pluginManager.installed)) {
                 LinearLayout item = new LinearLayout(this);
                 item.setOrientation(LinearLayout.VERTICAL);
-                item.setPadding(0, dp(8), 0, dp(8));
+                GradientDrawable itemBg = round(INPUT_BG, 16);
+                itemBg.setStroke(dp(1), LINE);
+                item.setBackground(itemBg);
+                item.setPadding(dp(14), dp(14), dp(14), dp(12));
+                LinearLayout.LayoutParams itemLp =
+                        new LinearLayout.LayoutParams(-1, -2);
+                itemLp.setMargins(0, dp(10), 0, 0);
+                item.setLayoutParams(itemLp);
                 LinearLayout r = row();
+                r.setGravity(Gravity.TOP);
+                FrameLayout icon = pluginIconView(p.name, p.imageUrls, 52);
+                LinearLayout.LayoutParams iconLp =
+                        new LinearLayout.LayoutParams(dp(52), dp(52));
+                iconLp.setMargins(0, 0, dp(12), 0);
+                r.addView(icon, iconLp);
                 LinearLayout mid = new LinearLayout(this);
                 mid.setOrientation(LinearLayout.VERTICAL);
-                mid.addView(tv(p.name + "  v" + p.version, 15, INK, true));
+                TextView pTitle = tv(p.name + "  v" + p.version, 16, INK, true);
+                pTitle.setSingleLine(true);
+                pTitle.setEllipsize(TextUtils.TruncateAt.END);
+                mid.addView(pTitle);
                 mid.addView(tv("作者：" + (p.author.length() > 0 ? p.author : "未填写")
                         + " · 权限：" + p.permissionText(), 12, MUTED, false));
-                if (p.description.length() > 0)
-                    mid.addView(tv(p.description, 12, MUTED, false));
+                if (p.description.length() > 0) {
+                    TextView pDesc = tvRaw(p.description, 13, MUTED, false);
+                    pDesc.setMaxLines(2);
+                    pDesc.setEllipsize(TextUtils.TruncateAt.END);
+                    mid.addView(pDesc);
+                }
                 if (p.error.length() > 0)
                     mid.addView(tv(p.error, 12, pal.danger, false));
                 else
@@ -5716,18 +7773,33 @@ public class MainActivity extends Activity {
         pluginPanelOverlay.addView(box, new FrameLayout.LayoutParams(-1, -1));
         pluginPanelWeb = web;
         root.addView(pluginPanelOverlay, new FrameLayout.LayoutParams(-1, -1));
+        pluginPanelOverlay.setAlpha(0f);
+        pluginPanelOverlay.setTranslationY(dp(36));
+        pluginPanelOverlay.animate().alpha(1f).translationY(0)
+                .setDuration(280).setInterpolator(DECEL).start();
+        staggerChildren(bar, 3, 80, 40, 8, 240);
         web.loadUrl(Uri.fromFile(index).toString());
     }
 
     void closePluginPanel() {
-        if (pluginPanelWeb != null) {
-            try { pluginPanelWeb.destroy(); } catch (Exception ignored) {}
-            pluginPanelWeb = null;
+        final WebView web = pluginPanelWeb;
+        final FrameLayout overlay = pluginPanelOverlay;
+        pluginPanelWeb = null;
+        pluginPanelOverlay = null;
+        if (overlay == null) {
+            if (web != null) try { web.destroy(); } catch (Exception ignored) {}
+            return;
         }
-        if (pluginPanelOverlay != null) {
-            if (root != null) root.removeView(pluginPanelOverlay);
-            pluginPanelOverlay = null;
-        }
+        overlay.animate().cancel();
+        overlay.animate().alpha(0f).translationY(dp(36))
+                .setDuration(220).setInterpolator(DECEL)
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        if (root != null) root.removeView(overlay);
+                        if (web != null)
+                            try { web.destroy(); } catch (Exception ignored) {}
+                    }
+                }).start();
     }
 
     // ---------- 插件配置表单（_conf_schema.json 原生渲染） ----------
@@ -6052,8 +8124,8 @@ public class MainActivity extends Activity {
                 chooseFromList("选择试聊配置文件", cs, new Runnable() {
                     public void run() {
                         core.setCfgCommit("activeConfigId", picked[0]);
-                        cfgPick.setText("试聊配置文件：" + core.profileName(picked[0])
-                                + "（点选切换）");
+                        cfgPick.setText(tr("试聊配置文件：" + core.profileName(picked[0])
+                                + "（点选切换）"));
                         toast("试聊已切换到这个配置文件");
                     }
                 }, picked);
@@ -6082,7 +8154,7 @@ public class MainActivity extends Activity {
                                 String cur = chatLog.getText().toString()
                                         .replace(core.botName() + "：思考中…",
                                                 core.botName() + "：" + (reply == null ? "（无回复）" : reply));
-                                chatLog.setText(cur);
+                                setTextFade(chatLog, cur);
                                 core.addMsg(t("试聊", "Try chat"), text, reply == null ? "" : reply);
                             }
                         });
@@ -6512,7 +8584,7 @@ void pageProfiles() {
         if (dataTab == 2) {
         section("日志");
         LinearLayout logCard = card();
-        final TextView logView = tv(logsText(120), 12, pal.logText, false);
+        final TextView logView = tvRaw(logsText(120), 12, pal.logText, false);
         logView.setTypeface(Typeface.MONOSPACE);
         logView.setTextIsSelectable(true);
         logCard.addView(logView);
@@ -6545,7 +8617,7 @@ void pageProfiles() {
         if (dataTab == 3) {
         section("追踪（每次消息处理）");
         LinearLayout traceCard = card();
-        TextView traceView = tv(tracesText(), 12, pal.logText, false);
+        TextView traceView = tvRaw(tracesText(), 12, pal.logText, false);
         traceView.setTypeface(Typeface.MONOSPACE);
         traceView.setTextIsSelectable(true);
         traceCard.addView(traceView);
@@ -7024,7 +9096,7 @@ void pageProfiles() {
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 core.setCfg("logLevel", levels[w]);
-                                levelBtn.setText(levels[w] + "（点选）");
+                                levelBtn.setText(tr(levels[w] + "（点选）"));
                             }
                         }).show();
             }
@@ -7089,7 +9161,7 @@ void pageProfiles() {
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 core.setCfg("githubMirrorMode", mirrorNames[w]);
-                                mirrorBtn.setText(mirrorNames[w] + "（点选）");
+                                mirrorBtn.setText(tr(mirrorNames[w] + "（点选）"));
                             }
                         }).show();
             }
@@ -7167,11 +9239,17 @@ void pageProfiles() {
         // 系统设置（照 AstrBot 设置页：顶部固定分类条 + 整页分段滚动）
         bigTitle("系统设置");
         anchor("settings", pageBox);
+        // 图标对应 AstrBot Settings.vue settingsNavItems：
+        // 常规 tune-variant / 外观 palette-outline / 网络 lan-connect /
+        // 安全 shield-lock-outline / 维护 tools / OpenAPI api / 关于 information-outline
         final String[][] cats = {
-                {"常规", "set-general"}, {"外观", "personalization"},
-                {"网络", "set-network"}, {"安全", "policy"},
-                {"维护", "backup"}, {"OpenAPI", "set-openapi"},
-                {"关于", "about"}};
+                {"常规", "set-general", "ic_tune"},
+                {"外观", "personalization", "ic_palette"},
+                {"网络", "set-network", "ic_lan"},
+                {"安全", "policy", "ic_shield_lock"},
+                {"维护", "backup", "ic_wrench"},
+                {"OpenAPI", "set-openapi", "ic_api"},
+                {"关于", "about", "ic_info"}};
         LinearLayout catBar = new LinearLayout(this);
         catBar.setOrientation(LinearLayout.VERTICAL);
         catBar.setBackground(cardBg());
@@ -7184,7 +9262,7 @@ void pageProfiles() {
             int end = Math.min(start + 4, cats.length);
             for (int i = start; i < end; i++) {
                 final String[] c = cats[i];
-                Button b = btn(c[0], false);
+                Button b = btnIcon(c[0], c[2], false);
                 b.setBackgroundColor(0);
                 b.setMinWidth(0);
                 b.setMinHeight(dp(42));
@@ -7382,7 +9460,7 @@ void pageProfiles() {
                 + "配置文件（abconf_*.json）和 SkyBOT 导出的文件，同名自动改名不覆盖。",
                 12, MUTED, false));
         final CheckBox astrSecrets = new CheckBox(this);
-        astrSecrets.setText("包含密钥（模型密钥、机器人令牌）");
+        astrSecrets.setText(tr("包含密钥（模型密钥、机器人令牌）"));
         astrSecrets.setTextSize(13 * fontScale);
         astrSecrets.setTextColor(INK);
         final TextView astrWarn = tv("默认不包含：密钥脱敏为空，导入后重新填写，"
@@ -7485,12 +9563,12 @@ void pageProfiles() {
         checkUpdate.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 core.setCfg("updateRepo", repo.getText().toString().trim());
-                updateResult.setText("检查中…");
+                updateResult.setText(tr("检查中…"));
                 new Thread(new Runnable() {
                     public void run() {
                         final String r = core.checkAppUpdate();
                         handler.post(new Runnable() {
-                            public void run() { updateResult.setText(r); }
+                            public void run() { updateResult.setText(tr(r)); }
                         });
                     }
                 }).start();
@@ -7682,12 +9760,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.5.3 正式版");
+        LinearLayout changeRow = featureRow("更新日志", "0.5.4 正式版");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.5.3 正式版\n· 修检查更新：Linux/Windows 改走 releases.atom 订阅，不吃 GitHub API 限流，报错只显示简洁中文\n· 手机浏览器控制台单列布局，设置页不再双列挤压\n· 应用内更新闭环：自动检查，点下载直接安装并自动重启（安卓装完自动拉起服务）\n· 右上角选项菜单补齐：检查更新/语言/主题/修改密码\n· 三端版本号同步 0.5.3\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.5.4 正式版\n· 修检查更新：Linux/Windows 改走 releases.atom 订阅，不吃 GitHub API 限流，报错只显示简洁中文\n· 手机浏览器控制台单列布局，设置页不再双列挤压\n· 应用内更新闭环：自动检查，点下载直接安装并自动重启（安卓装完自动拉起服务）\n· 右上角选项菜单补齐：检查更新/语言/主题/修改密码\n· 三端版本号同步 0.5.4\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"
@@ -8063,8 +10141,8 @@ void pageProfiles() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {
                 int score = AdminAccount.strength(s.toString());
-                strengthText.setText(s.length() == 0 ? "密码强度：未填写"
-                        : "密码强度：" + AdminAccount.strengthLabel(score));
+                strengthText.setText(tr(s.length() == 0 ? "密码强度：未填写"
+                        : "密码强度：" + AdminAccount.strengthLabel(score)));
             }
             public void afterTextChanged(android.text.Editable s) {}
         });

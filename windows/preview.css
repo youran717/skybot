@@ -237,14 +237,14 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   input,select,textarea{font-size:16px}
 }
 
-/* 0.5.3 手机单列：设置页 .split 内联双列也要压成单列 */
+/* 0.5.4 手机单列：设置页 .split 内联双列也要压成单列 */
 @media(max-width:860px){
   .content .split{grid-template-columns:1fr !important}
   .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
   .card{min-width:0;overflow-wrap:anywhere}
 }
 
-/* 0.5.3 右上角选项菜单（照 AstrBot） */
+/* 0.5.4 右上角选项菜单（照 AstrBot） */
 .opt-wrap{position:relative;margin-left:auto;flex:none}
 .top-search{margin-left:12px}
 .opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
@@ -262,3 +262,101 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
 .opt-sub{display:none}
 .opt-sub.show{display:block}
 @media(max-width:640px){.opt-btn span{display:none}.opt-menu{width:220px}}
+
+/* ===== 动画层 + 插件市场图片/手机排版（只用 transform/opacity，150-350ms） ===== */
+:root{--ease:cubic-bezier(.22,.9,.3,1)}
+html{transition:background-color .3s ease}
+body,.sidebar,.topbar,.card,.opt-menu,.modal,.tabs,input,select,textarea,.list-item{
+  transition:background-color .3s ease,border-color .3s ease,color .3s ease}
+@keyframes pageIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.page.show{animation:pageIn .32s var(--ease)}
+@keyframes riseIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.page.show .grid>*{animation:riseIn .34s var(--ease) both}
+.page.show .grid>*:nth-child(2){animation-delay:.03s}.page.show .grid>*:nth-child(3){animation-delay:.06s}
+.page.show .grid>*:nth-child(4){animation-delay:.09s}.page.show .grid>*:nth-child(5){animation-delay:.12s}
+.page.show .grid>*:nth-child(6){animation-delay:.15s}.page.show .grid>*:nth-child(7){animation-delay:.18s}
+.page.show .grid>*:nth-child(8){animation-delay:.21s}.page.show .grid>*:nth-child(9){animation-delay:.24s}
+.page.show .grid>*:nth-child(10){animation-delay:.27s}.page.show .grid>*:nth-child(11){animation-delay:.3s}
+.page.show .grid>*:nth-child(12){animation-delay:.33s}
+.page.show .list-item,.page.show .plat-row,.page.show .msg-row{animation:riseIn .3s var(--ease) both}
+.page.show .list-item:nth-child(2),.page.show .plat-row:nth-child(2){animation-delay:.04s}
+.page.show .list-item:nth-child(3),.page.show .plat-row:nth-child(3){animation-delay:.08s}
+.page.show .list-item:nth-child(4),.page.show .plat-row:nth-child(4){animation-delay:.12s}
+.page.show .list-item:nth-child(5),.page.show .plat-row:nth-child(5){animation-delay:.16s}
+.page.show .list-item:nth-child(6),.page.show .plat-row:nth-child(6){animation-delay:.2s}
+.card{transition:transform .22s var(--ease),box-shadow .22s ease,background-color .3s ease,border-color .3s ease}
+@media(hover:hover){.card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(22,50,79,.14)}
+ .list-item:hover{transform:translateY(-1px)}}
+.btn,.tabs button,.nav-item,.opt-row,.tag{transition:transform .15s var(--ease),opacity .15s ease,background-color .2s ease,color .2s ease,border-color .2s ease,box-shadow .2s ease}
+.btn{position:relative;overflow:hidden}
+.btn:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.45) 50%,transparent 70%);
+  transform:translateX(-120%);opacity:0;pointer-events:none}
+.btn:active{transform:scale(.96)}
+.btn:active:after{transform:translateX(120%);opacity:1;transition:transform .35s ease,opacity .35s ease}
+.tabs button:active,.nav-item:active,.opt-row:active{transform:scale(.97)}
+@keyframes maskIn{from{opacity:0}to{opacity:1}}
+@keyframes modalIn{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
+.mask.show{animation:maskIn .2s ease}
+.mask.show .modal{animation:modalIn .28s var(--ease)}
+.scrim.show{animation:maskIn .2s ease}
+.sidebar{transition:transform .3s var(--ease),background-color .3s ease}
+@media(max-width:860px){.sidebar.open .nav-item{animation:riseIn .3s var(--ease) both}
+ .sidebar.open .nav-item:nth-of-type(2){animation-delay:.03s}.sidebar.open .nav-item:nth-of-type(3){animation-delay:.06s}
+ .sidebar.open .nav-item:nth-of-type(4){animation-delay:.09s}.sidebar.open .nav-item:nth-of-type(5){animation-delay:.12s}
+ .sidebar.open .nav-item:nth-of-type(6){animation-delay:.15s}.sidebar.open .nav-item:nth-of-type(7){animation-delay:.18s}
+ .sidebar.open .nav-item:nth-of-type(8){animation-delay:.21s}.sidebar.open .nav-item:nth-of-type(9){animation-delay:.24s}}
+#toast{transition:transform .3s var(--ease),opacity .3s ease}
+.switch i,.switch i:before{transition:transform .22s var(--ease),background-color .22s ease,opacity .22s ease}
+.switch:active i:before{transform:scale(1.12)}
+.switch input:checked+i:active:before{transform:translateX(19px) scale(1.12)}
+@keyframes menuIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+.opt-menu.show{animation:menuIn .2s var(--ease);transform-origin:top right}
+.opt-sub.show{animation:menuIn .18s var(--ease)}
+select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s ease}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--blue);
+  animation:spin .7s linear infinite;display:inline-block;vertical-align:-6px}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.skeleton{position:relative;overflow:hidden;background:var(--card2);border-radius:12px;min-height:16px}
+.skeleton:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.55) 50%,transparent 80%);
+  animation:shimmer 1.2s ease infinite}
+.skel-card{pointer-events:none}.skel-line{height:14px;margin:10px 0}.skel-line.short{width:55%}
+.progress i{position:relative;overflow:hidden;transition:transform .3s var(--ease)}
+.progress i:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.5) 50%,transparent 80%);
+  animation:shimmer 1.4s ease infinite}
+.chart .bar i{transition:transform .35s var(--ease),opacity .35s ease;transform-origin:bottom}
+/* 插件市场卡片图片 */
+.market-card{display:flex;flex-direction:column;min-width:0}
+.market-head{display:flex;align-items:flex-start;gap:13px;min-width:0}
+.plug-img-wrap{position:relative;width:52px;height:52px;border-radius:14px;flex:none;overflow:hidden;
+  display:grid;place-items:center;color:#fff;font-weight:800;font-size:20px}
+.plug-img-wrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--card2)}
+.plug-img-wrap .ph-cloud{width:26px;height:26px;opacity:.95}
+.market-title{min-width:0;flex:1}
+.market-title h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.market-meta{color:var(--muted);font-size:12.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.market-desc{color:var(--muted);font-size:12.5px;line-height:1.55;margin:12px 0;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
+.market-foot{display:flex;align-items:center;gap:9px;margin-top:auto}
+.market-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.market-tools #marketSearch{flex:1;min-width:180px;max-width:320px}
+/* 手机档市场：单列、图左固定、整宽搜索/切换 */
+@media(max-width:760px){
+  #marketGrid{grid-template-columns:1fr !important;gap:12px}
+  .market-card{padding:14px}
+  .plug-img-wrap{width:48px;height:48px;border-radius:12px;font-size:18px}
+  .market-title h3{font-size:15px}
+  .market-meta{font-size:11.5px}
+  .market-desc{margin:9px 0;min-height:0}
+  .market-foot .btn{padding:7px 18px;border-radius:10px}
+  .market-tools{flex-direction:column;align-items:stretch;gap:9px}
+  .market-tools .tabs{width:100%;display:flex}
+  .market-tools .tabs button{flex:1}
+  .market-tools #marketSearch{width:100%;max-width:none;min-width:0;flex:none}
+  .market-tools>.btn{width:100%;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;scroll-behavior:auto !important}
+  .page.show .grid>*,.page.show .list-item{animation:none}
+}

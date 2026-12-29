@@ -286,14 +286,14 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
   input,select,textarea{font-size:16px}
 }
 
-/* 0.5.3 手机单列：设置页 .split 内联双列也要压成单列 */
+/* 0.5.4 手机单列：设置页 .split 内联双列也要压成单列 */
 @media(max-width:860px){
   .content .split{grid-template-columns:1fr !important}
   .content .grid,.content .g2,.content .g3,.content .g4{grid-template-columns:1fr !important}
   .card{min-width:0;overflow-wrap:anywhere}
 }
 
-/* 0.5.3 右上角选项菜单（照 AstrBot） */
+/* 0.5.4 右上角选项菜单（照 AstrBot） */
 .opt-wrap{position:relative;margin-left:auto;flex:none}
 .top-search{margin-left:12px}
 .opt-btn{display:flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--text);font-size:15px;padding:8px 6px;cursor:pointer;border-radius:10px}
@@ -312,6 +312,104 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
 .opt-sub.show{display:block}
 @media(max-width:640px){.opt-btn span{display:none}.opt-menu{width:220px}}
 
+/* ===== 动画层 + 插件市场图片/手机排版（只用 transform/opacity，150-350ms） ===== */
+:root{--ease:cubic-bezier(.22,.9,.3,1)}
+html{transition:background-color .3s ease}
+body,.sidebar,.topbar,.card,.opt-menu,.modal,.tabs,input,select,textarea,.list-item{
+  transition:background-color .3s ease,border-color .3s ease,color .3s ease}
+@keyframes pageIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.page.show{animation:pageIn .32s var(--ease)}
+@keyframes riseIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.page.show .grid>*{animation:riseIn .34s var(--ease) both}
+.page.show .grid>*:nth-child(2){animation-delay:.03s}.page.show .grid>*:nth-child(3){animation-delay:.06s}
+.page.show .grid>*:nth-child(4){animation-delay:.09s}.page.show .grid>*:nth-child(5){animation-delay:.12s}
+.page.show .grid>*:nth-child(6){animation-delay:.15s}.page.show .grid>*:nth-child(7){animation-delay:.18s}
+.page.show .grid>*:nth-child(8){animation-delay:.21s}.page.show .grid>*:nth-child(9){animation-delay:.24s}
+.page.show .grid>*:nth-child(10){animation-delay:.27s}.page.show .grid>*:nth-child(11){animation-delay:.3s}
+.page.show .grid>*:nth-child(12){animation-delay:.33s}
+.page.show .list-item,.page.show .plat-row,.page.show .msg-row{animation:riseIn .3s var(--ease) both}
+.page.show .list-item:nth-child(2),.page.show .plat-row:nth-child(2){animation-delay:.04s}
+.page.show .list-item:nth-child(3),.page.show .plat-row:nth-child(3){animation-delay:.08s}
+.page.show .list-item:nth-child(4),.page.show .plat-row:nth-child(4){animation-delay:.12s}
+.page.show .list-item:nth-child(5),.page.show .plat-row:nth-child(5){animation-delay:.16s}
+.page.show .list-item:nth-child(6),.page.show .plat-row:nth-child(6){animation-delay:.2s}
+.card{transition:transform .22s var(--ease),box-shadow .22s ease,background-color .3s ease,border-color .3s ease}
+@media(hover:hover){.card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(22,50,79,.14)}
+ .list-item:hover{transform:translateY(-1px)}}
+.btn,.tabs button,.nav-item,.opt-row,.tag{transition:transform .15s var(--ease),opacity .15s ease,background-color .2s ease,color .2s ease,border-color .2s ease,box-shadow .2s ease}
+.btn{position:relative;overflow:hidden}
+.btn:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.45) 50%,transparent 70%);
+  transform:translateX(-120%);opacity:0;pointer-events:none}
+.btn:active{transform:scale(.96)}
+.btn:active:after{transform:translateX(120%);opacity:1;transition:transform .35s ease,opacity .35s ease}
+.tabs button:active,.nav-item:active,.opt-row:active{transform:scale(.97)}
+@keyframes maskIn{from{opacity:0}to{opacity:1}}
+@keyframes modalIn{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
+.mask.show{animation:maskIn .2s ease}
+.mask.show .modal{animation:modalIn .28s var(--ease)}
+.scrim.show{animation:maskIn .2s ease}
+.sidebar{transition:transform .3s var(--ease),background-color .3s ease}
+@media(max-width:860px){.sidebar.open .nav-item{animation:riseIn .3s var(--ease) both}
+ .sidebar.open .nav-item:nth-of-type(2){animation-delay:.03s}.sidebar.open .nav-item:nth-of-type(3){animation-delay:.06s}
+ .sidebar.open .nav-item:nth-of-type(4){animation-delay:.09s}.sidebar.open .nav-item:nth-of-type(5){animation-delay:.12s}
+ .sidebar.open .nav-item:nth-of-type(6){animation-delay:.15s}.sidebar.open .nav-item:nth-of-type(7){animation-delay:.18s}
+ .sidebar.open .nav-item:nth-of-type(8){animation-delay:.21s}.sidebar.open .nav-item:nth-of-type(9){animation-delay:.24s}}
+#toast{transition:transform .3s var(--ease),opacity .3s ease}
+.switch i,.switch i:before{transition:transform .22s var(--ease),background-color .22s ease,opacity .22s ease}
+.switch:active i:before{transform:scale(1.12)}
+.switch input:checked+i:active:before{transform:translateX(19px) scale(1.12)}
+@keyframes menuIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+.opt-menu.show{animation:menuIn .2s var(--ease);transform-origin:top right}
+.opt-sub.show{animation:menuIn .18s var(--ease)}
+select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s ease}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--blue);
+  animation:spin .7s linear infinite;display:inline-block;vertical-align:-6px}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.skeleton{position:relative;overflow:hidden;background:var(--card2);border-radius:12px;min-height:16px}
+.skeleton:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.55) 50%,transparent 80%);
+  animation:shimmer 1.2s ease infinite}
+.skel-card{pointer-events:none}.skel-line{height:14px;margin:10px 0}.skel-line.short{width:55%}
+.progress i{position:relative;overflow:hidden;transition:transform .3s var(--ease)}
+.progress i:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.5) 50%,transparent 80%);
+  animation:shimmer 1.4s ease infinite}
+.chart .bar i{transition:transform .35s var(--ease),opacity .35s ease;transform-origin:bottom}
+/* 插件市场卡片图片 */
+.market-card{display:flex;flex-direction:column;min-width:0}
+.market-head{display:flex;align-items:flex-start;gap:13px;min-width:0}
+.plug-img-wrap{position:relative;width:52px;height:52px;border-radius:14px;flex:none;overflow:hidden;
+  display:grid;place-items:center;color:#fff;font-weight:800;font-size:20px}
+.plug-img-wrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--card2)}
+.plug-img-wrap .ph-cloud{width:26px;height:26px;opacity:.95}
+.market-title{min-width:0;flex:1}
+.market-title h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.market-meta{color:var(--muted);font-size:12.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.market-desc{color:var(--muted);font-size:12.5px;line-height:1.55;margin:12px 0;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
+.market-foot{display:flex;align-items:center;gap:9px;margin-top:auto}
+.market-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.market-tools #marketSearch{flex:1;min-width:180px;max-width:320px}
+/* 手机档市场：单列、图左固定、整宽搜索/切换 */
+@media(max-width:760px){
+  #marketGrid{grid-template-columns:1fr !important;gap:12px}
+  .market-card{padding:14px}
+  .plug-img-wrap{width:48px;height:48px;border-radius:12px;font-size:18px}
+  .market-title h3{font-size:15px}
+  .market-meta{font-size:11.5px}
+  .market-desc{margin:9px 0;min-height:0}
+  .market-foot .btn{padding:7px 18px;border-radius:10px}
+  .market-tools{flex-direction:column;align-items:stretch;gap:9px}
+  .market-tools .tabs{width:100%;display:flex}
+  .market-tools .tabs button{flex:1}
+  .market-tools #marketSearch{width:100%;max-width:none;min-width:0;flex:none}
+  .market-tools>.btn{width:100%;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;scroll-behavior:auto !important}
+  .page.show .grid>*,.page.show .list-item{animation:none}
+}
+
 .qr-real{display:grid;place-items:center;padding:10px;background:#fff;border:1px solid var(--line);border-radius:14px;width:fit-content;margin:6px auto}
 .chat-box{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:90px;white-space:pre-wrap;line-height:1.6;font-size:13.5px}
 </style>
@@ -328,10 +426,10 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
       <div class="nav-label">系统</div>
       <button class="nav-item active" data-page="overview"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg><span>总览</span></button>
       <button class="nav-item" data-page="bots"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/><path d="M9.5 17.5h5"/></svg><span>机器人</span><span class="badge" id="badgeBots">6</span></button>
-      <button class="nav-item" data-page="providers"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l2.2 4.6L19 9l-3.5 3.4.8 4.9L12 15l-4.3 2.3.8-4.9L5 9l4.8-1.4z"/></svg><span>模型提供商</span></button>
-      <button class="nav-item" data-page="plugins"><svg class="ic" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg><span>插件</span><span class="badge" id="badgePlugins">0</span></button>
-      <button class="nav-item" data-page="profiles"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>配置文件</span></button>
-      <button class="nav-item" data-page="data"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>数据与日志</span></button>
+      <button class="nav-item" data-page="providers"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><rect x="10.2" y="10.2" width="3.6" height="3.6" rx="1"/><path d="M9 7V4M15 7V4M9 20v-3M15 20v-3M7 9H4M7 15H4M20 9h-3M20 15h-3"/></svg><span>模型提供商</span></button>
+      <button class="nav-item" data-page="plugins"><svg class="ic" viewBox="0 0 24 24"><path d="M10 3.5a2.3 2.3 0 1 1 4 0c.6.3 1.2.5 2 .5h4.5v5c-.9 0-1.6.6-1.6 1.5s.7 1.5 1.6 1.5v5h-5c0-.9-.6-1.6-1.5-1.6S12.5 19.1 12.5 20h-5v-4.5c.9 0 1.6-.6 1.6-1.5S8.4 12.5 7.5 12.5v-5H10z"/></svg><span>插件</span><span class="badge" id="badgePlugins">0</span></button>
+      <button class="nav-item" data-page="profiles"><svg class="ic" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><circle cx="12" cy="14.5" r="2.1"/><path d="M12 10.8v1.4M12 16.8v1.4M8.3 14.5h1.4M14.3 14.5h1.4M9.4 11.9l1 1M13.6 16.1l1 1M14.6 11.9l-1 1M10.4 16.1l-1 1"/></svg><span>配置文件</span></button>
+      <button class="nav-item" data-page="data"><svg class="ic" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M7 15l4-5 3.5 3L19 7"/><circle cx="7" cy="15" r="1" fill="currentColor"/><circle cx="11" cy="10" r="1" fill="currentColor"/><circle cx="14.5" cy="13" r="1" fill="currentColor"/></svg><span>数据与日志</span></button>
       <div class="nav-label">扩展功能</div>
       <button class="nav-item" data-page="persona"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>人格设定</span></button>
       <button class="nav-item" data-page="kb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg><span>知识库</span></button>
@@ -339,7 +437,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.5.3</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v0.5.4</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -348,16 +446,18 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.5.3</span>
+      <span class="tag" id="versionTag">v0.5.4</span>
       <div class="opt-wrap">
         <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
         <div class="opt-menu" id="optionsMenu">
           <button class="opt-row" onclick="optCheckUpdate()"><span data-i18n="检查更新">检查更新</span></button>
           <div class="opt-sep"></div>
           <button class="opt-row" onclick="toggleOptSub('langSub')"><span data-i18n="语言">语言</span><span class="opt-val" id="langVal">简体中文</span><span class="opt-chev">›</span></button>
-          <div class="opt-sub" id="langSub">
-            <button class="opt-row sub" onclick="setLanguage('zh')"><span>简体中文</span><span class="opt-check" id="langCheckZh">✓</span></button>
-            <button class="opt-row sub" onclick="setLanguage('en')"><span>English</span><span class="opt-check" id="langCheckEn"></span></button>
+          <div class="opt-sub" id="langSub" data-no-i18n>
+            <button class="opt-row sub" onclick="setLanguage('zh')"><span>简体中文</span><span class="opt-check" data-lang-check="zh">✓</span></button>
+            <button class="opt-row sub" onclick="setLanguage('zh-TW')"><span>繁體中文</span><span class="opt-check" data-lang-check="zh-TW"></span></button>
+            <button class="opt-row sub" onclick="setLanguage('ja')"><span>日本語</span><span class="opt-check" data-lang-check="ja"></span></button>
+            <button class="opt-row sub" onclick="setLanguage('en')"><span>English</span><span class="opt-check" data-lang-check="en"></span></button>
           </div>
           <button class="opt-row" onclick="toggleOptSub('themeSub')"><span data-i18n="主题">主题</span><span class="opt-val" id="themeVal">浅色</span><span class="opt-chev">›</span></button>
           <div class="opt-sub" id="themeSub">
@@ -443,7 +543,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
       </div>
       <div id="plug-installed"><div class="grid g3" id="plugGrid"></div></div>
       <div id="plug-market" style="display:none">
-        <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
+        <div class="market-tools">
           <div class="tabs" id="marketSourceTabs">
             <button class="active" data-src="skybot">SkyBOT 市场</button><button data-src="astrbot">AstrBot 市场</button>
           </div>
@@ -572,13 +672,13 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
     <section class="page" id="page-settings">
       <div class="split" style="grid-template-columns:1fr 1fr">
         <div class="grid" style="align-content:start">
-          <div class="card"><h3>外观</h3>
+          <div class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1.2" fill="currentColor"/><circle cx="12" cy="7.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10" r="1.2" fill="currentColor"/><path d="M12 21c-1.5-2 .5-3.5 2.5-3.5H18a3 3 0 0 0 3-3"/></svg>外观</h3>
             <div class="kv" style="margin-top:8px"><span>深色模式</span><label class="switch"><input type="checkbox" id="darkSwitch" onchange="setTheme(this.checked?'dark':'light',true)"><i></i></label></div>
             <div class="kv"><span>主题色</span><div class="row" style="gap:8px" id="accentRow"></div></div>
             <div class="kv"><span>界面字号</span><select id="fontSizeSel" style="width:130px" onchange="saveSettings()">
               <option value="standard">标准</option><option value="large">大一点</option><option value="small">小一点</option></select></div>
           </div>
-          <div class="card"><h3>控制台</h3><div style="height:14px"></div>
+          <div class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/><circle cx="12" cy="10" r="2"/><path d="M12 6.5v1.2M12 12.3v1.2M8.5 10h1.2M14.3 10h1.2"/></svg>控制台</h3><div style="height:14px"></div>
             <div class="grid g2">
               <div class="field"><label>控制台端口</label><input id="setPort" type="number"></div>
               <div class="field"><label>访问范围</label><select id="setLan">
@@ -598,7 +698,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
           </div>
         </div>
         <div class="grid" style="align-content:start">
-          <div class="card"><h3>运行环境</h3><div style="margin-top:8px" id="envInfo"></div>
+          <div class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>运行环境</h3><div style="margin-top:8px" id="envInfo"></div>
             <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
               <button class="btn ghost sm" onclick="openDataFolder()">打开数据文件夹</button>
               <button class="btn ghost sm" onclick="selfCheck()">环境自检</button>
@@ -608,7 +708,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
             <p class="desc">和 AstrBot 互通配置文件、人格、模型提供商、机器人，入口在「数据与日志」页。</p>
             <div class="row" style="margin-top:14px"><button class="btn sm" onclick="go('data')">去导入 / 导出</button></div>
           </div>
-          <div class="card"><h3>更新</h3>
+          <div class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/></svg>更新</h3>
             <p class="desc" id="updateDesc">检查 GitHub 上有没有新版本，有的话直接在这里下载 Linux 包，不用跳浏览器。</p>
             <div class="kv" style="margin-top:8px"><span>自动检查更新</span><label class="switch"><input type="checkbox" id="setAutoUpdate"><i></i></label></div>
             <div id="updateProgress" style="display:none;margin-top:14px">
@@ -620,7 +720,7 @@ html[data-theme="dark"] .nav-item.active{background:var(--blue-soft);color:var(-
               <button class="btn sm" id="downloadUpdateBtn" style="display:none" onclick="downloadUpdate()">应用内下载更新</button>
             </div>
           </div>
-          <div class="card"><h3 style="color:var(--red)">危险区</h3>
+          <div class="card"><h3 style="color:var(--red)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 17H2z"/><path d="M12 10v4M12 17.2h.01"/></svg>危险区</h3>
             <p class="desc">重置会清空全部配置与数据（会先自动备份一份到 backups 文件夹）。</p>
             <div class="row" style="margin-top:14px;gap:9px;flex-wrap:wrap">
               <button class="btn danger sm" onclick="resetAll()">重置全部数据</button>
@@ -666,9 +766,9 @@ async function api(path,body){
   return data;
 }
 let toastTimer;
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
+function toast(msg){const t=document.getElementById('toast');t.textContent=(typeof t_==='function'?t_(msg):msg);t.classList.add('show');
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2600);}
-function openModal(title,body,foot){document.getElementById('modalTitle').textContent=title;
+function openModal(title,body,foot){document.getElementById('modalTitle').textContent=(typeof t_==='function'?t_(title):title);
   document.getElementById('modalBody').innerHTML=body;
   document.getElementById('modalFoot').innerHTML=foot||'';
   document.getElementById('mask').classList.add('show');}
@@ -680,8 +780,8 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 function go(page){
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('show',p.id==='page-'+page));
-  document.getElementById('pageTitle').textContent=TITLES[page][0];
-  document.getElementById('pageSub').textContent=TITLES[page][1];
+  document.getElementById('pageTitle').textContent=t_(TITLES[page][0]);
+  document.getElementById('pageSub').textContent=t_(TITLES[page][1]);
   document.getElementById('content').scrollTop=0;
   closeDrawer();
   if(page==='data')loadLogs();
@@ -1183,26 +1283,52 @@ document.getElementById('marketSourceTabs').addEventListener('click',e=>{
   document.querySelectorAll('#marketSourceTabs button').forEach(x=>x.classList.toggle('active',x===b));
   loadMarket();
 });
+
+/* 市场卡片图片：icon/logo/cover/avatar/作者头像/GitHub logo.png 推导，失败逐个换，兜底首字母色块 */
+function marketImgCands(p){
+  const out=[];const push=u=>{if(u&&typeof u==='string'&&/^https?:\/\//.test(u)&&!out.includes(u))out.push(u);};
+  [p.icon,p.logo,p.cover,p.image,p.thumbnail,p.avatar,p.ownerAvatar,p.author_avatar,p.avatar_url].forEach(push);
+  const m=String(p.repo||p.downloadUrl||'').match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#]|$)/);
+  if(m){push('https://raw.githubusercontent.com/'+m[1]+'/'+m[2]+'/HEAD/logo.png');
+    push('https://raw.githubusercontent.com/'+m[1]+'/'+m[2]+'/HEAD/icon.png');
+    push('https://github.com/'+m[1]+'.png?size=96');}
+  else if(p.author)push('https://github.com/'+encodeURIComponent(p.author)+'.png?size=96');
+  return out;
+}
+function marketImgErr(img){
+  let c=[];try{c=JSON.parse(img.dataset.cands||'[]');}catch(e){}
+  c.shift();
+  if(c.length){img.dataset.cands=JSON.stringify(c);img.src=c[0];}
+  else img.remove(); /* 露出底下首字母/云朵占位 */
+}
+function marketImgHtml(p,i){
+  const name=String(p.displayName||p.name||p.id||'?');
+  const cands=marketImgCands(p);
+  const cloud='<svg class="ph-cloud" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.2 8.6 4.5 4.5 0 0 0 7 18z"/></svg>';
+  const letter=/[\u4e00-\u9fffA-Za-z0-9]/.test(name[0]||'')?esc(name[0].toUpperCase()):cloud;
+  return `<div class="plug-img-wrap" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}" aria-hidden="true"><span>${letter}</span>`
+    +(cands.length?`<img loading="lazy" alt="" width="52" height="52" src="${esc(cands[0])}" data-cands="${esc(JSON.stringify(cands))}" onerror="marketImgErr(this)">`:'')
+    +'</div>';
+}
 async function loadMarket(){
   const note=document.getElementById('marketNote'),grid=document.getElementById('marketGrid');
   const q=(document.getElementById('marketSearch').value||'').trim();
   note.textContent=marketSource==='astrbot'
     ?'正在加载 AstrBot 官方插件市场…'
     :'正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…';
-  grid.innerHTML='';
+  grid.innerHTML=Array.from({length:6},()=>'<div class="card skel-card"><div class="skeleton" style="width:52px;height:52px;border-radius:14px"></div><div class="skeleton skel-line"></div><div class="skeleton skel-line short"></div></div>').join('');
   try{
     const r=await api('/api/plugins/market?source='+marketSource
       +'&q='+encodeURIComponent(q)+'&limit=60');
     note.textContent=(r.note||'')+' 共 '+r.total+' 个'
       +(r.total>(r.items||[]).length?'，先显示前 '+(r.items||[]).length+' 个，可搜索缩小范围。':'。');
     grid.innerHTML=(r.items||[]).map((p,i)=>`
-      <div class="card bot-card"><div class="bot-head">
-        <div class="plug-ico" style="background:${PLUG_COLORS[i%PLUG_COLORS.length]}">
-        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></div>
-        <div style="min-width:0"><h3>${esc(p.displayName||p.name||p.id)}</h3>
-        <div class="muted small">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
-        <p class="desc" style="margin:12px 0">${esc(p.description||'')}</p>
-        <div class="bot-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
+      <div class="card market-card"><div class="market-head">
+        ${marketImgHtml(p,i)}
+        <div class="market-title"><h3 title="${esc(p.displayName||p.name||p.id)}">${esc(p.displayName||p.name||p.id)}</h3>
+        <div class="market-meta">${esc(p.author||'未知作者')}${p.version?' · v'+esc(p.version):''} · ★ ${esc(p.stars||0)}</div></div></div>
+        <p class="market-desc">${esc(p.description||'')}</p>
+        <div class="market-foot"><span class="tag">${p.format==='astrbot'?'AstrBot 插件':'SkyBOT 插件'}</span><span class="sp"></span>
         <button class="btn sm" onclick="installMarket('${esc(p.downloadUrl||p.repo||'')}')">安装</button></div></div>`).join('')
       ||'<p class="muted">'+(q?'没搜到匹配的插件，换个关键词试试。'
         :(marketSource==='astrbot'?'AstrBot 市场暂时没有插件条目。'
@@ -1780,35 +1906,345 @@ async function quitApp(){
 
 
 /* ---------- 右上角选项菜单（照 AstrBot） ---------- */
-const I18N={选项:'Options',检查更新:'Check for updates',语言:'Language',主题:'Theme',浅色:'Light',深色:'Dark',跟随系统:'System',修改密码:'Change password',系统设置:'Settings',退出:'Quit',系统:'System',扩展功能:'Extensions',总览:'Overview',机器人:'Bots',模型提供商:'Providers',插件:'Plugins',配置文件:'Profiles',数据与日志:'Data & Logs',人格设定:'Persona',知识库:'Knowledge',未来任务:'Tasks'};
+/* ---------- 四语言：简体 / 繁體 / 日本語 / English ----------
+   静态文案走 DOM 文本节点翻译（原文缓存），动态文案走 t_()（toast/弹窗标题/
+   页标题/confirm）+ MutationObserver 兜底渲染出的节点。用户数据（名字、
+   描述、日志、聊天回复）不译：只命中字典里的界面词/句，日志与聊天区跳过。 */
+const TR={
+'总览':['Overview','概要'],'机器人':['Bots','ボット'],'模型提供商':['Providers','モデル提供元'],
+'插件':['Plugins','プラグイン'],'配置文件':['Profiles','設定ファイル'],'数据与日志':['Data & Logs','データとログ'],
+'人格设定':['Persona','人格設定'],'知识库':['Knowledge','ナレッジベース'],'未来任务':['Tasks','未来タスク'],
+'系统设置':['Settings','システム設定'],'系统':['System','システム'],'扩展功能':['Extensions','拡張機能'],
+'选项':['Options','オプション'],'检查更新':['Check for updates','更新を確認'],'语言':['Language','言語'],
+'主题':['Theme','テーマ'],'浅色':['Light','ライト'],'深色':['Dark','ダーク'],'跟随系统':['System','システムに従う'],
+'修改密码':['Change password','パスワード変更'],'退出':['Quit','終了'],'菜单':['Menu','メニュー'],
+'切换深色 / 浅色':['Toggle dark / light','ダーク/ライト切替'],'电脑版':['Desktop','デスクトップ版'],
+'一眼看清机器人现在跑得怎么样':['See how your bots are doing at a glance','ボットの状態を一目で確認'],
+'微信 / QQ / Discord / Telegram / Matrix 全部在这里管':['Manage WeChat / QQ / Discord / Telegram / Matrix here','WeChat / QQ / Discord / Telegram / Matrix をここで管理'],
+'Key 只填在这里，配置文件里只选模型':['Keys live only here; profiles just pick a model','キーはここだけ。設定ファイルではモデルを選ぶだけ'],
+'Python 插件，装好启用即可':['Python plugins — install and enable','Python プラグイン、入れて有効化するだけ'],
+'一套配置 = 模型 + 人格 + 唤醒规则':['A profile = model + persona + wake rules','設定 = モデル + 人格 + 起動ルール'],
+'决定机器人说话的样子':['How the bot talks','ボットの話し方を決める'],
+'把文档喂给机器人，回答时先查这里':['Feed documents; the bot checks here first','ドキュメントを渡すと回答前にここを検索'],
+'到点自动发消息或让模型生成':['Send or generate messages on schedule','時刻になったら送信・生成'],
+'运行日志、备份、用量都在这里':['Logs, backups and usage','ログ、バックアップ、使用量'],
+'外观、控制台、运行环境':['Appearance, console, runtime','外観、コンソール、実行環境'],
+'你好':['Hello','こんにちは'],'终端启动后全部机器人自动连接，网页只看状态和配置':['Bots auto-connect on start; this page is for status and config','起動時に全ボットが自動接続。ここでは状態と設定のみ'],
+'正在启动':['Starting','起動中'],'全部机器人自动连接中':['Connecting all bots','全ボット接続中'],
+'近 7 天消息量':['Messages, last 7 days','直近7日のメッセージ数'],'全部平台':['All platforms','全プラットフォーム'],
+'平台连接状态':['Platform connections','プラットフォーム接続状態'],'去管理':['Manage','管理へ'],
+'最近消息':['Recent messages','最近のメッセージ'],'实时':['Live','リアルタイム'],'快捷操作':['Quick actions','クイック操作'],
+'＋ 配置机器人（微信扫码 / QQ / Discord…）':['+ Set up a bot (WeChat QR / QQ / Discord…)','＋ ボット設定（WeChat QR / QQ / Discord…）'],
+'＋ 安装 Python 插件':['+ Install a Python plugin','＋ Python プラグインを入れる'],
+'＋ 新建未来任务':['+ New task','＋ 未来タスクを作成'],'⇩ 一键备份全部数据':['⇩ Back up everything','⇩ 全データをバックアップ'],
+'试聊（走完整管线：指令 → 插件 → AI，不发到平台）':['Try chat (full pipeline: command → plugin → AI, not sent to platforms)','試しチャット（コマンド → プラグイン → AI、プラットフォームには送らない）'],
+'发送':['Send','送信'],'回复会显示在这里。':['Replies appear here.','返信はここに表示されます。'],
+'搜索页面、插件、机器人…':['Search pages, plugins, bots…','ページ・プラグイン・ボットを検索…'],
+'如：/hello、你好、帮我写一首诗':['e.g. /hello, hi, write me a poem','例：/hello、こんにちは、詩を書いて'],
+'个在线':['online','台オンライン'],'＋ 新增机器人':['+ Add bot','＋ ボット追加'],'新增机器人':['Add bot','ボット追加'],
+'每个平台可建多个机器人，点「配置」填连接信息；开关控制启停，改完保存自动重连。密钥只存本机。':['Multiple bots per platform. Use Configure for connection details; the switch starts/stops. Saving reconnects automatically. Secrets stay on this machine.','プラットフォームごとに複数作成可。「設定」で接続情報を入力、スイッチで起動/停止。保存で自動再接続。秘密はこの端末のみ。'],
+'＋ 新增提供商':['+ Add provider','＋ 提供元追加'],'新增提供商':['Add provider','提供元追加'],
+'API Key 只填在这里。配置文件里只选已配好的模型，不重复填 Key。':['API keys live only here. Profiles just pick a configured model.','API キーはここだけ。設定ファイルでは設定済みモデルを選ぶだけ。'],
+'对话模型':['Chat models','対話モデル'],'向量 / 重排':['Embedding / rerank','埋め込み / リランク'],
+'语音与生图':['Voice & image','音声と画像生成'],'可用模型':['Available models','利用可能なモデル'],
+'所属提供商':['Provider','提供元'],'类型':['Type','種類'],'状态':['Status','状態'],
+'Python 插件':['Python plugin','Python プラグイン'],'从文件安装':['Install from file','ファイルから入れる'],
+'＋ 填链接导入':['+ Import from link','＋ リンクから取り込む'],'填链接导入插件':['Import plugin from link','リンクからプラグインを取り込む'],
+'插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场；也可填 GitHub 仓库或 zip 链接导入，或从文件安装 SkyBOT（plugin.json）/ AstrBot（metadata.yaml）插件 zip。插件等于在本机运行代码，只装信任来源。':['Switch between the SkyBOT market (GitHub topic: skybot-plugin) and the official AstrBot market, import a GitHub repo / zip link, or install a SkyBOT (plugin.json) / AstrBot (metadata.yaml) zip from file. Plugins run code on this machine — only install trusted sources.','SkyBOT マーケット（GitHub topic: skybot-plugin）と AstrBot 公式マーケットを切替可。GitHub リポジトリ / zip リンク、または SkyBOT（plugin.json）/ AstrBot（metadata.yaml）zip ファイルからも入れられます。プラグインはこの端末でコードを実行します。信頼できるものだけ入れてください。'],
+'已安装':['Installed','インストール済み'],'插件市场':['Plugin market','プラグインマーケット'],
+'pip 库管理':['pip packages','pip ライブラリ管理'],'SkyBOT 市场':['SkyBOT market','SkyBOT マーケット'],
+'AstrBot 市场':['AstrBot market','AstrBot マーケット'],'搜索':['Search','検索'],
+'搜索插件名 / 作者 / 简介':['Search name / author / description','名前 / 作者 / 説明を検索'],
+'插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。':['Plugin Python libraries go into skybot-data/pylibs, keeping the system clean.','プラグインの Python ライブラリは skybot-data/pylibs に入り、システムを汚しません。'],
+'清华镜像（快）':['Tsinghua mirror (fast)','清華ミラー（高速）'],'PyPI 官方':['PyPI official','PyPI 公式'],
+'阿里云镜像':['Aliyun mirror','Aliyun ミラー'],'pip 安装':['pip install','pip インストール'],
+'常用：':['Common: ','よく使う：'],'库名':['Package','ライブラリ名'],'版本':['Version','バージョン'],'大小':['Size','サイズ'],
+'＋ 新建配置':['+ New profile','＋ 設定を作成'],'新建配置':['New profile','設定を作成'],
+'一套配置 = 用哪个模型 + 哪个人格 + 唤醒规则。不同机器人可以绑不同配置（机器人页里选）。':['A profile = model + persona + wake rules. Different bots can bind different profiles (pick on the Bots page).','設定 = モデル + 人格 + 起動ルール。ボットごとに違う設定を紐付け可（ボットページで選択）。'],
+'＋ 新建人格':['+ New persona','＋ 人格を作成'],'新建人格':['New persona','人格を作成'],
+'决定机器人说话的样子：它是谁、怎么说话、什么不能说。':['How the bot talks: who it is, its style, and what it must not say.','ボットの話し方：何者か、口調、言ってはいけないこと。'],
+'＋ 新建知识库':['+ New knowledge base','＋ ナレッジベースを作成'],'新建知识库':['New knowledge base','ナレッジベースを作成'],
+'把文档（txt/md/csv/json/docx）喂给机器人，回答时会先查这里。配了向量模型就用向量检索，没配用关键词检索。':['Feed documents (txt/md/csv/json/docx); the bot searches here before answering. Vector search if an embedding model is set, otherwise keyword search.','ドキュメント（txt/md/csv/json/docx）を渡すと回答前に検索します。埋め込みモデルがあればベクトル検索、なければキーワード検索。'],
+'检索测试':['Retrieval test','検索テスト'],'输入一句话，看看机器人会从知识库里捞出什么。':['Type a sentence to see what the bot would retrieve.','一文入力して、ナレッジから何が取れるか確認。'],
+'如：退款要走什么流程？':['e.g. What is the refund process?','例：返金の手続きは？'],'测试检索':['Test retrieval','検索をテスト'],
+'到点自动执行：发消息，或让模型生成一段话再发出去。SkyBOT 进程运行期间自动执行。':['Runs on schedule: send a message, or let the model generate one. Runs while SkyBOT is up.','時刻に自動実行：メッセージ送信、またはモデル生成して送信。SkyBOT 起動中のみ。'],
+'个启用中':['enabled','件有効'],'＋ 新建任务':['+ New task','＋ タスクを作成'],'新建任务':['New task','タスクを作成'],
+'编辑任务':['Edit task','タスク編集'],'任务':['Task','タスク'],'执行时间':['Schedule','実行時刻'],
+'发到哪里':['Send to','送信先'],'下次执行':['Next run','次回実行'],'上次结果':['Last result','前回結果'],
+'启用':['Enabled','有効'],'一句话建任务':['Create a task in one sentence','一文でタスク作成'],
+'用大白话说，SkyBOT 自动拆成时间 + 内容，确认后再保存。':['Say it plainly; SkyBOT splits time + content for you to confirm.','普通の言葉で書けば、時刻 + 内容に自動分解して確認後に保存。'],
+'如：每周五下午五点发周报提醒':['e.g. Every Friday 5pm send a weekly-report reminder','例：毎週金曜17時に週報リマインドを送る'],
+'解析':['Parse','解析'],'运行日志':['Logs','実行ログ'],'实时滚动':['Live tail','リアルタイム'],
+'过滤日志…':['Filter logs…','ログを絞り込む…'],'全部级别':['All levels','全レベル'],
+'导出':['Export','エクスポート'],'清屏':['Clear','クリア'],
+'与 AstrBot 互通配置（导入 / 导出）':['AstrBot config interop (import / export)','AstrBot 設定の相互運用（取り込み / 書き出し）'],
+'把 SkyBOT 的配置文件、人格、模型提供商、机器人导出成 AstrBot 能用的':['Export SkyBOT profiles, personas, providers and bots as AstrBot-compatible','SkyBOT の設定ファイル・人格・提供元・ボットを AstrBot 互換の'],
+'格式；也可以把 AstrBot 的':['format; or import AstrBot','形式で書き出し。AstrBot の'],
+'（或单个配置文件）导进来，':['(or a single profile) —','（または単一設定ファイル）も取り込めます。'],
+'自动对应提供商 / 人格 / 机器人。同名会自动改名，不会覆盖现有的；':['providers / personas / bots are matched automatically. Name clashes are renamed, never overwritten;','提供元 / 人格 / ボットは自動対応。同名は自動リネームで上書きしません。'],
+'导入的机器人先保持禁用，确认后再手动启用。':['imported bots start disabled; enable them manually after checking.','取り込んだボットは最初無効。確認後に手動で有効化してください。'],
+'导出 AstrBot 配置 JSON':['Export AstrBot config JSON','AstrBot 設定 JSON を書き出す'],
+'导入 AstrBot 配置…':['Import AstrBot config…','AstrBot 設定を取り込む…'],
+'导出时包含真实密钥（API Key / Token）':['Include real secrets in export (API Key / Token)','書き出しに本物の秘密を含める（API Key / Token）'],
+'备份与恢复':['Backup & restore','バックアップと復元'],
+'配置、人格、知识库、插件打包成一个文件，换电脑导入即恢复。备份里含密钥，自己保管好。':['Profiles, personas, knowledge and plugins in one file; import on another machine to restore. Backups contain secrets — keep them safe.','設定・人格・ナレッジ・プラグインを1ファイルに。別端末で取り込めば復元。秘密を含むので保管に注意。'],
+'立即备份':['Back up now','今すぐバックアップ'],'从备份恢复':['Restore from backup','バックアップから復元'],
+'数据清理':['Data cleanup','データ整理'],'清理 Python 缓存和旧日志。':['Clean Python caches and old logs.','Python キャッシュと古いログを整理。'],
+'一键清理缓存':['Clean caches','キャッシュを整理'],'用量统计':['Usage','使用量'],'看提供商':['View providers','提供元を見る'],
+'外观':['Appearance','外観'],'深色模式':['Dark mode','ダークモード'],'主题色':['Accent color','テーマカラー'],
+'界面字号':['Font size','文字サイズ'],'标准':['Standard','標準'],'大一点':['Larger','大きめ'],'小一点':['Smaller','小さめ'],
+'控制台':['Console','コンソール'],'控制台端口':['Console port','コンソールポート'],'访问范围':['Access scope','アクセス範囲'],
+'仅本机':['This machine only','この端末のみ'],'局域网可访问':['LAN accessible','LAN からアクセス可'],
+'管理员密码（局域网访问时必填）':['Admin password (required for LAN access)','管理者パスワード（LAN アクセス時に必須）'],
+'留空不改':['Leave blank to keep','空欄なら変更なし'],'仅本机可不设；开局域网前请先设密码。':['Optional for local-only; set one before enabling LAN access.','この端末のみなら不要。LAN を開く前に設定してください。'],
+'网络代理（Telegram/Discord 连不上时填）':['Network proxy (if Telegram/Discord cannot connect)','ネットワークプロキシ（Telegram/Discord が繋がらない時）'],
+'如 http://127.0.0.1:7890，留空直连':['e.g. http://127.0.0.1:7890, blank = direct','例：http://127.0.0.1:7890、空欄で直接接続'],
+'AstrBot 市场索引 URL（留空用官方源）':['AstrBot market index URL (blank = official)','AstrBot マーケット索引 URL（空欄で公式）'],
+'插件市场可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场。官方索引打不开时，这里可换成镜像或自己的索引 JSON 地址。':['The market can switch between SkyBOT (GitHub topic: skybot-plugin) and official AstrBot. If the official index is unreachable, point this at a mirror or your own index JSON.','マーケットは SkyBOT（GitHub topic: skybot-plugin）と AstrBot 公式を切替可。公式索引が開けない時はミラーや自前の索引 JSON を指定。'],
+'开机自动启动':['Start on boot','起動時に自動開始'],'启动时自动打开控制台窗口':['Open console window on start','起動時にコンソールを開く'],
+'启动时自动打开控制台（默认关，只在终端打印地址；Termux 需 Termux:API）':['Open console on start (off by default; address printed in terminal; Termux needs Termux:API)','起動時にコンソールを開く（既定オフ、アドレスは端末に表示。Termux は Termux:API が必要）'],
+'开机自动启动（Linux 写 systemd 用户服务；Termux 需 Termux:Boot，见 README）':['Start on boot (Linux: systemd user service; Termux: needs Termux:Boot, see README)','起動時に自動開始（Linux は systemd ユーザーサービス、Termux は Termux:Boot が必要。README 参照）'],
+'保存设置':['Save settings','設定を保存'],'运行环境':['Runtime','実行環境'],
+'打开数据文件夹':['Open data folder','データフォルダを開く'],'已打开数据文件夹':['Data folder opened','データフォルダを開きました'],
+'环境自检':['Self check','環境セルフチェック'],'AstrBot 配置导入 / 导出':['AstrBot config import / export','AstrBot 設定の取り込み / 書き出し'],
+'和 AstrBot 互通配置文件、人格、模型提供商、机器人，入口在「数据与日志」页。':['Exchange profiles, personas, providers and bots with AstrBot — see the Data & Logs page.','AstrBot と設定ファイル・人格・提供元・ボットを相互運用。入口は「データとログ」ページ。'],
+'去导入 / 导出':['Go to import / export','取り込み / 書き出しへ'],'更新':['Updates','更新'],
+'检查 GitHub 上有没有新版本，有的话直接在这里下载 Windows 包，不用跳浏览器。':['Check GitHub for a new version and download the Windows package right here.','GitHub の新バージョンを確認し、Windows パッケージをここで直接ダウンロード。'],
+'检查 GitHub 上有没有新版本，有的话直接在这里下载 Linux 包，不用跳浏览器。':['Check GitHub for a new version and download the Linux package right here.','GitHub の新バージョンを確認し、Linux パッケージをここで直接ダウンロード。'],
+'自动检查更新':['Auto-check updates','更新を自動確認'],'应用内下载更新':['Download update in app','アプリ内で更新をダウンロード'],
+'危险区':['Danger zone','危険ゾーン'],
+'重置会清空全部配置与数据（会先自动备份一份到 backups 文件夹）。':['Reset wipes all config and data (an automatic backup is saved to backups/ first).','リセットで全設定とデータを消去（先に backups/ へ自動バックアップ）。'],
+'重置全部数据':['Reset all data','全データをリセット'],'退出并停止全部机器人':['Quit and stop all bots','終了して全ボット停止'],
+'配置':['Configure','設定'],'取消':['Cancel','キャンセル'],'保存':['Save','保存'],'删除':['Delete','削除'],
+'已删除':['Deleted','削除しました'],'关闭':['Close','閉じる'],'安装':['Install','インストール'],
+'卸载':['Uninstall','アンインストール'],'已卸载':['Uninstalled','アンインストールしました'],
+'已启用':['Enabled','有効化しました'],'已停用':['Disabled','無効化しました'],'未启用':['Disabled','無効'],
+'已保存':['Saved','保存しました'],'未知作者':['Unknown author','作者不明'],'依赖':['needs','依存'],
+'AstrBot 插件':['AstrBot plugin','AstrBot プラグイン'],'SkyBOT 插件':['SkyBOT plugin','SkyBOT プラグイン'],
+'扩展面板':['Extension panel','拡張パネル'],'面板页面':['Panel page','パネルページ'],
+'还没有插件：去插件市场（SkyBOT / AstrBot）装，或填链接导入。':['No plugins yet: install from the market (SkyBOT / AstrBot) or import a link.','プラグインはまだありません。マーケット（SkyBOT / AstrBot）から入れるか、リンクで取り込んでください。'],
+'正在加载 AstrBot 官方插件市场…':['Loading the official AstrBot market…','AstrBot 公式マーケットを読み込み中…'],
+'正在加载 SkyBOT 市场（GitHub topic：skybot-plugin）…':['Loading the SkyBOT market (GitHub topic: skybot-plugin)…','SkyBOT マーケットを読み込み中（GitHub topic: skybot-plugin）…'],
+'没搜到匹配的插件，换个关键词试试。':['No matching plugins. Try another keyword.','一致するプラグインがありません。別のキーワードで。'],
+'AstrBot 市场暂时没有插件条目。':['The AstrBot market has no entries right now.','AstrBot マーケットに現在項目がありません。'],
+'市场里暂时没有 SkyBOT 插件（GitHub 上带 skybot-plugin topic 的仓库会出现在这里）':['No SkyBOT plugins yet (GitHub repos tagged skybot-plugin will appear here)','SkyBOT プラグインはまだありません（skybot-plugin topic の GitHub リポジトリがここに出ます）'],
+'市场加载失败：':['Market failed to load: ','マーケット読み込み失敗：'],
+'这个插件没给仓库或下载地址':['This plugin has no repo or download URL','このプラグインにはリポジトリ/ダウンロード先がありません'],
+'正在安装…':['Installing…','インストール中…'],'安装失败：':['Install failed: ','インストール失敗：'],
+'正在安装插件…':['Installing plugin…','プラグインをインストール中…'],'正在下载插件…':['Downloading plugin…','プラグインをダウンロード中…'],
+'导入失败：':['Import failed: ','取り込み失敗：'],'插件已启用':['Plugin enabled','プラグインを有効化しました'],
+'插件已停用':['Plugin disabled','プラグインを無効化しました'],'插件配置已保存，运行中的插件已同步':['Plugin config saved and synced to the running plugin','プラグイン設定を保存し、実行中プラグインへ同期しました'],
+'保存失败：':['Save failed: ','保存失敗：'],'读插件配置失败：':['Failed to read plugin config: ','プラグイン設定の読み込み失敗：'],
+'保存配置':['Save config','設定を保存'],'配置 JSON 格式不对：':['Invalid config JSON: ','設定 JSON の形式が不正：'],
+'还没装过库':['No packages installed yet','まだライブラリがありません'],
+'输入库名，如 requests、pillow、httpx==0.27':['Package name, e.g. requests, pillow, httpx==0.27','ライブラリ名、例：requests、pillow、httpx==0.27'],
+'插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。Windows 版可以装带编译的库（如 pillow）。':['Plugin libraries go into skybot-data/pylibs. The Windows build can install compiled wheels (e.g. pillow).','プラグインのライブラリは skybot-data/pylibs へ。Windows 版はコンパイル済みホイール（pillow 等）も可。'],
+'插件依赖的 Python 库装进 skybot-data/pylibs，不污染系统。Linux 上带编译的库（如 pillow）要有对应平台的轮子，Termux 上很多装不上，优先用纯 Python 库。':['Plugin libraries go into skybot-data/pylibs. Compiled wheels (e.g. pillow) need a matching platform wheel on Linux; many will not install on Termux — prefer pure-Python packages.','プラグインのライブラリは skybot-data/pylibs へ。Linux ではコンパイル済みホイール（pillow 等）に対応プラットフォーム用が必要で、Termux では多くが入りません。純 Python ライブラリ優先。'],
+'微信':['WeChat','WeChat'],'个人号':['personal','個人'],'官方':['official','公式'],
+'在线':['Online','オンライン'],'待连接':['Waiting','接続待ち'],'已运行':['Uptime','稼働時間'],
+'内存':['Memory','メモリ'],'存储':['Storage','ストレージ'],'分钟':['min','分'],'成功率':['Success rate','成功率'],
+'数据目录':['Data folder','データフォルダ'],'插件目录':['Plugin folder','プラグインフォルダ'],
+'思考中…':['Thinking…','考え中…'],'试聊失败：':['Try-chat failed: ','試しチャット失敗：'],
+'正在试聊…':['Trying chat…','試しチャット中…'],'没找到这个页面，试试搜「机器人」「插件」「日志」':['Page not found — try searching bots, plugins or logs','ページが見つかりません。「ボット」「プラグイン」「ログ」で検索を'],
+'请求失败':['Request failed','リクエスト失敗'],'有新版本':['New version available','新バージョンがあります'],
+'已是最新版本':['Already up to date','最新版です'],'检查更新失败':['Update check failed','更新確認に失敗'],
+'设置控制台管理员密码（局域网访问时要用）。':['Set the console admin password (required for LAN access).','コンソール管理者パスワードを設定（LAN アクセス時に必要）。'],
+'新密码':['New password','新しいパスワード'],'再输一次':['Confirm password','もう一度入力'],
+'先填新密码':['Enter a password','パスワードを入力してください'],'两次密码不一致':['Passwords do not match','パスワードが一致しません'],
+'密码已修改':['Password updated','パスワードを変更しました'],
+'退出 SkyBOT 并停止全部机器人？':['Quit SkyBOT and stop all bots?','SkyBOT を終了して全ボットを止めますか？'],
+'SkyBOT 已退出':['SkyBOT has quit','SkyBOT は終了しました'],
+'可以关闭这个窗口了。重新双击 exe 即可再启动。':['You can close this window. Double-click the exe to start again.','このウィンドウを閉じて大丈夫です。exe をダブルクリックで再起動。'],
+'可以关闭这个窗口了。终端里重新运行 skybot 即可再启动。':['You can close this window. Run skybot in the terminal to start again.','このウィンドウを閉じて大丈夫です。端末で skybot を再実行してください。'],
+'人格':['Persona','人格'],'未命名配置':['Untitled profile','無題の設定'],'未命名人格':['Untitled persona','無題の人格'],
+'已新建配置文件':['Profile created','設定ファイルを作成しました'],'已复制':['Copied','コピーしました'],
+'配置已保存，立即生效':['Profile saved, effective now','設定を保存しました。即時有効'],
+'人格已保存，新会话立即生效':['Persona saved, applies to new sessions','人格を保存しました。新セッションから有効'],
+'已新建人格，填好提示词保存即可':['Persona created — fill in the prompt and save','人格を作成しました。プロンプトを書いて保存'],
+'人格已导出为 .json':['Persona exported as .json','人格を .json で書き出しました'],
+'已新建知识库':['Knowledge base created','ナレッジベースを作成しました'],
+'正在切分文档…':['Splitting document…','ドキュメントを分割中…'],'上传失败：':['Upload failed: ','アップロード失敗：'],
+'个片段':['chunks','チャンク'],'任务已保存':['Task saved','タスクを保存しました'],
+'任务已启用':['Task enabled','タスクを有効化しました'],'任务已停用':['Task disabled','タスクを無効化しました'],
+'正在执行…':['Running…','実行中…'],'执行结果：':['Result: ','実行結果：'],
+'每天':['Daily','毎日'],'每周':['Weekly','毎週'],'可用':['Available','利用可'],
+'已保存，正在重连':['Saved, reconnecting','保存しました。再接続中'],
+'已启用，正在连接':['Enabled, connecting','有効化しました。接続中'],
+'微信扫码连接':['WeChat QR login','WeChat QR ログイン'],'正在申请二维码…':['Requesting QR code…','QR コードを申請中…'],
+'微信已连接':['WeChat connected','WeChat 接続済み'],'已提交，正在验证':['Submitted, verifying','送信しました。確認中'],
+'已断开':['Disconnected','切断しました'],'配置提供商':['Configure provider','提供元を設定'],
+'正在获取模型列表…':['Fetching model list…','モデル一覧を取得中…'],'获取失败：':['Fetch failed: ','取得失敗：'],
+'提供商已保存':['Provider saved','提供元を保存しました'],'个模型':['models','モデル'],
+'共':['Total','合計'],'个':['','件'],'先显示前':[', showing first', '、まず先頭'],
+'个，可搜索缩小范围。':[' — search to narrow down.','件を表示。検索で絞り込めます。'],
+'已安装。':['installed.','インストールしました。'],'已导入':['imported','取り込みました'],
+'插件「':['Plugin "','プラグイン「'],'」已安装':['" installed','」をインストールしました'],
+'」已导入':['" imported','」を取り込みました'],'模型回复「':['Model replied "','モデル返信「'],
+'正在安装':['Installing','インストール中'],'安装完成':['installed','インストール完了'],
+'没找到这个库':['Package not found','ライブラリが見つかりません'],
+'SkyBOT 市场：GitHub 上带 skybot-plugin topic 的仓库。点安装会下载仓库插件包并导入。':['SkyBOT market: GitHub repos tagged skybot-plugin. Install downloads and imports the plugin.','SkyBOT マーケット：skybot-plugin topic の GitHub リポジトリ。インストールでダウンロードして取り込みます。'],
+'插件等于在本机运行代码，只装信任来源。':['Plugins run code on this machine — only install trusted sources.','プラグインはこの端末でコードを実行します。信頼できるものだけ入れてください。'],
+'警告：勾选后导出的文件里有明文密钥，谁拿到谁就能用你的 Key 和机器人 Token。':['Warning: the exported file will contain plaintext secrets. Anyone with it can use your keys and bot tokens.','警告：書き出したファイルに平文の秘密が入ります。入手した人はキーとボットトークンを使えます。'],
+'只在自己两台机器之间搬配置时用，不要发给别人、不要传网盘公开链接。不勾选则密钥脱敏（留空），导入后补填。':['Only for moving config between your own machines. Do not share it or upload it publicly. Unchecked = secrets blanked, fill them in after import.','自分の端末間での移行専用。共有や公開アップロードは禁止。未チェックなら秘密は空欄になり、取り込み後に補填。'],
+'数据':['Data','データ'],'日志':['Logs','ログ'],'模型':['Model','モデル'],'提供商':['Provider','提供元'],
+'名称':['Name','名前'],'名字':['Name','名前'],'描述':['Description','説明'],'简介':['Description','説明'],
+'作者':['Author','作者'],'地址':['Address','アドレス'],'端口':['Port','ポート'],'密码':['Password','パスワード'],
+'账号':['Account','アカウント'],'登录':['Log in','ログイン'],'注册':['Register','登録'],
+'连接':['Connect','接続'],'断开':['Disconnect','切断'],'启用中':['Enabled','有効'],
+'默认':['Default','既定'],'自定义':['Custom','カスタム'],'必填':['Required','必須'],
+'选填':['Optional','任意'],'留空':['blank','空欄'],'保存后':['After saving','保存後'],
+'立即生效':['effective immediately','即時有効'],'重新':['again','再'],'失败':['failed','失敗'],
+'成功':['succeeded','成功'],'请先':['Please first ','まず'],'请选择':['Please choose ','選択してください'],
+'确定':['OK','OK'],'确认':['Confirm','確認'],'返回':['Back','戻る'],'下一步':['Next','次へ'],
+'添加':['Add','追加'],'编辑':['Edit','編集'],'查看':['View','表示'],'下载':['Download','ダウンロード'],
+'上传':['Upload','アップロード'],'导入':['Import','取り込む'],'文件':['File','ファイル'],
+'文件夹':['Folder','フォルダ'],'链接':['Link','リンク'],'仓库':['Repo','リポジトリ'],
+'搜索中':['Searching','検索中'],'加载中':['Loading','読み込み中'],'暂无':['None yet','まだありません'],
+'还没有':['None yet','まだありません'],'全部':['All','すべて'],'其他':['Other','その他'],
+'开启':['On','オン'],'关闭中':['Off','オフ'],'运行中':['Running','実行中'],'已停止':['Stopped','停止'],
+'未连接':['Not connected','未接続'],'已连接':['Connected','接続済み'],'连接中':['Connecting','接続中'],
+'唤醒':['Wake','起動'],'规则':['rules','ルール'],'提示词':['Prompt','プロンプト'],
+'文档':['Document','ドキュメント'],'检索':['Search','検索'],'关键词':['Keyword','キーワード'],
+'向量':['Vector','ベクトル'],'重排':['Rerank','リランク'],'语音':['Voice','音声'],'生图':['Image','画像生成'],
+'对话':['Chat','対話'],'备份':['Backup','バックアップ'],'恢复':['Restore','復元'],
+'清理':['Clean','整理'],'缓存':['Cache','キャッシュ'],'用量':['Usage','使用量'],
+'外观设置':['Appearance','外観設定'],'字号':['Font size','文字サイズ'],'局域网':['LAN','LAN'],
+'代理':['Proxy','プロキシ'],'镜像':['Mirror','ミラー'],'索引':['Index','索引'],
+'官方源':['official source','公式ソース'],'环境':['Environment','環境'],'自检':['Self check','セルフチェック'],
+'危险':['Danger','危険'],'重置':['Reset','リセット'],'停止':['Stop','停止'],'启动':['Start','開始'],
+'重启':['Restart','再起動'],'刷新':['Refresh','更新'],'复制':['Copy','コピー'],'粘贴':['Paste','貼り付け'],
+'选择':['Choose','選択'],'输入':['Enter','入力'],'填写':['Fill in','入力'],'不能为空':['must not be empty','空にできません'],
+'格式':['Format','形式'],'不正确':['incorrect','正しくありません'],'不对':['invalid','不正'],
+'稍等':['please wait','お待ちください'],'重试':['retry','再試行'],'检查':['Check','確認'],
+'网络':['Network','ネットワーク'],'超时':['timed out','タイムアウト'],'未知':['Unknown','不明'],
+'错误':['Error','エラー'],'警告':['Warning','警告'],'注意':['Note','注意'],
+'秒':['s','秒'],'小时':['h','時間'],'天':['days','日'],'次':['times','回'],
+'条':['','件'],'页':['page','ページ'],'组':['group','グループ'],'群':['group','グループ'],
+'好友':['friend','友達'],'消息':['message','メッセージ'],'回复':['reply','返信'],
+'指令':['command','コマンド'],'技能':['skill','スキル'],'工具':['tool','ツール'],
+'权限':['permission','権限'],'管理员':['Admin','管理者'],'用户':['User','ユーザー'],
+'本机':['this machine','この端末'],'电脑':['computer','パソコン'],'手机':['phone','スマホ'],
+'版本':['Version','バージョン'],'最新':['latest','最新'],'当前':['current','現在'],
+'历史':['History','履歴'],'记录':['Record','記録'],'统计':['Stats','統計'],
+'总计':['Total','合計'],'平均':['Average','平均'],'最大':['Max','最大'],'最小':['Min','最小'],
+'温度':['Temperature','温度'],'长度':['Length','長さ'],'数量':['Count','数量'],
+'时间':['Time','時刻'],'日期':['Date','日付'],'今天':['Today','今日'],'明天':['Tomorrow','明日'],
+'昨天':['Yesterday','昨日'],'上午':['AM','午前'],'下午':['PM','午後'],'晚上':['evening','夜'],
+'凌晨':['early morning','未明'],'中午':['noon','正午'],'周一':['Mon','月曜'],'周二':['Tue','火曜'],
+'周三':['Wed','水曜'],'周四':['Thu','木曜'],'周五':['Fri','金曜'],'周六':['Sat','土曜'],'周日':['Sun','日曜'],
+};
+/* 简→繁字表（界面常用字）+ 台湾用词覆盖 */
+const S2T_PHRASE={'插件':'外掛','配置文件':'設定檔','机器人':'機器人','知识库':'知識庫','默认':'預設',
+'保存':'儲存','搜索':'搜尋','导入':'匯入','导出':'匯出','链接':'連結','账号':'帳號','网络':'網路',
+'内存':'記憶體','屏幕':'螢幕','菜单':'選單','文件夹':'資料夾','数据':'資料','信息':'資訊',
+'设置':'設定','视频':'影片','软件':'軟體','硬件':'硬體','质量':'品質','用户':'使用者',
+'服务器':'伺服器','程序':'程式','代码':'程式碼','文件':'檔案','图片':'圖片','照片':'相片',
+'打开':'開啟','关闭':'關閉','启动':'啟動','运行':'執行','刷新':'重新整理','加载':'載入',
+'卸载':'解除安裝','安装':'安裝','登录':'登入','注册':'註冊','密码':'密碼','主题':'主題',
+'语言':'語言','简体':'簡體','繁体':'繁體','总览':'總覽','人格':'人格','任务':'任務',
+'日志':'日誌','备份':'備份','恢复':'還原','清理':'清理','缓存':'快取','用量':'用量',
+'外观':'外觀','控制台':'主控台','端口':'連接埠','局域网':'區域網路','代理':'代理',
+'镜像':'鏡像','索引':'索引','环境':'環境','危险':'危險','重置':'重設','退出':'結束',
+'选项':'選項','检查':'檢查','更新':'更新','修改':'修改','删除':'刪除','取消':'取消',
+'确认':'確認','确定':'確定','返回':'返回','添加':'新增','编辑':'編輯','查看':'檢視',
+'下载':'下載','上传':'上傳','仓库':'倉庫','市场':'市場','超时':'逾時','加载':'載入','官方':'官方','作者':'作者',
+'简介':'簡介','描述':'描述','名称':'名稱','类型':'類型','状态':'狀態','版本':'版本',
+'大小':'大小','常用':'常用','库名':'函式庫名','管理':'管理','已安装':'已安裝',
+'对话':'對話','向量':'向量','重排':'重排','语音':'語音','生图':'生圖','可用':'可用',
+'所属':'所屬','提供商':'提供商','模型':'模型','扩展':'擴充','功能':'功能',
+'未来':'未來','系统':'系統','浅色':'淺色','深色':'深色','跟随':'跟隨','菜单':'選單'};
+const S2T_PAIRS='这這个個们們为為与與语語设設动動启啟没沒码碼连連会會这這时時数數务務开開复復载載场場识識删刪选選败敗统統据據消消建建聊聊还還定定点點录錄页頁制制词詞号號态態关關对對网網钥鑰间間请請换換认認览覽执執确確并並扫掃链鏈档檔给給传傳计計问問员員登登状狀总總单單样樣从從者者么麼题題搜搜键鍵线線图圖唤喚说說话話单單从從应應电脑腦终終随隨类類编編则則让讓别別禁禁缓緩钟鐘储儲将將写寫菜单單说說词詞义義现現规規单單击擊击擊优優纯純见見温溫双雙击擊进進过過还還远遠运運达達选選适適应應边邊连連迟遲进進远遠违違邮郵邻鄰释釋里裡鉴鑑针針钉釘钱錢铁鐵银銀铜銅销銷锁鎖锅鍋锋鋒锐銳错錯锦錦键鍵锻鍛镀鍍镜鏡长長门門闪閃闭閉问問闯闖闲閒间間闹鬧阅閱队隊阶階阳陽阴陰际際陆陸陈陳陡陡险險随隨隐隱难難雾霧静靜非非面面革革音音页頁顶頂项項顺順须須预預领領频頻题題颜顏风風飞飛饭飯饮飲饰飾饱飽饲飼饥飢馆館马馬驱驅验驗惊驚骨骨高高鱼魚鸟鳥鸡雞鸣鳴鹅鵝丽麗麦麥黄黃黑黑点點齐齊龙龍龟龜';
+const S2T={};for(let i=0;i+1<S2T_PAIRS.length;i+=2)S2T[S2T_PAIRS[i]]=S2T_PAIRS[i+1];
+Object.assign(S2T,{'简':'簡','总':'總','扩':'擴','浅':'淺','随':'隨','检':'檢','错':'錯','误':'誤','险':'險','区':'區','库':'庫','测':'測','试':'試','输':'輸','执':'執','发':'發','钟':'鐘','历':'歷','滚':'滾','滤':'濾','导':'導','报':'報','备':'備','数':'數','缓':'緩','统':'統','观':'觀','标':'標','准':'準','网':'網','络':'絡','员':'員','开':'開','机':'機','闭':'閉','单':'單','击':'擊','内':'內','载':'載','夹':'夾','据':'據','现':'現','实':'實','时':'時','间':'間','连':'連','状':'狀','态':'態','线':'線','储':'儲','录':'錄','败':'敗','请':'請','换':'換','关':'關','键':'鍵','词':'詞','条':'條','暂':'暫','没':'沒','给':'給','仓':'倉','址':'址','装':'裝','读':'讀','对':'對','过':'過','卸':'卸','这':'這','规':'規','稍':'稍','命':'命','复':'復','立':'立','效':'效','会':'會','话':'話','填':'填','提':'提','示':'示','切':'切','档':'檔','传':'傳','段':'段','编':'編','辑':'輯','结':'結','获':'獲','交':'交','验':'驗','证':'證','断':'斷','扫':'掃','码':'碼','删':'刪','绑':'綁','识':'識','么':'麼','怎':'怎','样':'樣','为':'為','还':'還','经':'經','后':'後','里':'裡','边':'邊','远':'遠','长':'長','旧':'舊','坏':'壞','闲':'閒','热':'熱','凉':'涼','干':'乾','湿':'濕','轻':'輕','强':'強','难':'難','杂':'雜','红':'紅','蓝':'藍','绿':'綠','黄':'黃','银':'銀','铜':'銅','铁':'鐵','钢':'鋼','气':'氣','电':'電','声':'聲','图':'圖','画':'畫','书':'書','纸':'紙','笔':'筆','语':'語','节':'節','课':'課','学':'學','师':'師','户':'戶','业':'業','务':'務','问':'問','题':'題','办':'辦','处':'處','决':'決','计':'計','划':'劃','组':'組','织':'織','领':'領','导':'導','挥':'揮','则':'則','国':'國','社':'社','济':'濟','历':'歷','医':'醫','药':'藥','运':'運','动':'動','游':'遊','戏':'戲','乐':'樂','兴':'興','爱':'愛','欢':'歡','讨':'討','厌':'厭','担':'擔','紧':'緊','张':'張','奋':'奮','饿':'餓','伤':'傷','龄':'齡','岁':'歲','号':'號','周':'週','点':'點','来':'來','达':'達','离':'離','进':'進','飞':'飛','梦':'夢','记':'記','忆':'憶','认':'認','确':'確','错':'錯','异':'異','类':'類','别':'別','种':'種','形':'形','况':'況','级':'級','阶':'階','步':'步','骤':'驟','质':'質','价':'價','费':'費','钱':'錢','币':'幣','买':'買','卖':'賣','场':'場','邮':'郵','园':'園','馆':'館','影':'影','剧':'劇','厅':'廳','饭':'飯','车':'車','头':'頭','桥':'橋','楼':'樓','层':'層','门':'門','窗':'窗','户':'戶','墙':'牆','顶':'頂','阳':'陽','厨':'廚','卫':'衛','卧':'臥'});
+function toTW(s){let out=String(s);const keep=[];
+  for(const k of Object.keys(S2T_PHRASE).sort((a,b)=>b.length-a.length))
+    out=out.split(k).join('\u0001'+(keep.push(S2T_PHRASE[k])-1)+'\u0002');
+  out=out.replace(/[\u4e00-\u9fff]/g,c=>S2T[c]||c);
+  return out.replace(/\u0001(\d+)\u0002/g,(m,i)=>keep[+i]);}
 let curLang='zh';
+const TR_KEYS=Object.keys(TR).sort((a,b)=>b.length-a.length);
+function t_(s){
+  if(s==null||curLang==='zh')return s;
+  s=String(s);
+  if(curLang==='zh-TW')return toTW(s);
+  const idx=curLang==='ja'?1:0;
+  const trimmed=s.trim();
+  if(TR[trimmed])return s.replace(trimmed,TR[trimmed][idx]);
+  let out=s;
+  for(const k of TR_KEYS){if(k.length>=2&&out.includes(k))out=out.split(k).join(curLang==='en'?' '+TR[k][idx]+' ':TR[k][idx]);}
+  if(curLang==='en')out=out.replace(/。/g,'. ').replace(/，/g,', ').replace(/：/g,': ')
+    .replace(/「/g,'"').replace(/」/g,'"').replace(/（/g,' (').replace(/）/g,') ')
+    .replace(/、/g,', ').replace(/？/g,'?').replace(/！/g,'!').replace(/；/g,'; ')
+    .replace(/\s+/g,' ').replace(/ \./g,'.').replace(/ ,/g,',').trim();
+  return out;
+}
+const _i18nOrig=new WeakMap();let _i18nBusy=false;
+function _i18nSkip(el){return !el||el.closest('[data-no-i18n],.logbox,.chat-box,code,pre,script,style,textarea');}
+function _i18nTextNode(node){
+  if(!node.parentElement||_i18nSkip(node.parentElement))return;
+  const cur=node.nodeValue;if(!cur)return;
+  let rec=_i18nOrig.get(node);
+  if(!rec||(cur!==rec.out&&cur!==rec.src)){rec={src:cur,out:cur};_i18nOrig.set(node,rec);}
+  const next=curLang==='zh'?rec.src:t_(rec.src);
+  if(next!==cur){rec.out=next;node.nodeValue=next;}
+}
+function _i18nAttrs(el){
+  if(_i18nSkip(el))return;
+  for(const attr of ['placeholder','title','aria-label']){
+    const cur=el.getAttribute&&el.getAttribute(attr);if(!cur)continue;
+    let rec=_i18nOrig.get(el);if(!rec){rec={};_i18nOrig.set(el,rec);}
+    if(!rec[attr]||(cur!==rec[attr].out&&cur!==rec[attr].src))rec[attr]={src:cur,out:cur};
+    const next=curLang==='zh'?rec[attr].src:t_(rec[attr].src);
+    if(next!==cur){rec[attr].out=next;el.setAttribute(attr,next);}
+  }
+}
+function translateAll(root){
+  if(_i18nBusy||!root)return;_i18nBusy=true;
+  try{
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    nodes.forEach(_i18nTextNode);
+    if(root.querySelectorAll)root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(_i18nAttrs);
+    if(root.getAttribute)_i18nAttrs(root);
+  }finally{_i18nBusy=false;}
+}
+new MutationObserver(muts=>{
+  if(_i18nBusy||curLang==='zh')return;
+  for(const m of muts){
+    if(m.type==='characterData')_i18nTextNode(m.target);
+    else m.addedNodes.forEach(n=>{
+      if(n.nodeType===3)_i18nTextNode(n);
+      else if(n.nodeType===1)translateAll(n);});
+  }
+}).observe(document.body,{childList:true,subtree:true,characterData:true});
+const _nativeConfirm=window.confirm.bind(window);
+window.confirm=function(msg){return _nativeConfirm(t_(msg));};
+const LANG_NAMES={'zh':'简体中文','zh-TW':'繁體中文','ja':'日本語','en':'English'};
 function applyLanguage(lang){
-  curLang=lang==='en'?'en':'zh';
-  document.documentElement.lang=curLang==='en'?'en':'zh-CN';
-  document.querySelectorAll('[data-i18n]').forEach(el=>{
-    const zh=el.dataset.i18n;
-    el.textContent=curLang==='en'?(I18N[zh]||zh):zh;});
-  document.querySelectorAll('.nav-label,.nav-item span').forEach(el=>{
-    const zh=el.dataset.zh||el.textContent.trim();
-    if(!el.dataset.zh)el.dataset.zh=zh;
-    if(I18N[zh])el.textContent=curLang==='en'?I18N[zh]:zh;});
-  const lv=document.getElementById('langVal');if(lv)lv.textContent=curLang==='en'?'English':'简体中文';
-  const cz=document.getElementById('langCheckZh'),ce=document.getElementById('langCheckEn');
-  if(cz)cz.textContent=curLang==='zh'?'✓':'';
-  if(ce)ce.textContent=curLang==='en'?'✓':'';
+  curLang=LANG_NAMES[lang]?lang:'zh';
+  document.documentElement.lang=curLang==='zh'?'zh-CN':curLang;
+  const lv=document.getElementById('langVal');if(lv)lv.textContent=LANG_NAMES[curLang];
+  document.querySelectorAll('[data-lang-check]').forEach(el=>{
+    el.textContent=el.dataset.langCheck===curLang?'✓':'';});
+  translateAll(document.body);
+  const active=document.querySelector('.nav-item.active');
+  if(active&&TITLES[active.dataset.page]){
+    document.getElementById('pageTitle').textContent=t_(TITLES[active.dataset.page][0]);
+    document.getElementById('pageSub').textContent=t_(TITLES[active.dataset.page][1]);}
   updateThemeVal();
 }
 async function setLanguage(lang){
   applyLanguage(lang);closeOptions();
   if(S){S.config.settings.language=lang;
     try{await api('/api/settings/save',{settings:{language:lang}});}catch(e){}}
-  toast(lang==='en'?'Language: English (main labels)':'语言：简体中文');
+  toast({'zh':'语言：简体中文','zh-TW':'語言：繁體中文','ja':'言語：日本語','en':'Language: English'}[curLang]);
+  if(typeof refresh==='function')refresh();
 }
 function updateThemeVal(){
   const tv=document.getElementById('themeVal');if(!tv)return;
   const mode=(S&&S.config.settings.themeMode)||document.documentElement.dataset.theme;
   const label=mode==='system'?'跟随系统':(document.documentElement.dataset.theme==='dark'?'深色':'浅色');
-  tv.textContent=curLang==='en'?(I18N[label]||label):label;
+  tv.textContent=t_(label);
 }
 function setThemeMode(mode){
   const dark=mode==='dark'||(mode==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1827,20 +2263,20 @@ document.addEventListener('click',e=>{
 function optCheckUpdate(){closeOptions();go('settings');checkUpdate();}
 function optChangePassword(){
   closeOptions();
-  openModal(curLang==='en'?'Change password':'修改密码',
-    '<p class="muted small">'+(curLang==='en'?'Set the console admin password (required for LAN access).':'设置控制台管理员密码（局域网访问时要用）。')+'</p>'
-    +'<input id="optPw1" type="password" placeholder="'+(curLang==='en'?'New password':'新密码')+'" style="width:100%;margin-top:10px">'
-    +'<input id="optPw2" type="password" placeholder="'+(curLang==='en'?'Confirm password':'再输一次')+'" style="width:100%;margin-top:10px">',
-    '<button class="btn ghost" onclick="closeModal()">'+(curLang==='en'?'Cancel':'取消')+'</button>'
-    +'<button class="btn" onclick="doChangePassword()">'+(curLang==='en'?'Save':'保存')+'</button>');
+  openModal('修改密码',
+    '<p class="muted small">'+t_('设置控制台管理员密码（局域网访问时要用）。')+'</p>'
+    +'<input id="optPw1" type="password" placeholder="'+t_('新密码')+'" style="width:100%;margin-top:10px">'
+    +'<input id="optPw2" type="password" placeholder="'+t_('再输一次')+'" style="width:100%;margin-top:10px">',
+    '<button class="btn ghost" onclick="closeModal()">'+t_('取消')+'</button>'
+    +'<button class="btn" onclick="doChangePassword()">'+t_('保存')+'</button>');
 }
 async function doChangePassword(){
   const p1=document.getElementById('optPw1').value;
   const p2=document.getElementById('optPw2').value;
-  if(!p1){toast(curLang==='en'?'Enter a password':'先填新密码');return;}
-  if(p1!==p2){toast(curLang==='en'?'Passwords do not match':'两次密码不一致');return;}
+  if(!p1){toast('先填新密码');return;}
+  if(p1!==p2){toast('两次密码不一致');return;}
   try{await api('/api/settings/save',{settings:{adminPassword:p1}});
-    closeModal();toast(curLang==='en'?'Password updated':'密码已修改');refresh();
+    closeModal();toast('密码已修改');refresh();
   }catch(e){toast(e.message);}
 }
 

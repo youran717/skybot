@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkyBOT — 安卓、Windows 与 Linux/Termux 三端 AI 机器人程序</title>
-<meta name="description" content="SkyBOT 0.5.3 是可在安卓、Windows 与 Linux/Termux 本地运行的 AI 机器人程序，支持微信扫码、QQ、Discord 等平台与 Python 插件，MIT 开源。">
+<meta name="description" content="SkyBOT 0.5.4 是可在安卓、Windows 与 Linux/Termux 本地运行的 AI 机器人程序，支持微信扫码、QQ、Discord 等平台与 Python 插件，MIT 开源。">
 <style>
 :root{--bg:#f4f9ff;--card:#fff;--text:#10233b;--muted:#5b718c;--line:#dbe9f7;--blue:#2f9bff;--blue2:#1677d8;--soft:#e8f4ff;--shadow:0 18px 45px rgba(31,110,190,.13)}
 [data-theme=dark]{--bg:#07111f;--card:#0d1d31;--text:#eef6ff;--muted:#9db4cc;--line:#1d3552;--soft:#10263f;--shadow:0 18px 45px rgba(0,0,0,.35)}
@@ -56,7 +56,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <body>
 <header><div class="wrap"><nav>
 <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>SkyBOT</a>
-<div class="links"><a href="#features">功能</a><a href="#release">0.5.3 更新</a><a href="#plugins">插件</a><a href="plugin.html">插件开发</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
+<div class="links"><a href="#features">功能</a><a href="#release">0.5.4 更新</a><a href="#plugins">插件</a><a href="plugin.html">插件开发</a><a href="#start">快速开始</a><a href="#faq">常见问题</a><a href="#download">下载</a></div>
 <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
 <a class="btn primary" style="padding:9px 18px" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
 </nav></div></header>
@@ -64,14 +64,14 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <main class="wrap">
 <div class="hero">
 <div class="orb" aria-hidden="true"><span></span></div>
-<div><span class="badge">v0.5.3 · MIT 开源 · 安卓 + Windows + Linux/Termux</span></div>
+<div><span class="badge">v0.5.4 · MIT 开源 · 安卓 + Windows + Linux/Termux</span></div>
 <h1>无需自备服务器，<br><span class="blue">在本机运行 AI 机器人</span></h1>
-<p>SkyBOT 0.5.3 提供安卓、Windows 与 Linux/Termux 三个版本。程序在本机运行，用户可连接微信、QQ、Discord 等平台，配置模型与人格，并通过 Python 插件扩展功能。</p>
+<p>SkyBOT 0.5.4 提供安卓、Windows 与 Linux/Termux 三个版本。程序在本机运行，用户可连接微信、QQ、Discord 等平台，配置模型与人格，并通过 Python 插件扩展功能。</p>
 <div class="cta">
-<a class="btn primary" href="https://github.com/youran717/skybot/releases/tag/v0.5.3" target="_blank" rel="noopener">下载 v0.5.3（三端）</a>
+<a class="btn primary" href="https://github.com/youran717/skybot/releases/tag/v0.5.4" target="_blank" rel="noopener">下载 v0.5.4（三端）</a>
 <a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">在 GitHub 查看源码</a>
 </div>
-<div class="note">安卓：skybot-0.5.3.apk · Windows：skybot-windows-0.5.3.exe · Linux/Termux：skybot-linux-0.5.3.tar.gz。配置与运行数据保存在本机；模型请求将发送至用户自行配置的服务商。</div>
+<div class="note">安卓：skybot-0.5.4.apk · Windows：skybot-windows-0.5.4.exe · Linux/Termux：skybot-linux-0.5.4.tar.gz。配置与运行数据保存在本机；模型请求将发送至用户自行配置的服务商。</div>
 <div class="shots">
 <figure class="css-card c1"><b>多平台连接</b><span>微信扫码、QQ、Discord 等平台接入</span></figure>
 <figure class="css-card c2"><b>三端运行</b><span>安卓、Windows、Linux/Termux</span></figure>
@@ -91,7 +91,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 </section>
 
 <section id="release" class="reveal">
-<h2>0.5.3 更新说明</h2><p class="sub">修检查更新：Linux/Windows 改走 GitHub releases.atom 订阅，不吃 API 限流（不再报 403 英文原文），报错只显示简洁中文；手机浏览器控制台改单列布局，设置页不再双列挤压；三端应用内更新闭环（自动检查、点下载直接安装并自动重启，安卓下载完弹系统安装、装完自动拉起服务）；右上角选项菜单照 AstrBot 补齐（检查更新/语言/主题深浅跟随系统/修改密码）。安卓同步升 0.5.3（仍手动启动）。</p>
+<h2>0.5.4 更新说明</h2><p class="sub">三端界面动画全面补齐（切页方向滑入、卡片错峰入场、弹窗缩放上移、抽屉滑入、按钮按压、加载骨架/呼吸占位、toast滑入、统计数字滚动）；插件市场卡片显示图标/封面图（无图默认占位不破图）、手机版市场单列清爽排版；配置/菜单图标按 AstrBot 对应关系自绘等效图标；语言四种全界面覆盖（简体中文/繁體中文/日本語/English，动态文案同步切换）。安卓同步升 0.5.4（仍手动启动）。</p>
 <div class="grid">
 <div class="card"><div class="ic">市</div><h3>插件市场双切换</h3><p>可在 SkyBOT 市场（topic:skybot-plugin）与 AstrBot 官方市场之间切换并搜索、安装插件，切换状态会被记住。</p></div>
 <div class="card"><div class="ic">更</div><h3>应用内下载更新</h3><p>检查到新版本后，可在应用内下载更新包并查看进度，无需跳转外部浏览器；提供校验值时将进行完整性校验。</p></div>
@@ -105,7 +105,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <section id="start" class="reveal">
 <h2>快速开始</h2><p class="sub">安卓与 Windows 可直接下载安装包；Linux/Termux 可使用一条命令安装。</p>
 <div class="steps">
-<div class="step"><b class="num">1</b><h3>安装程序</h3><p>安卓安装 skybot-0.5.3.apk，Windows 运行 skybot-windows-0.5.3.exe，Linux/Termux 按下方命令安装或解压 skybot-linux-0.5.3.tar.gz。</p></div>
+<div class="step"><b class="num">1</b><h3>安装程序</h3><p>安卓安装 skybot-0.5.4.apk，Windows 运行 skybot-windows-0.5.4.exe，Linux/Termux 按下方命令安装或解压 skybot-linux-0.5.4.tar.gz。</p></div>
 <div class="step"><b class="num">2</b><h3>连接平台并配置模型</h3><p>新建机器人后连接微信、QQ 等平台，并在模型提供商设置中填写服务商密钥与模型名称。</p></div>
 <div class="step"><b class="num">3</b><h3>启动机器人</h3><p>在总览页启动机器人，即可在相应平台收发消息。Linux/Termux 版通过控制台 http://127.0.0.1:7493 管理。</p></div>
 </div>
@@ -129,10 +129,10 @@ class Main(Star):
 </div></section>
 
 <section id="faq" class="reveal">
-<h2>常见问题</h2><p class="sub">以下说明适用于 0.5.3 三端版本。</p>
+<h2>常见问题</h2><p class="sub">以下说明适用于 0.5.4 三端版本。</p>
 <div class="faq">
 <details><summary>是否需要自备服务器？</summary><p>不需要。SkyBOT 在安卓手机、Windows 电脑或 Linux/Termux 环境中本地运行。运行设备需保持开机，且程序不应被系统后台管理终止。</p></details>
-<details><summary>支持哪些平台与系统？</summary><p>0.5.3 提供安卓、Windows 与 Linux/Termux 三个版本，下载文件分别为 skybot-0.5.3.apk、skybot-windows-0.5.3.exe 与 skybot-linux-0.5.3.tar.gz。</p></details>
+<details><summary>支持哪些平台与系统？</summary><p>0.5.4 提供安卓、Windows 与 Linux/Termux 三个版本，下载文件分别为 skybot-0.5.4.apk、skybot-windows-0.5.4.exe 与 skybot-linux-0.5.4.tar.gz。</p></details>
 <details><summary>微信连接是否存在账号风险？</summary><p>微信连接采用官方 ClawBot 扫码接口，但任何第三方接入方式均无法保证账号绝对不受限制。建议遵守平台规则、控制回复频率，并优先使用非主要账号测试。</p></details>
 <details><summary>模型服务是否收费？</summary><p>SkyBOT 本身以 MIT 许可证开源。AI 回复使用用户自行配置的模型服务，费用与免费额度以相应服务商的规定为准；也可配置本地模型服务。</p></details>
 <details><summary>与 AstrBot 是什么关系？</summary><p>SkyBOT 与 AstrBot 为两个独立项目。SkyBOT 支持导入、导出 AstrBot 配置，插件市场也可切换至 AstrBot 官方市场；兼容范围以实际插件所用接口为准，不保证全部兼容。</p></details>
@@ -143,15 +143,15 @@ class Main(Star):
 </section>
 
 <div class="download reveal" id="download">
-<h2>下载 SkyBOT 0.5.3</h2>
-<p>当前版本为 v0.5.3，MIT 开源。安卓、Windows 与 Linux/Termux 三端安装包均发布于 GitHub Releases。</p>
+<h2>下载 SkyBOT 0.5.4</h2>
+<p>当前版本为 v0.5.4，MIT 开源。安卓、Windows 与 Linux/Termux 三端安装包均发布于 GitHub Releases。</p>
 <div class="dl-grid">
-<div class="card"><h3>安卓</h3><p><code>skybot-0.5.3.apk</code></p><p>下载后在安卓设备上安装。</p></div>
-<div class="card"><h3>Windows</h3><p><code>skybot-windows-0.5.3.exe</code></p><p>下载后运行可执行文件。</p></div>
-<div class="card"><h3>Linux / Termux</h3><p><code>skybot-linux-0.5.3.tar.gz</code></p><p>也可使用上方一条命令安装。</p></div>
+<div class="card"><h3>安卓</h3><p><code>skybot-0.5.4.apk</code></p><p>下载后在安卓设备上安装。</p></div>
+<div class="card"><h3>Windows</h3><p><code>skybot-windows-0.5.4.exe</code></p><p>下载后运行可执行文件。</p></div>
+<div class="card"><h3>Linux / Termux</h3><p><code>skybot-linux-0.5.4.tar.gz</code></p><p>也可使用上方一条命令安装。</p></div>
 </div>
 <div class="cta">
-<a class="btn" href="https://github.com/youran717/skybot/releases/tag/v0.5.3" target="_blank" rel="noopener">前往 v0.5.3 发布页下载</a>
+<a class="btn" href="https://github.com/youran717/skybot/releases/tag/v0.5.4" target="_blank" rel="noopener">前往 v0.5.4 发布页下载</a>
 <a class="btn ghost" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub 仓库</a>
 </div>
 </div>
@@ -161,7 +161,7 @@ class Main(Star):
 <span><b>SkyBOT</b> · 安卓、Windows 与 Linux/Termux 三端 AI 机器人程序</span><span class="sp"></span>
 <a href="plugin.html">插件开发</a>
 <a href="https://github.com/youran717/skybot" target="_blank" rel="noopener">GitHub</a>
-<a href="https://github.com/youran717/skybot/releases/tag/v0.5.3" target="_blank" rel="noopener">下载 v0.5.3</a>
+<a href="https://github.com/youran717/skybot/releases/tag/v0.5.4" target="_blank" rel="noopener">下载 v0.5.4</a>
 <a href="#faq">常见问题</a>
 <span>MIT License</span>
 </div></footer>

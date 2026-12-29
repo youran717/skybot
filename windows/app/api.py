@@ -145,6 +145,29 @@ def pick_windows_asset(release):
     return best
 
 
+def _market_icon(r, repo="", author=""):
+    """市场条目图片：优先索引自带 icon/logo/cover/avatar 等字段，
+    没有就按 GitHub 仓库推导 logo.png，再退作者头像。"""
+    owner = r.get("owner") if isinstance(r.get("owner"), dict) else {}
+    img = ""
+    for k in ("icon", "logo", "cover", "image", "thumbnail",
+              "avatar", "avatar_url", "author_avatar", "owner_avatar"):
+        v = r.get(k)
+        if isinstance(v, str) and v.strip():
+            img = v.strip(); break
+    avatar = (owner.get("avatar_url") or r.get("author_avatar")
+              or r.get("avatar_url") or "")
+    m = re.search(r"github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/?#]|$)",
+                  repo or "")
+    if not img and m:
+        img = ("https://raw.githubusercontent.com/%s/%s/HEAD/logo.png"
+               % (m.group(1), m.group(2)))
+    if not avatar and (author or m):
+        avatar = "https://github.com/%s.png?size=96" % (
+            m.group(1) if m else author)
+    return img, avatar
+
+
 def parse_astrbot_market(resp):
     """解析 AstrBot 市场索引，兼容三种形态：
     官方规范的 {$meta, "作者/插件名": {author,name,display_name,desc,
@@ -193,6 +216,8 @@ def parse_astrbot_market(resp):
             "updatedAt": r.get("updated_at") or r.get("updatedAt") or "",
             "tags": r.get("tags") or [],
         })
+        items[-1]["icon"], items[-1]["avatar"] = _market_icon(
+            r, repo, items[-1]["author"])
     items.sort(key=lambda it: (-it["stars"], it["name"].lower()))
     return items
 
@@ -1100,6 +1125,10 @@ class Api:
                 "downloadUrl": "",
                 "stars": repo.get("stargazers_count", 0),
                 "updatedAt": repo.get("updated_at", ""),
+                "icon": ("https://raw.githubusercontent.com/%s/%s/HEAD/logo.png"
+                         % ((repo.get("owner") or {}).get("login", ""),
+                            repo.get("name", ""))),
+                "avatar": (repo.get("owner") or {}).get("avatar_url", ""),
             })
         return {"items": items,
                 "note": "SkyBOT 市场：GitHub 上带 skybot-plugin topic 的仓库。"

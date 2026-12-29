@@ -63,6 +63,8 @@ public class PluginManager {
     public static class PluginInfo {
         public String id = "", name = "", version = "", author = "", description = "";
         public String entry = "main.py", repo = "", source = "", downloadUrl = "", sha256 = "";
+        public String imageUrl = "";   // plugin.json/metadata 的 icon/logo/cover（可为相对路径）
+        public List<String> imageUrls = new ArrayList<String>(); // 图标候选地址（按优先级）
         public int apiVersion = 1;
         public List<String> permissions = new ArrayList<String>();
         public List<String> dependencies = new ArrayList<String>();
@@ -163,6 +165,77 @@ public class PluginManager {
         public String format = "skybot"; // skybot / astrbot（市场来源）
         public String updatedAt = "";
         public int stars = 0;
+        public String imageUrl = "";   // 索引/metadata 里的 logo/icon/cover
+        public List<String> imageUrls = new ArrayList<String>(); // 图标候选（显式图>仓库logo>作者头像）
+    }
+
+    // ---------------- 插件图标字段（市场卡片图片） ----------------
+    static final String[] IMAGE_KEYS = {
+        "logo", "icon", "cover", "image", "thumbnail", "banner",
+        "logo_url", "icon_url", "cover_url", "image_url", "thumbnail_url",
+        "logoUrl", "iconUrl", "coverUrl", "imageUrl", "avatar", "avatar_url"
+    };
+    static String firstImageField(JSONObject o) {
+        if (o == null) return "";
+        for (String k : IMAGE_KEYS) {
+            String v = o.optString(k, "").trim();
+            if (v.length() > 0 && !"null".equals(v)) return v;
+        }
+        // 嵌套一层：metadata / plugin / meta 里也可能带图
+        String[] nest = {"metadata", "plugin", "meta"};
+        for (String n : nest) {
+            JSONObject inner = o.optJSONObject(n);
+            if (inner != null) {
+                String v = firstImageField(inner);
+                if (v.length() > 0) return v;
+            }
+        }
+        return "";
+    }
+    static void addImageCandidate(List<String> out, String url) {
+        if (url == null) return;
+        String u = url.trim();
+        if (u.length() == 0 || "null".equals(u)) return;
+        if (u.startsWith("//")) u = "https:" + u;
+        if (!out.contains(u)) out.add(u);
+    }
+    /** 相对图片路径按 GitHub 仓库 raw 地址补全；绝对地址原样保留。 */
+    static String resolveImageUrl(String raw, String owner, String repo) {
+        if (raw == null) return "";
+        String u = raw.trim();
+        if (u.length() == 0) return "";
+        if (u.startsWith("http://") || u.startsWith("https://")
+                || u.startsWith("data:")) return u;
+        if (u.startsWith("//")) return "https:" + u;
+        String path = u;
+        while (path.startsWith("./")) path = path.substring(2);
+        if (path.startsWith("/")) path = path.substring(1);
+        if (owner != null && owner.length() > 0
+                && repo != null && repo.length() > 0)
+            return "https://raw.githubusercontent.com/" + owner + "/" + repo
+                    + "/HEAD/" + path;
+        return u;
+    }
+    /**
+     * 组装图标候选：显式字段（logo/icon/cover）优先，其次仓库根目录
+     * logo.png / icon.png（AstrBot/SkyBOT 插件惯例），最后作者 GitHub 头像兜底。
+     */
+    static List<String> imageCandidates(String explicit, String owner,
+                                        String repo, String ownerAvatar) {
+        List<String> out = new ArrayList<String>();
+        addImageCandidate(out, resolveImageUrl(explicit, owner, repo));
+        if (owner != null && owner.length() > 0
+                && repo != null && repo.length() > 0) {
+            String base = "https://raw.githubusercontent.com/"
+                    + owner + "/" + repo + "/HEAD/";
+            addImageCandidate(out, base + "logo.png");
+            addImageCandidate(out, base + "icon.png");
+        }
+        addImageCandidate(out, ownerAvatar);
+        if ((ownerAvatar == null || ownerAvatar.length() == 0)
+                && owner != null && owner.matches("[A-Za-z0-9][A-Za-z0-9-]*"))
+            addImageCandidate(out, "https://github.com/" + owner + ".png?size=128");
+        return out;
     }
     public volatile List<GithubPlugin> githubMarket = new ArrayList<GithubPlugin>();
     public volatile String githubMarketError = "";
@@ -189,6 +262,12 @@ public class PluginManager {
             g.displayName = name;
             JSONObject owner = o.optJSONObject("owner");
             g.owner = owner == null ? "" : owner.optString("login", "");
+            String ownerAvatar = owner == null ? ""
+                    : owner.optString("avatar_url", "");
+            g.imageUrl = firstImageField(o);
+            g.imageUrls = imageCandidates(g.imageUrl, g.owner, g.name,
+                    ownerAvatar);
+            if (!g.imageUrls.isEmpty()) g.imageUrl = g.imageUrls.get(0);
             g.description = o.optString("description", "");
             if ("null".equals(g.description)) g.description = "";
             g.stars = o.optInt("stargazers_count", 0);
@@ -308,6 +387,16 @@ public class PluginManager {
             g.downloadUrl = download;
             g.stars = r.optInt("stars", r.optInt("stargazers_count", 0));
             g.updatedAt = r.optString("updated_at", r.optString("updatedAt", ""));
+            // 图标：索引 logo/icon/cover 优先；相对路径按仓库补全；
+            // 再推导仓库 logo.png/icon.png，最后作者头像兜底
+            String[] rp = parseGithubRepo(repo);
+            String repoOwner = rp != null ? rp[0] : g.owner;
+            String repoName = rp != null ? rp[1] : name;
+            g.imageUrl = firstImageField(r);
+            g.imageUrls = imageCandidates(g.imageUrl, repoOwner, repoName,
+                    r.optString("author_avatar",
+                            r.optString("authorAvatar", "")));
+            if (!g.imageUrls.isEmpty()) g.imageUrl = g.imageUrls.get(0);
             out.add(g);
         }
         Collections.sort(out, new java.util.Comparator<GithubPlugin>() {
@@ -366,6 +455,12 @@ public class PluginManager {
         p.entry = o.optString("entry", "main.py").trim();
         if (p.entry.length() == 0) p.entry = "main.py";
         p.repo = o.optString("repo", "").trim();
+        p.imageUrl = firstImageField(o);
+        String[] rp0 = parseGithubRepo(p.repo);
+        p.imageUrls = imageCandidates(p.imageUrl,
+                rp0 != null ? rp0[0] : "", rp0 != null ? rp0[1] : "", "");
+        if (!p.imageUrls.isEmpty() && p.imageUrl.startsWith("http"))
+            p.imageUrl = p.imageUrls.get(0);
         p.apiVersion = o.optInt("apiVersion", 1);
         JSONArray perms = o.optJSONArray("permissions");
         if (perms != null) {
@@ -534,6 +629,11 @@ public class PluginManager {
         p.description = m.containsKey("desc") ? m.get("desc")
             : (m.containsKey("description") ? m.get("description") : "");
         p.repo = m.containsKey("repo") ? m.get("repo") : "";
+        for (String k : IMAGE_KEYS)
+            if (m.containsKey(k)) { p.imageUrl = m.get(k).trim(); break; }
+        String[] rp1 = parseGithubRepo(p.repo);
+        p.imageUrls = imageCandidates(p.imageUrl,
+                rp1 != null ? rp1[0] : "", rp1 != null ? rp1[1] : "", "");
         p.entry = "main.py";
         for (String perm : KNOWN_PERMISSIONS) p.permissions.add(perm);
         return p;
@@ -570,6 +670,28 @@ public class PluginManager {
         if (!new File(dir, p.entry).exists())
             throw new IOException("包里没有 " + p.entry + "（插件入口文件）");
         scanPagesAndSchema(p, dir);
+        // 本地图标：清单写了相对路径就用包内文件；没写就找根目录 logo/icon/cover
+        String localIcon = "";
+        if (p.imageUrl.length() > 0 && !p.imageUrl.startsWith("http")) {
+            File f = new File(dir, p.imageUrl);
+            try {
+                if (f.isFile() && f.getCanonicalPath()
+                        .startsWith(dir.getCanonicalPath()))
+                    localIcon = f.getAbsolutePath();
+            } catch (Exception ignored) {}
+        }
+        if (localIcon.length() == 0) {
+            String[] names = {"logo.png", "icon.png", "cover.png",
+                    "logo.jpg", "icon.jpg", "logo.webp", "icon.webp"};
+            for (String n : names) {
+                File f = new File(dir, n);
+                if (f.isFile()) { localIcon = f.getAbsolutePath(); break; }
+            }
+        }
+        if (localIcon.length() > 0) {
+            p.imageUrls.add(0, localIcon);
+            p.imageUrl = localIcon;
+        }
         File req = new File(dir, "requirements.txt");
         if (req.exists() && p.dependencies.isEmpty()) {
             String text = readStream(new FileInputStream(req), 64 * 1024);
@@ -1553,7 +1675,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.3");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.4");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {
