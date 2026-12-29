@@ -698,6 +698,35 @@ class Api:
                         lambda prog: self._install_plugin_link(link, prog))
                     return 200, {"ok": True, "jobId": job_id}
                 return 200, self._install_plugin_link(link)
+            if path == "/api/plugins/install-cancel" and method == "POST":
+                job = self._install_jobs.get(body.get("id", ""))
+                if not job:
+                    return 404, {"error": "安装任务不存在（可能已过期）"}
+                with self._install_lock:
+                    if job["status"] == "running":
+                        job["cancel"] = True
+                        job["stage"] = "正在取消…"
+                        job["logs"].append("用户取消安装")
+                core.log("插件安装已取消（用户点取消按钮）", "WARN")
+                return 200, {"ok": True}
+            if path.startswith("/api/plugins/web/"):
+                rest = path[len("/api/plugins/web/"):]
+                pid, _, endpoint = rest.partition("/")
+                import pluginapi as _papi
+                files = {}
+                if isinstance(body, dict) and body.get("__upload__"):
+                    import base64 as _b64
+                    files["file"] = _papi.PluginUploadFile(
+                        body.get("filename", ""),
+                        _b64.b64decode(body.get("__upload__", "")),
+                        body.get("contentType", ""))
+                    body = body.get("body") or {}
+                q = {k: v[0] for k, v in query.items()}
+                code, data, ctype, fname = _papi.dispatch_web_api(
+                    core, pid, method, endpoint, q, body, files)
+                if isinstance(data, (bytes, bytearray)):
+                    return code, ("__raw__", bytes(data), ctype, fname)
+                return code, data
             if path == "/api/plugins/install-progress":
                 job = self._install_jobs.get(query.get("id", [""])[0])
                 if not job:
@@ -766,7 +795,9 @@ class Api:
                 core.load_plugins()
                 return 200, {"ok": True, "packages": core.pip_list()}
             if path == "/api/pip/uninstall" and method == "POST":
+                core.log("pip 正在卸载 %s …" % body.get("name", ""))
                 ok = core.pip_uninstall(body.get("name", ""))
+                core.log("pip 卸载%s：%s" % ("完成" if ok else "未找到", body.get("name", "")))
                 return 200, {"ok": ok, "packages": core.pip_list()}
 
             # ---------- 数据 ----------
@@ -1351,7 +1382,7 @@ class Api:
         job_id = uid("job_")
         job = {"id": job_id, "label": label, "status": "running",
                "stage": "准备中", "percent": 0, "logs": [],
-               "result": None, "error": ""}
+               "result": None, "error": "", "cancel": False}
         with self._install_lock:
             self._install_jobs[job_id] = job
             # 只留最近 20 个任务
@@ -1359,6 +1390,8 @@ class Api:
                 self._install_jobs.pop(next(iter(self._install_jobs)))
 
         def prog(stage, percent, log=None):
+            if job.get("cancel"):
+                raise IOError("已取消安装")
             with self._install_lock:
                 job["stage"] = stage
                 job["percent"] = max(job["percent"],
@@ -1378,10 +1411,16 @@ class Api:
                     job["logs"].append("安装完成")
             except Exception as e:
                 with self._install_lock:
-                    job["status"] = "error"
-                    job["stage"] = "安装失败"
-                    job["error"] = str(e)
-                    job["logs"].append("安装失败：" + str(e))
+                    if job.get("cancel") or "已取消" in str(e):
+                        job["status"] = "cancelled"
+                        job["stage"] = "已取消"
+                        job["error"] = "已取消安装"
+                        job["logs"].append("安装已取消")
+                    else:
+                        job["status"] = "error"
+                        job["stage"] = "安装失败"
+                        job["error"] = str(e)
+                        job["logs"].append("安装失败：" + str(e))
 
         threading.Thread(target=run, daemon=True).start()
         return job_id
@@ -1507,17 +1546,22 @@ class Api:
         deps = [d for d in deps if d and not d.startswith("-")]
         extra = self._scan_missing_imports(pid, deps)
         if extra:
+            core.log("插件 %s 扫到用到但没声明的库，自动补装：%s"
+                     % (pid, "、".join(extra)))
             if prog:
                 prog("依赖检查", 79,
                      "扫到插件用到但没声明的库，自动补装：" + "、".join(extra))
             deps = deps + extra
         if not deps:
+            core.log("插件 %s 没有需要 pip 安装的依赖" % pid)
             if prog:
                 prog("依赖检查", 92, "没有需要 pip 安装的依赖")
             return ""
         mirror = core.config["settings"].get("pipMirror")
         installed, skipped = [], []
         total = len(deps)
+        core.log("插件 %s 开始安装依赖（共 %d 个）：%s"
+                 % (pid, total, "、".join(deps)))
         for i, dep in enumerate(deps):
             pct = 78 + int(16 * i / max(total, 1))
             name = re.split(r"[<>=!~\[ ]", dep)[0].strip().lower()
@@ -1529,6 +1573,7 @@ class Api:
                 if prog:
                     prog("pip 安装依赖", pct, msg)
                 continue
+            core.log("插件 %s 下载依赖 %d/%d：%s" % (pid, i + 1, total, dep))
             if prog:
                 prog("pip 安装依赖", pct,
                      "下载依赖 %d/%d：%s" % (i + 1, total, dep))
@@ -1547,12 +1592,16 @@ class Api:
                         on_line=(lambda line: prog("pip 安装依赖", pct, line))
                         if prog else None)
                 except Exception as e:
+                    if "已取消" in str(e):
+                        raise
                     code, out = 1, str(e)
                 if code == 0:
                     ok = True
                     break
                 if only_binary and ("No matching distribution" in out
                                     or "Could not find a version" in out):
+                    core.log("插件 %s 依赖 %s 没有现成轮子，试源码安装…"
+                             % (pid, dep), "WARN")
                     if prog:
                         prog("pip 安装依赖", pct,
                              "%s 没有现成轮子，试源码安装…" % dep)
@@ -1560,12 +1609,15 @@ class Api:
                 break
             if ok:
                 installed.append(dep)
+                core.log("插件 %s 依赖已安装：%s" % (pid, dep))
             else:
                 skipped.append(dep)
                 msg = "依赖 %s 没装上，已跳过降级（插件照常启用）" % dep
                 core.log("插件 %s %s" % (pid, msg), "WARN")
                 if prog:
                     prog("pip 安装依赖", pct, msg)
+        core.log("插件 %s 依赖处理完：装上 %d 个，跳过 %d 个"
+                 % (pid, len(installed), len(skipped)))
         if prog:
             prog("pip 安装依赖", 94,
                  "依赖处理完：装上 %d 个，跳过 %d 个"

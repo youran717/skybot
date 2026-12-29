@@ -569,6 +569,15 @@ class Context:
                               "parameters": getattr(tool, "parameters", None)
                               or {"type": "object", "properties": {}}}
 
+    def register_web_api(self, route, view_handler, methods=None, desc=""):
+        registry = getattr(self._core, "plugin_web_apis", None)
+        if registry is None:
+            registry = self._core.plugin_web_apis = {}
+        registry.setdefault(self.plugin_id, []).append(
+            (str(route), view_handler, list(methods or ["GET", "POST"]), desc))
+        self._core.log("插件 %s 注册 Web API：%s %s"
+                       % (self.plugin_id, methods or ["GET", "POST"], route))
+
     def register_llm_tool(self, name, func_args=None, desc="", handler=None,
                           **kwargs):
         # 旧版 AstrBot API（已废弃但存量插件还在用）
@@ -604,6 +613,11 @@ class Context:
             async def delete_conversation(self, umo, cid=None):
                 return True
         return _Conversations()
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _make_any(name)()
 
     @property
     def provider_manager(self):
@@ -932,6 +946,144 @@ def set_current_event(ev, core=None):
         _local.core = core
 
 
+
+# ---------------- astrbot.api.web（插件 Pages 后端） ----------------
+import threading as _threading
+_web_local = _threading.local()
+
+class PluginUploadFile:
+    def __init__(self, filename="", data=b"", content_type=""):
+        self.filename = filename
+        self._data = data or b""
+        self.content_type = content_type
+    async def read(self):
+        return self._data
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self._data)
+
+class _WebResponse:
+    def __init__(self, data=None, status=200, content_type="application/json",
+                 filename="", stream=None):
+        self.data = data; self.status = status
+        self.content_type = content_type; self.filename = filename
+        self.stream = stream
+
+def json_response(data=None, status_code=200, **kw):
+    return _WebResponse(data if data is not None else {}, status_code)
+
+def error_response(message="", status_code=400, **kw):
+    return _WebResponse({"status": "error", "message": str(message)}, status_code)
+
+def file_response(path, filename="", content_type="", **kw):
+    import os as _os, mimetypes as _mt
+    with open(path, "rb") as f:
+        data = f.read()
+    return _WebResponse(data, 200,
+        content_type or _mt.guess_type(path)[0] or "application/octet-stream",
+        filename or _os.path.basename(path))
+
+def stream_response(stream, content_type="text/event-stream", **kw):
+    return _WebResponse(None, 200, content_type, stream=stream)
+
+class _Query(dict):
+    def get(self, key, default=None, type=None):
+        v = super().get(key, default)
+        if type is not None and v is not None:
+            try: return type(v)
+            except Exception: return default
+        return v
+
+class _WebRequest:
+    def __init__(self, method="GET", path="", query=None, body=None,
+                 headers=None, plugin_name="", files=None, form=None):
+        self.method = method; self.path = path
+        self.query = _Query(query or {}); self.args = self.query
+        self._body = body; self.headers = headers or {}
+        self.plugin_name = plugin_name
+        self._files = files or {}; self._form = form or {}
+    async def json(self, default=None, **kw):
+        return self._body if isinstance(self._body, (dict, list)) else (default if default is not None else {})
+    async def files(self):
+        return self._files
+    async def form(self):
+        return self._form
+    async def get_data(self, as_text=False):
+        import json as _j
+        raw = _j.dumps(self._body or {}).encode()
+        return raw.decode() if as_text else raw
+
+class _RequestProxy:
+    def _cur(self):
+        r = getattr(_web_local, "request", None)
+        if r is None:
+            raise RuntimeError("request 只能在插件 Web API handler 里用")
+        return r
+    def __getattr__(self, name):
+        return getattr(self._cur(), name)
+
+request = _RequestProxy()
+
+def _match_web_route(route, endpoint):
+    """route /<plugin>/items/<id> 或 /items/<path:rest> 对 endpoint items/123。"""
+    r = [x for x in str(route).strip("/").split("/") if x]
+    e = [x for x in str(endpoint).strip("/").split("/") if x]
+    # 去掉插件名前缀段（第一段非动态且 endpoint 不以它开头时）
+    if r and e and not r[0].startswith("<") and r[0] != e[0]:
+        r = r[1:]
+    kwargs = {}
+    i = 0
+    for seg in r:
+        if seg.startswith("<path:") and seg.endswith(">"):
+            kwargs[seg[6:-1]] = "/".join(e[i:]); i = len(e); break
+        if i >= len(e):
+            return None
+        if seg.startswith("<") and seg.endswith(">"):
+            name = seg[1:-1].split(":")[-1]
+            kwargs[name] = e[i]
+        elif seg != e[i]:
+            return None
+        i += 1
+    return kwargs if i == len(e) else None
+
+def dispatch_web_api(core, plugin_id, method, endpoint, query=None,
+                     body=None, files=None, form=None):
+    routes = (getattr(core, "plugin_web_apis", {}) or {}).get(plugin_id) or []
+    for route, handler, methods, desc in routes:
+        if methods and method.upper() not in [m.upper() for m in methods]:
+            continue
+        kwargs = _match_web_route(route, endpoint)
+        if kwargs is None:
+            continue
+        _web_local.request = _WebRequest(method, endpoint, query, body,
+                                         plugin_name=plugin_id,
+                                         files=files, form=form)
+        try:
+            out = handler(**kwargs)
+            if inspect.iscoroutine(out):
+                import asyncio as _a; out = _a.run(out)
+        finally:
+            _web_local.request = None
+        if isinstance(out, _WebResponse):
+            data = out.data
+            if out.stream is not None:
+                chunks = []
+                stream = out.stream
+                if inspect.isasyncgen(stream):
+                    import asyncio as _a
+                    async def _collect():
+                        return [c async for c in stream]
+                    chunks = _a.run(_collect())
+                else:
+                    chunks = list(stream)
+                data = b"".join(c.encode() if isinstance(c, str) else c
+                                 for c in chunks)
+            return out.status, data, out.content_type, out.filename
+        return 200, out, "application/json", ""
+    return 404, {"status": "error",
+                 "message": "插件没有注册这个 Web API：" + str(endpoint)}, \
+        "application/json", ""
+
 # ---------------- astrbot.* 模块注入 ----------------
 class _AnyMeta(type):
     """未知 AstrBot 类的占位：可继承、可实例化、可当装饰器，不崩导入。"""
@@ -1101,6 +1253,9 @@ def install_astrbot_modules():
     provider = _mod("astrbot.api.provider", ProviderRequest=ProviderRequest,
                     LLMResponse=LLMResponse)
     _mod("astrbot.api.util", get_astrbot_version=get_astrbot_version)
+    _mod("astrbot.api.web", request=request, json_response=json_response,
+         error_response=error_response, file_response=file_response,
+         stream_response=stream_response, PluginUploadFile=PluginUploadFile)
     _mod("astrbot.api.agents", FunctionTool=FunctionTool)
     _mod("astrbot.api.star.star_tools", StarTools=StarTools)
     api = _mod("astrbot.api", Star=Star, register=register, Context=Context,

@@ -531,8 +531,10 @@ async function runInstallJob(path,body,title){
     <div class="progress"><i id="instBar" style="width:0%"></i></div>
     <div id="instPct" class="hint" style="margin:6px 0">0%</div>
     <pre id="instLog" style="max-height:240px;overflow:auto;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all;margin:0"></pre>`,
-    `<button class="btn ghost" id="instClose" onclick="closeModal()" disabled>安装中…</button>`);
+    `<button class="btn ghost" id="instCancel" onclick="cancelInstall()">取消安装</button>
+     <button class="btn ghost" id="instClose" onclick="closeModal()" disabled>安装中…</button>`);
   const r=await api(path,Object.assign({},body,{async:true}));
+  window._instJobId=r.jobId;
   let seen=0;
   while(true){
     await new Promise(res=>setTimeout(res,400));
@@ -551,12 +553,23 @@ async function runInstallJob(path,body,title){
       c.disabled=false;c.textContent='完成';
       return j.result;
     }
+    if(j.status==='cancelled'){
+      const c=document.getElementById('instClose');
+      c.disabled=false;c.textContent='关闭';
+      const x=document.getElementById('instCancel');if(x)x.disabled=true;
+      throw new Error('已取消安装');
+    }
     if(j.status==='error'){
       const c=document.getElementById('instClose');
       c.disabled=false;c.textContent='关闭';
       throw new Error(j.error||'安装失败');
     }
   }
+}
+async function cancelInstall(){
+  const b=document.getElementById('instCancel');
+  if(b){b.disabled=true;b.textContent='正在取消…';}
+  try{await api('/api/plugins/install-cancel',{id:window._instJobId});}catch(e){}
 }
 async function installPluginFile(input){
   const f=input.files[0];if(!f)return;

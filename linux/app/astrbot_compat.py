@@ -486,23 +486,103 @@ def bridge_script(plugin_id, page_name):
     return """<script>
 (function(){
   var pid=%s, page=%s;
+  var context={pluginName:pid,displayName:pid,pageName:page,pageTitle:page,
+    locale:'zh-CN',i18n:{},isDark:false,themeColors:{},
+    target:'plugin_page',sessionId:null};
+  var listeners=[];
   function headers(extra){var h={'X-Skybot':'1'};if(extra)for(var k in extra)h[k]=extra[k];return h;}
   async function rawFetch(path,opts){
     opts=opts||{};var url=path;
-    if(!/^https?:\\/\\//.test(url)&&url.charAt(0)!=='/')url='/api/'+url;
+    if(!/^https?:\/\//.test(url)&&url.charAt(0)!=='/')url='/api/'+url;
     opts.headers=headers(opts.headers);
-    if(opts.body&&typeof opts.body!=='string'){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body);}
+    if(opts.body&&typeof opts.body!=='string'&&!(opts.body instanceof FormData)){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body);}
     return fetch(url,opts);
+  }
+  function unwrap(data){
+    if(data&&typeof data==='object'&&data.status==='error')
+      throw new Error(data.message||'请求失败');
+    if(data&&typeof data==='object'&&'data' in data&&data.data!==null)
+      return data.data;
+    return data;
   }
   async function api(path,opts){
     var r=await rawFetch(path,opts);
     var ct=r.headers.get('content-type')||'';
     var data=ct.indexOf('json')>=0?await r.json().catch(function(){return{};}):await r.text();
-    if(!r.ok)throw new Error((data&&data.error)||('请求失败 HTTP '+r.status));
+    if(!r.ok)throw new Error((data&&data.error)||(data&&data.message)||('请求失败 HTTP '+r.status));
     return data;
   }
+  function ep(endpoint,params){
+    var e=String(endpoint||'').replace(/^\/+/,'');
+    var url='/api/plugins/web/'+encodeURIComponent(pid)+'/'+e;
+    if(params){var q=new URLSearchParams();
+      for(var k in params)if(params[k]!==undefined)q.set(k,params[k]);
+      var s=q.toString();if(s)url+='?'+s;}
+    return url;
+  }
+  var sseSeq=0,sseMap={};
   var bridge={
     pluginId:pid, page:page,
+    ready:async function(){
+      try{var d=await api('/api/plugins/config?id='+encodeURIComponent(pid));
+        if(d&&d.name)context.displayName=d.name;}catch(e){}
+      listeners.forEach(function(f){try{f(context);}catch(e){}});
+      return context;},
+    getContext:function(){return context;},
+    getLocale:function(){return context.locale;},
+    getI18n:function(){return context.i18n;},
+    t:function(key,fallback){return fallback||'';},
+    onContext:function(handler){listeners.push(handler);
+      try{handler(context);}catch(e){}
+      return function(){listeners=listeners.filter(function(f){return f!==handler;});};},
+    view:{subscribe:function(){throw new Error('UNSUPPORTED_CAPABILITY');},
+          action:async function(){throw new Error('UNSUPPORTED_CAPABILITY');}},
+    chat:{fill:async function(){throw new Error('UNSUPPORTED_CAPABILITY');},
+          send:async function(){throw new Error('UNSUPPORTED_CAPABILITY');}},
+    apiGet:async function(endpoint,params){return unwrap(await api(ep(endpoint,params)));},
+    apiPost:async function(endpoint,body){return unwrap(await api(ep(endpoint),{method:'POST',body:body||{}}));},
+    upload:async function(endpoint,file){
+      var buf=await file.arrayBuffer();var bytes=new Uint8Array(buf);var bin='';
+      for(var i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+      return unwrap(await api(ep(endpoint),{method:'POST',body:{__upload__:btoa(bin),
+        filename:file.name||'',contentType:file.type||''}}));},
+    download:async function(endpoint,params,filename){
+      var r=await rawFetch(ep(endpoint,params));
+      if(!r.ok)throw new Error('下载失败 HTTP '+r.status);
+      var blob=await r.blob();var name=filename||'download';
+      var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+      a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+      return {filename:name};},
+    subscribeSSE:async function(endpoint,handlers,params){
+      handlers=handlers||{};var id='sse'+(++sseSeq);
+      var ctrl=new AbortController();sseMap[id]=ctrl;
+      (async function(){
+        try{
+          var r=await rawFetch(ep(endpoint,params),{signal:ctrl.signal});
+          if(!r.ok)throw new Error('SSE HTTP '+r.status);
+          if(handlers.onOpen)handlers.onOpen();
+          var reader=r.body.getReader();var dec=new TextDecoder();var buf='';
+          while(true){var chunk=await reader.read();if(chunk.done)break;
+            buf+=dec.decode(chunk.value,{stream:true});
+            var parts=buf.split('
+
+');buf=parts.pop();
+            parts.forEach(function(block){
+              var raw='',eventType='message',lastId='';
+              block.split('
+').forEach(function(line){
+                if(line.indexOf('data:')===0)raw+=line.slice(5).trim();
+                else if(line.indexOf('event:')===0)eventType=line.slice(6).trim();
+                else if(line.indexOf('id:')===0)lastId=line.slice(3).trim();});
+              var parsed=raw;try{parsed=JSON.parse(raw);}catch(e){}
+              if(handlers.onMessage)handlers.onMessage({raw:raw,parsed:parsed,eventType:eventType,lastEventId:lastId});});}
+          if(handlers.onClose)handlers.onClose();
+        }catch(e){if(!ctrl.signal.aborted&&handlers.onError)handlers.onError(e);}
+      })();
+      return id;},
+    unsubscribeSSE:async function(id){
+      if(sseMap[id]){sseMap[id].abort();delete sseMap[id];}
+      return {ok:true};},
     getConfig:async function(){var d=await api('/api/plugins/config?id='+encodeURIComponent(pid));return d.config||{};},
     setConfig:async function(cfg){var d=await api('/api/plugins/config',{method:'POST',body:{id:pid,config:cfg||{}}});return d.config||{};},
     getPluginInfo:async function(){return api('/api/plugins/config?id='+encodeURIComponent(pid));},
@@ -510,6 +590,8 @@ def bridge_script(plugin_id, page_name):
   };
   window.SkyBotPluginPage=bridge;
   window.AstrBotPluginPage=bridge;
+  window.AstrBotPluginView=bridge;
+  window.skybot=bridge;
 })();
 </script>""" % (pid, page)
 

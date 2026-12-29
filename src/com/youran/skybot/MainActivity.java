@@ -7692,6 +7692,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String apiCall(String method, String endpoint,
+                              String paramsJson, String bodyJson) {
+            return core.pluginManager.callPluginWebApi(plugin.id, method,
+                    endpoint, paramsJson, bodyJson);
+        }
+
+        @JavascriptInterface
         public String getPluginInfo() {
             try {
                 JSONObject o = new JSONObject();
@@ -7745,12 +7752,29 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(
-                    "window.skybot={"
-                    + "getConfig:function(){return JSON.parse(SkyBOTBridge.getConfig());},"
-                    + "setConfig:function(c){return SkyBOTBridge.setConfig(JSON.stringify(c));},"
-                    + "getPluginInfo:function(){return JSON.parse(SkyBOTBridge.getPluginInfo());}};"
-                    + "window.AstrBotPluginPage=window.skybot;"
-                    + "window.dispatchEvent(new Event('skybot-ready'));",
+                    "(function(){"
+                    + "var ctx={pluginName:'" + p.id + "',displayName:'" + p.name.replace("'", "") + "',pageName:'" + page + "',pageTitle:'" + page + "',locale:'zh-CN',i18n:{},isDark:false,themeColors:{},target:'plugin_page',sessionId:null};"
+                    + "var listeners=[];"
+                    + "function unwrap(r){var d=r.data;if(d&&d.status==='error')throw new Error(d.message||'请求失败');if(d&&typeof d==='object'&&'data' in d&&d.data!==null)return d.data;return d;}"
+                    + "function call(m,e,params,body){var r=JSON.parse(SkyBOTBridge.apiCall(m,e,JSON.stringify(params||{}),JSON.stringify(body||{})));if(r.code>=400)throw new Error((r.data&&r.data.message)||('HTTP '+r.code));return unwrap(r);}"
+                    + "var b={pluginId:'" + p.id + "',page:'" + page + "',"
+                    + "ready:async function(){listeners.forEach(function(f){try{f(ctx)}catch(e){}});return ctx;},"
+                    + "getContext:function(){return ctx;},getLocale:function(){return 'zh-CN';},"
+                    + "getI18n:function(){return{};},t:function(k,f){return f||'';},"
+                    + "onContext:function(h){listeners.push(h);try{h(ctx)}catch(e){}return function(){listeners=listeners.filter(function(f){return f!==h;});};},"
+                    + "view:{subscribe:function(){throw new Error('UNSUPPORTED_CAPABILITY');},action:async function(){throw new Error('UNSUPPORTED_CAPABILITY');}},"
+                    + "chat:{fill:async function(){throw new Error('UNSUPPORTED_CAPABILITY');},send:async function(){throw new Error('UNSUPPORTED_CAPABILITY');}},"
+                    + "apiGet:async function(e,params){return call('GET',e,params,null);},"
+                    + "apiPost:async function(e,body){return call('POST',e,null,body);},"
+                    + "upload:async function(e,file){var buf=await file.arrayBuffer();var bytes=new Uint8Array(buf);var bin='';for(var i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return call('POST',e,null,{__upload__:btoa(bin),filename:file.name||'',contentType:file.type||''});},"
+                    + "download:async function(e,params,filename){var d=call('GET',e,params,null);return{filename:filename||(d&&d.filename)||'download'};},"
+                    + "subscribeSSE:async function(){throw new Error('UNSUPPORTED_CAPABILITY');},"
+                    + "unsubscribeSSE:async function(){return{ok:true};},"
+                    + "getConfig:async function(){return JSON.parse(SkyBOTBridge.getConfig());},"
+                    + "setConfig:async function(c){return SkyBOTBridge.setConfig(JSON.stringify(c));},"
+                    + "getPluginInfo:async function(){return JSON.parse(SkyBOTBridge.getPluginInfo());}};"
+                    + "window.skybot=b;window.SkyBotPluginPage=b;window.AstrBotPluginPage=b;window.AstrBotPluginView=b;"
+                    + "window.dispatchEvent(new Event('skybot-ready'));})();",
                     null);
             }
         });
@@ -8013,9 +8037,11 @@ public class MainActivity extends Activity {
         TextView logView;
         ScrollView logScroll;
         int lastPercent = 0;
+        volatile boolean cancelled = false;
 
         public void update(final String stage, final int percent,
                            final String log) {
+            if (cancelled) throw new RuntimeException("已取消安装");
             handler.post(new Runnable() {
                 public void run() {
                     lastPercent = Math.max(lastPercent, Math.min(100, percent));
@@ -8046,7 +8072,9 @@ public class MainActivity extends Activity {
         void fail(final String message) {
             handler.post(new Runnable() {
                 public void run() {
-                    if (stageView != null) stageView.setText("安装失败");
+                    if (stageView != null) stageView.setText(
+                            message != null && message.contains("已取消")
+                                    ? "已取消" : "安装失败");
                     if (logView != null) logView.append(message + "\n");
                 }
             });
@@ -8072,6 +8100,17 @@ public class MainActivity extends Activity {
         ip.logScroll.addView(ip.logView);
         box.addView(ip.logScroll, new LinearLayout.LayoutParams(-1, dp(220)));
         ip.dialog = dlg().setTitle(title).setView(box)
+                .setNegativeButton("取消安装",
+                        new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        ip.cancelled = true;
+                        if (ip.stageView != null)
+                            ip.stageView.setText("正在取消…");
+                        if (ip.logView != null)
+                            ip.logView.append("用户取消安装\n");
+                        core.log("插件安装已取消（用户点取消按钮）");
+                    }
+                })
                 .setPositiveButton("关闭", null)
                 .setCancelable(false).show();
         return ip;
@@ -9798,12 +9837,12 @@ void pageProfiles() {
         });
         crashRow.addView(crashBtn);
         about.addView(crashRow);
-        LinearLayout changeRow = featureRow("更新日志", "0.5.7 正式版");
+        LinearLayout changeRow = featureRow("更新日志", "0.5.8 正式版");
         Button changeBtn = btn("查看", false);
         changeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dlg().setTitle("更新日志").setMessage(
-                        "0.5.7 正式版\n· 安卓和 Windows 版不要登录密码，打开直接用；只有 Linux/Termux 网页保留登录（固定用户名 skybot，初始密码看终端）\n\n" + "0.5.6 正式版\n· 插件安装实时进度（下载/解压/pip 依赖进度条 + 日志流，三端），装完市场显示已安装不可点\n· 依赖逐个自动下载，无轮子/重编译库（如 faiss-cpu）跳过降级并给 faiss 纯 Python 替身，没声明的常用库扫 import 自动补（如 mcp）\n· 补 AstrBot 插件兼容 API（@filter.llm_tool 真注册并接入 AI 工具调用、add_llm_tools、Context 主动发消息/llm_generate、更多事件钩子）\n· AstrBot 式登录页（固定用户名 skybot，随机初始密码看终端/日志，登录一次长会话 30 天，进去设置自己的密码）\n· 带扩展面板且已启用的插件在抽屉扩展区显示插件名，点进面板\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
+                        "0.5.8 正式版\n· 插件依赖安装全程显示日志（Linux/Termux 终端实时可见）；插件安装新增取消按钮；扩展面板补 AstrBot bridge（ready/getContext/apiGet/apiPost/upload/download/SSE）与 register_web_api 后端\n\n" + "0.5.7 正式版\n· 安卓和 Windows 版不要登录密码，打开直接用；只有 Linux/Termux 网页保留登录（固定用户名 skybot，初始密码看终端）\n\n" + "0.5.6 正式版\n· 插件安装实时进度（下载/解压/pip 依赖进度条 + 日志流，三端），装完市场显示已安装不可点\n· 依赖逐个自动下载，无轮子/重编译库（如 faiss-cpu）跳过降级并给 faiss 纯 Python 替身，没声明的常用库扫 import 自动补（如 mcp）\n· 补 AstrBot 插件兼容 API（@filter.llm_tool 真注册并接入 AI 工具调用、add_llm_tools、Context 主动发消息/llm_generate、更多事件钩子）\n· AstrBot 式登录页（固定用户名 skybot，随机初始密码看终端/日志，登录一次长会话 30 天，进去设置自己的密码）\n· 带扩展面板且已启用的插件在抽屉扩展区显示插件名，点进面板\n\n" + "0.5.2 正式版\n· Linux/Windows 控制台照 AstrBot 重排：电脑左栏分组（系统/扩展功能，系统设置在底部），手机浏览器汉堡抽屉\n· Linux/Windows 终端启动后全部机器人自动连接，网页不再单独启动/关闭全局（安卓仍手动启动不变）\n· 三端版本号同步 0.5.2\n\n" + "0.5.1 正式版\n· 开机自启动：系统设置「运行与保活」加开关（默认关），打开后重启手机自动拉起机器人并恢复连接；打开时会引导去系统里放行自启动（vivo：设置 → 应用 → Sky Bot → 自启动 / 后台高耗电）\n· 插件市场双切换：可切换 SkyBOT 市场（GitHub topic：skybot-plugin）和 AstrBot 官方市场（名称/作者/简介/星标，可搜索，切换状态记住；AstrBot 索引 URL 可配置，默认官方源）\n· 内存/存储显示改 GB 一位小数\n· 应用内下载更新：检查更新后直接在 App 内下载安装包带进度（包大小/速度 MB），sha256 有校验值时校验，下载完弹系统安装，不跳外部浏览器\n· QQ 个人号端口统一 7493 起分配不变\n\n" + "0.5.0 正式版\n· 版本号由 0.2.5 测试版升为 0.5.0 正式版，QQ 个人号端口统一 7493 起分配（避开 6185/6199/7473/7474，旧端口自动迁移、手填拦截），其余功能与 0.2.5 测试版一致\n\n" + "0.2.5 测试版\n· 端口不撞 AstrBot：QQ 个人号 WS 端口默认 7474 起，6185/6199 不让填（那是 AstrBot 面板和 QQ 连接端口），导入 AstrBot 配置带 6199 会自动换 7474 起空闲端口，旧配置里撞端口的机器人启动自动迁走\n\n" + "0.2.4 测试版\n· 插件扩展面板：插件带 pages/<页>/index.html 才显示「打开面板」，App 内 WebView 打开，页面可用 skybot.getConfig()/setConfig() 读写插件配置；没带面板的插件不显示入口\n· AstrBot 插件兼容：可导入 metadata.yaml + main.py 的 AstrBot 插件（本地 zip 或填 GitHub 仓库/zip 链接，仓库没 Release 自动下源码包），基础指令/关键词/正则可运行；市场只显示 SkyBOT 插件，AstrBot 插件自己填链接导入，不抓 AstrBot 市场\n· 插件配置表单：插件带 _conf_schema.json 时显示「插件配置」，原生表单渲染 string/text/int/float/bool/options/list/object，保存传给插件 config\n\n" + "0.2.3 测试版\n· AstrBot 配置导入导出：系统设置「数据与备份」可导出 AstrBot 兼容 cmd_config.json（配置文件/人格/模型提供商/机器人），密钥默认脱敏、勾选包含时有警告；可导入 AstrBot cmd_config、单个 abconf 配置文件和 SkyBOT 导出文件，同名自动改名不覆盖，导入机器人默认停用\n\n" + "0.2.2 测试版\n· 界面照手机预览打磨：左抽屉分组（系统/扩展）加运行状态与在线/插件/任务徽标，无底栏\n· 浅蓝主题对齐预览：浅色 #eaf4ff 底、深色深海军蓝，顶栏可一键切深浅\n· 列表更清楚：卡片圆角加大、行距放宽、抽屉未选中项去卡片框\n\n" + "0.2.1 测试版\n· 修退出后数据消失：重要配置同步写盘，表单自动保存，退出切后台落盘，选中项重启保留\n· 配置文件不再填 API：地址/密钥/模型名只在模型提供商页设置，配置文件只选对话/备用/识图/生图/语音/重排模型，旧 API 自动迁移不丢\n· 选择弹窗改大：圆角卡片、图标+名称+副标题、选中高亮带勾、按压反馈\n\n" + "0.2.0 测试版\n· 识图接通：QQ个人号/Discord/Telegram/Matrix 发图片自动识别进 AI（先在模型提供商配识图、配置文件选它）\n· 生图：/生图 描述，图片发回平台\n· 语音：语音消息转文字进 AI，/语音 内容 转语音，/语音回复 开 让 AI 回复带语音\n· 重排：知识库检索先关键词候选，配了重排模型再重排，没配降级\n· 新平台 Telegram（Bot Token 长轮询）、Matrix（homeserver+token 长轮询）\n· MCP 基础版：/mcp 看工具、手动调用，开关打开后 AI 自动用工具；Skills 可自建\n· 都是测试功能，没真机验证，接口需 OpenAI 兼容\n\n" + "0.1.7\n· 官方文档已上线：关于页可打开官网与插件开发文档\n· 总览相关资源 GitHub 改为已开源，直达仓库 youran717/skybot\n\n" + "0.1.6\n· 修 pip 镜像源高亮不同步：点切换后高亮立即跟到选中的按钮，与当前镜像源文字一致\n\n" + "0.1.5\n· 修插件页页签和 pip 镜像源按钮被切一半：页签等宽换行、镜像源按钮等宽平分，分类条一并改，不再横向溢出\n\n" + "0.1.4\n· 修检查更新被 GitHub 限流（403）：改走 releases 订阅拿版本列表，不吃 API 限额；失败显示上次缓存，报错中文简洁不显示英文原文\n\n" + "0.1.3\n· 修一点检查更新就闪退（更新页标题重复挂载）\n· 加 pip：插件页「pip 库」可装纯 Python 第三方库（如 requests），可选镜像源，带编译的库如 numpy 装不了；插件 plugin.json 写 dependencies 会自动装依赖\n\n" + "0.1.2\n· 检查更新接通 GitHub Releases：照 AstrBot 做更新页：当前版本、新版横幅、更新日志、版本列表（可开预发布），点查看看说明并手动下载该版本安装包覆盖安装，不自动安装\n\n" + "0.1.1\n· 修弹窗按钮被塞进圆角：弹窗左右留边距，按钮栏加内边距，取消/保存按钮完整在弹窗内，不再被边缘裁切\n\n" + "0.1\n· 选择器弹窗改小：宽约屏宽 88%、高不超过屏高 60%，内部滚动，顶部可搜索过滤；机器人/配置文件/提供商等选择器一并收小\n· 全 App 弹窗统一大圆角（24dp），菜单 22dp，弹窗按钮和列表行圆角，遮罩柔和\n\n" + "0.0.9\n· 全界面留白放宽：卡片、按钮、输入框、标签、列表行间距加大，不再贴在一起\n· 模型提供商新增官方预置：OpenAI、Claude、Gemini、DeepSeek、通义千问、Kimi、智谱、豆包、混元、千帆、MiniMax、阶跃、硅基流动、OpenRouter、Groq、xAI、Mistral、Together、Ollama、LM Studio 等一键添加，只填密钥和模型；识图/生图/语音/重排也有对应预置\n\n" + "0.0.8\n· 插件改 Python：解释器内置（Python 3.14），插件包 plugin.json + main.py，右下角加号导入本地 zip，一键示例插件；Java 插件不再支持\n· 模型提供商扩为对话/识图/生图/语音转文字/文字转语音/重排六类，配置文件只选已配好的模型\n\n" + "0.0.7\n· 选项下拉菜单缩小：宽度约屏宽 48%（上限 280dp）、"
                         + "行高 48dp、图标 20dp、字号 15，照 AstrBot 比例\n"
                         + "· 插件页删掉群聊插件设置、关键词回复、主动发消息三个设置区块，"
                         + "插件列表和市场保留\n\n"

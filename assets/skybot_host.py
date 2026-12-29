@@ -401,6 +401,11 @@ class Context:
                 "parameters": getattr(tool, "parameters", None)
                 or {"type": "object", "properties": {}}}
 
+    def register_web_api(self, route, view_handler, methods=None, desc=""):
+        self._host.web_apis.setdefault(self.plugin_id, []).append(
+            (str(route), view_handler, list(methods or ["GET", "POST"]), desc))
+        self.log("注册 Web API：%s %s" % (methods or ["GET", "POST"], route))
+
     def register_llm_tool(self, name, func_args=None, desc="",
                           handler=None, **kw):
         props = {}
@@ -774,6 +779,144 @@ class StarTools:
         return base
 
 
+# ---------------- astrbot.api.web（插件 Pages 后端） ----------------
+import threading as _threading
+_web_local = _threading.local()
+
+class PluginUploadFile:
+    def __init__(self, filename="", data=b"", content_type=""):
+        self.filename = filename
+        self._data = data or b""
+        self.content_type = content_type
+    async def read(self):
+        return self._data
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self._data)
+
+class _WebResponse:
+    def __init__(self, data=None, status=200, content_type="application/json",
+                 filename="", stream=None):
+        self.data = data; self.status = status
+        self.content_type = content_type; self.filename = filename
+        self.stream = stream
+
+def json_response(data=None, status_code=200, **kw):
+    return _WebResponse(data if data is not None else {}, status_code)
+
+def error_response(message="", status_code=400, **kw):
+    return _WebResponse({"status": "error", "message": str(message)}, status_code)
+
+def file_response(path, filename="", content_type="", **kw):
+    import os as _os, mimetypes as _mt
+    with open(path, "rb") as f:
+        data = f.read()
+    return _WebResponse(data, 200,
+        content_type or _mt.guess_type(path)[0] or "application/octet-stream",
+        filename or _os.path.basename(path))
+
+def stream_response(stream, content_type="text/event-stream", **kw):
+    return _WebResponse(None, 200, content_type, stream=stream)
+
+class _Query(dict):
+    def get(self, key, default=None, type=None):
+        v = super().get(key, default)
+        if type is not None and v is not None:
+            try: return type(v)
+            except Exception: return default
+        return v
+
+class _WebRequest:
+    def __init__(self, method="GET", path="", query=None, body=None,
+                 headers=None, plugin_name="", files=None, form=None):
+        self.method = method; self.path = path
+        self.query = _Query(query or {}); self.args = self.query
+        self._body = body; self.headers = headers or {}
+        self.plugin_name = plugin_name
+        self._files = files or {}; self._form = form or {}
+    async def json(self, default=None, **kw):
+        return self._body if isinstance(self._body, (dict, list)) else (default if default is not None else {})
+    async def files(self):
+        return self._files
+    async def form(self):
+        return self._form
+    async def get_data(self, as_text=False):
+        import json as _j
+        raw = _j.dumps(self._body or {}).encode()
+        return raw.decode() if as_text else raw
+
+class _RequestProxy:
+    def _cur(self):
+        r = getattr(_web_local, "request", None)
+        if r is None:
+            raise RuntimeError("request 只能在插件 Web API handler 里用")
+        return r
+    def __getattr__(self, name):
+        return getattr(self._cur(), name)
+
+request = _RequestProxy()
+
+def _match_web_route(route, endpoint):
+    """route /<plugin>/items/<id> 或 /items/<path:rest> 对 endpoint items/123。"""
+    r = [x for x in str(route).strip("/").split("/") if x]
+    e = [x for x in str(endpoint).strip("/").split("/") if x]
+    # 去掉插件名前缀段（第一段非动态且 endpoint 不以它开头时）
+    if r and e and not r[0].startswith("<") and r[0] != e[0]:
+        r = r[1:]
+    kwargs = {}
+    i = 0
+    for seg in r:
+        if seg.startswith("<path:") and seg.endswith(">"):
+            kwargs[seg[6:-1]] = "/".join(e[i:]); i = len(e); break
+        if i >= len(e):
+            return None
+        if seg.startswith("<") and seg.endswith(">"):
+            name = seg[1:-1].split(":")[-1]
+            kwargs[name] = e[i]
+        elif seg != e[i]:
+            return None
+        i += 1
+    return kwargs if i == len(e) else None
+
+def dispatch_web_api(registry, plugin_id, method, endpoint, query=None,
+                     body=None, files=None, form=None):
+    routes = (registry or {}).get(plugin_id) or []
+    for route, handler, methods, desc in routes:
+        if methods and method.upper() not in [m.upper() for m in methods]:
+            continue
+        kwargs = _match_web_route(route, endpoint)
+        if kwargs is None:
+            continue
+        _web_local.request = _WebRequest(method, endpoint, query, body,
+                                         plugin_name=plugin_id,
+                                         files=files, form=form)
+        try:
+            out = handler(**kwargs)
+            if inspect.iscoroutine(out):
+                import asyncio as _a; out = _a.run(out)
+        finally:
+            _web_local.request = None
+        if isinstance(out, _WebResponse):
+            data = out.data
+            if out.stream is not None:
+                chunks = []
+                stream = out.stream
+                if inspect.isasyncgen(stream):
+                    import asyncio as _a
+                    async def _collect():
+                        return [c async for c in stream]
+                    chunks = _a.run(_collect())
+                else:
+                    chunks = list(stream)
+                data = b"".join(c.encode() if isinstance(c, str) else c
+                                 for c in chunks)
+            return out.status, data, out.content_type, out.filename
+        return 200, out, "application/json", ""
+    return 404, {"status": "error",
+                 "message": "插件没有注册这个 Web API：" + str(endpoint)}, \
+        "application/json", ""
+
+
 def _install_compat_modules():
     """把 skybot 与 astrbot.* 兼容模块装进 sys.modules。"""
     skybot = types.ModuleType("skybot")
@@ -834,6 +977,14 @@ def _install_compat_modules():
 
     provider_mod.ProviderRequest = ProviderRequest
     provider_mod.LLMResponse = LLMResponse
+    web_mod = types.ModuleType("astrbot.api.web")
+    web_mod.request = request
+    web_mod.json_response = json_response
+    web_mod.error_response = error_response
+    web_mod.file_response = file_response
+    web_mod.stream_response = stream_response
+    web_mod.PluginUploadFile = PluginUploadFile
+    sys.modules["astrbot.api.web"] = web_mod
     util_mod = types.ModuleType("astrbot.api.util")
     util_mod.get_astrbot_version = get_astrbot_version
     agents_mod = types.ModuleType("astrbot.api.agents")
@@ -887,6 +1038,7 @@ class Host:
         self.plugins = []
         self.pending_replies = []
         self.extra_llm_tools = {}
+        self.web_apis = {}
         self._ai_seq = 0
         self._inbox = []
 
@@ -924,6 +1076,7 @@ class Host:
     # ---------------- 插件加载 ----------------
     def load_plugins(self, specs):
         self.plugins = []
+        self.web_apis = {}
         errors = {}
         for spec in specs:
             pid = spec.get("id", "")
@@ -1228,6 +1381,31 @@ class Host:
             return out
         return [str(result)]
 
+    def handle_web_api(self, msg):
+        import base64 as _b64
+        files = {}
+        body = msg.get("body")
+        if isinstance(body, dict) and body.get("__upload__"):
+            files["file"] = PluginUploadFile(
+                body.get("filename", ""),
+                _b64.b64decode(body.get("__upload__", "")),
+                body.get("contentType", ""))
+            body = body.get("body") or {}
+        try:
+            code, data, ctype, fname = dispatch_web_api(
+                self.web_apis, msg.get("plugin", ""), msg.get("method", "GET"),
+                msg.get("endpoint", ""), msg.get("params") or {}, body, files)
+            if isinstance(data, (bytes, bytearray)):
+                data = {"__b64__": _b64.b64encode(bytes(data)).decode(),
+                        "contentType": ctype, "filename": fname}
+            self.send({"type": "web_api_result", "id": msg.get("id"),
+                       "code": code, "data": data})
+        except BaseException:
+            err = traceback.format_exc(limit=3).strip().splitlines()[-1]
+            self.send({"type": "web_api_result", "id": msg.get("id"),
+                       "code": 500, "data": {"status": "error",
+                                              "message": "插件 Web API 出错：" + err}})
+
     def run(self):
         while True:
             msg = self.read_msg()
@@ -1240,6 +1418,8 @@ class Host:
                 self.handle_message(msg)
             elif kind == "llm_tool_call":
                 self.handle_llm_tool_call(msg)
+            elif kind == "web_api":
+                self.handle_web_api(msg)
             elif kind == "ping":
                 self.send({"type": "pong"})
             elif kind == "shutdown":

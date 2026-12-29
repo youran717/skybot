@@ -1536,6 +1536,7 @@ public class PluginManager {
             allDeps.add(extra);
             prog(progress, "依赖检查", 79,
                     "扫到插件用到但没声明的库，自动补装：" + extra);
+            core.log("插件「" + p.name + "」扫到用到但没声明的库，自动补装：" + extra);
         }
         if (!allDeps.isEmpty() && progress != null) {
             installDepsDegrade(p, allDeps, progress);
@@ -1547,6 +1548,7 @@ public class PluginManager {
             }}).start();
         } else {
             prog(progress, "依赖检查", 92, "没有需要 pip 安装的依赖");
+            core.log("插件「" + p.name + "」没有需要 pip 安装的依赖");
         }
         prog(progress, "加载插件", 100, "安装完成");
         return p;
@@ -1624,6 +1626,8 @@ public class PluginManager {
     void installDepsDegrade(PluginInfo p, java.util.List<String> deps,
             final Progress progress) {
         int installed = 0, skipped = 0;
+        core.log("插件「" + p.name + "」开始安装依赖（共 " + deps.size()
+                + " 个）：" + deps);
         for (int i = 0; i < deps.size(); i++) {
             String dep = deps.get(i);
             int pct = 78 + 16 * i / Math.max(deps.size(), 1);
@@ -1638,6 +1642,8 @@ public class PluginManager {
             }
             prog(progress, "pip 安装依赖", pct,
                     "下载依赖 " + (i + 1) + "/" + deps.size() + "：" + dep);
+            core.log("插件「" + p.name + "」下载依赖 " + (i + 1) + "/"
+                    + deps.size() + "：" + dep);
             try {
                 final int fpct = pct;
                 pipInstall(java.util.Collections.singletonList(dep),
@@ -1647,6 +1653,7 @@ public class PluginManager {
                     }
                 });
                 installed++;
+                core.log("插件「" + p.name + "」依赖已安装：" + dep);
             } catch (Exception e) {
                 skipped++;
                 String msg = "依赖 " + dep + " 没装上，已跳过降级（插件照常启用）："
@@ -1713,6 +1720,44 @@ public class PluginManager {
         f.delete();
     }
 
+
+    /** 面板 bridge apiGet/apiPost：转发到插件 register_web_api。 */
+    public synchronized String callPluginWebApi(String pid, String method,
+            String endpoint, String paramsJson, String bodyJson) {
+        try {
+            ensureHost();
+            JSONObject msg = new JSONObject();
+            msg.put("type", "web_api");
+            msg.put("id", (int) (System.currentTimeMillis() % 100000000));
+            msg.put("plugin", pid);
+            msg.put("method", method);
+            msg.put("endpoint", endpoint);
+            msg.put("params", paramsJson == null || paramsJson.length() == 0
+                    ? new JSONObject() : new JSONObject(paramsJson));
+            msg.put("body", bodyJson == null || bodyJson.length() == 0
+                    ? new JSONObject() : new JSONObject(bodyJson));
+            sendHost(msg);
+            long deadline = System.currentTimeMillis() + 30000;
+            java.util.List<JSONObject> stash = new java.util.ArrayList<JSONObject>();
+            while (System.currentTimeMillis() < deadline) {
+                JSONObject r = hostResults.poll(1000, TimeUnit.MILLISECONDS);
+                if (r == null) continue;
+                if ("web_api_result".equals(r.optString("type"))) {
+                    for (JSONObject o : stash) hostResults.offer(o);
+                    JSONObject out = new JSONObject();
+                    out.put("code", r.optInt("code", 200));
+                    out.put("data", r.opt("data"));
+                    return out.toString();
+                }
+                stash.add(r);
+            }
+            for (JSONObject o : stash) hostResults.offer(o);
+            return "{\"code\":504,\"data\":{\"status\":\"error\",\"message\":\"插件 Web API 超时\"}}";
+        } catch (Exception e) {
+            return "{\"code\":500,\"data\":{\"status\":\"error\",\"message\":\""
+                    + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}";
+        }
+    }
 
     // ---------------- pip（纯 Python 库） ----------------
     public interface PipLog { void line(String s); }
@@ -1800,8 +1845,16 @@ public class PluginManager {
                 String line;
                 while ((line = r.readLine()) != null) {
                     synchronized (all) { all.append(line).append("\n"); }
-                    if (log != null) log.line(line);
                     core.log("[pip] " + line);
+                    if (log != null) {
+                        try { log.line(line); }
+                        catch (RuntimeException e) {
+                            if (e.getMessage() != null
+                                    && e.getMessage().contains("已取消"))
+                                proc.destroy();
+                            throw e;
+                        }
+                    }
                 }
             } catch (Exception ignored) {}
         }});
@@ -1894,7 +1947,7 @@ public class PluginManager {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "SkyBot/0.5.7");
+            c.setRequestProperty("User-Agent", "SkyBot/0.5.8");
             c.setRequestProperty("Accept", "application/vnd.github+json, application/json, */*");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {

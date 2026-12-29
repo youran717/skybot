@@ -40,7 +40,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -1323,10 +1323,15 @@ class Core:
             for line in proc.stdout:
                 line = line.rstrip("\n")
                 lines.append(line)
+                if line.strip():
+                    self.log("[pip] " + line)
                 if on_line:
                     on_line(line)
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+        except BaseException:
             proc.kill()
             raise
         return proc.returncode, "\n".join(lines)
@@ -1341,6 +1346,9 @@ class Core:
             boot = subprocess.run([sys.executable, "-m", "ensurepip",
                                    "--upgrade"], capture_output=True,
                                   text=True, timeout=timeout, env=env)
+            for _bl in (boot.stdout or "").splitlines() + (boot.stderr or "").splitlines():
+                if _bl.strip():
+                    self.log("[pip] " + _bl)
             if boot.returncode == 0:
                 code, out = self._pip_exec(
                     [sys.executable, "-m", "pip"] + args, env, timeout, on_line)
