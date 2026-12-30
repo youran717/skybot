@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.6.3.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.6.4.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -60,6 +60,10 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.6.4
+
+修插件加载失败 ValueError: pydantic_core.__spec__ is None：手工注册的替身/兼容模块（pydantic/pydantic_core/yaml/mcp/faiss/quart/werkzeug/PIL 与 astrbot.*、skybot）统一补正规 ModuleSpec，插件调 importlib.util.find_spec 不再整插件加载失败。三端同步 0.6.4。
 
 ## 0.6.3
 

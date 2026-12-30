@@ -1111,6 +1111,45 @@ class _QuartApp:
     def test_client(self):
         raise RuntimeError("SkyBOT 里没有 Quart test_client")
 
+def _fix_module_spec(mod, is_package=None):
+    """手工建的替身模块 __spec__ 默认 None，插件调
+    importlib.util.find_spec("pydantic_core") 会抛
+    ValueError: pydantic_core.__spec__ is None 整插件加载失败。
+    给替身补正规 ModuleSpec（包带 submodule_search_locations）。"""
+    try:
+        if getattr(mod, "__spec__", None) is not None:
+            return mod
+        import importlib.machinery as _mach
+        name = mod.__name__
+        pkg = hasattr(mod, "__path__") if is_package is None else is_package
+        spec = _mach.ModuleSpec(name, loader=None, is_package=pkg)
+        spec.origin = "<skybot-stub:%s>" % name
+        if pkg:
+            spec.submodule_search_locations = []
+            if not hasattr(mod, "__path__"):
+                mod.__path__ = []
+        mod.__spec__ = spec
+        mod.__loader__ = None
+        mod.__package__ = name if pkg else name.rpartition(".")[0]
+    except Exception:
+        pass
+    return mod
+
+
+def _fix_all_stub_specs():
+    """扫 sys.modules，给所有手工注册的替身/兼容模块补 __spec__。"""
+    for _name, _mod in list(sys.modules.items()):
+        if _mod is None or getattr(_mod, "__spec__", None) is not None:
+            continue
+        if (getattr(_mod, "__skybot_stub__", False)
+                or getattr(_mod, "__skybot_compat__", False)
+                or _name == "skybot" or _name.startswith("astrbot")
+                or _name.split(".")[0] in ("quart", "werkzeug", "PIL",
+                                           "yaml", "pydantic",
+                                           "pydantic_core", "mcp",
+                                           "faiss")):
+            _fix_module_spec(_mod)
+
 def _install_quart_shim():
     import types as _t
     q = _t.ModuleType("quart")
@@ -2645,11 +2684,16 @@ class Host:
 # 插件 import yaml / pydantic / mcp 不再报错。替身只覆盖常用 API，
 # 深度校验/协议细节与原库不完全一致，日志与文档里如实标注。
 
+_STUB_PACKAGES = {"yaml", "pydantic", "pydantic_core", "mcp",
+                  "mcp.client", "mcp.server", "mcp.shared"}
+
+
 def _stub_module(name, **attrs):
     mod = types.ModuleType(name)
     for k, v in attrs.items():
         setattr(mod, k, v)
     mod.__skybot_stub__ = True
+    _fix_module_spec(mod, is_package=name in _STUB_PACKAGES)
     sys.modules[name] = mod
     return mod
 
@@ -3273,6 +3317,7 @@ def _install_pydantic_stub():
                "datetime_schema", "decimal_schema", "uuid_schema"):
         setattr(core_schema, _n, _schema_builder(_n.replace("_schema", "")))
     core_schema.__skybot_stub__ = True
+    _fix_module_spec(core_schema, is_package=False)
     sys.modules["pydantic_core.core_schema"] = core_schema
     _stub_module("pydantic_core", PydanticCustomError=PydanticCustomError,
                  SchemaValidator=SchemaValidator,
@@ -3335,13 +3380,13 @@ def _install_mcp_stub():
         "PromptMessage": {"role": "user"},
         "GetPromptResult": {"messages": []},
         "ListPromptsResult": {"prompts": []},
-        "Implementation": {"name": "skybot", "version": "0.6.3"},
+        "Implementation": {"name": "skybot", "version": "0.6.4"},
         "ServerCapabilities": {},
         "ClientCapabilities": {},
         "InitializeResult": {"protocolVersion": "2024-11-05",
                              "capabilities": {},
                              "serverInfo": {"name": "skybot",
-                                            "version": "0.6.3"}},
+                                            "version": "0.6.4"}},
         "EmptyResult": {},
         "Root": {},
         "ListRootsResult": {"roots": []},
@@ -3465,7 +3510,7 @@ def _install_mcp_stub():
                 return types_mod.InitializeResult()
             result = await self._transport.request("initialize", {
                 "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "SkyBOT", "version": "0.6.3"}})
+                "clientInfo": {"name": "SkyBOT", "version": "0.6.4"}})
             await self._transport.notify("notifications/initialized")
             return types_mod.InitializeResult(**result) \
                 if isinstance(result, dict) else result
@@ -3742,6 +3787,7 @@ def _install_faiss_stub():
 
 _install_pure_stubs()
 _install_faiss_stub()
+_fix_all_stub_specs()
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-UA = "SkyBot/0.6.3 (Linux)"
+UA = "SkyBot/0.6.4 (Linux)"
 PROXY = ""  # 由主程序按设置写入，如 http://127.0.0.1:7890
 
 
@@ -1013,7 +1013,7 @@ class DiscordBot(BaseBot):
     def _api(self, method, path, body=None):
         return http_json(method, "https://discord.com/api/v10" + path, body, {
             "Authorization": "Bot " + self.token,
-            "User-Agent": "DiscordBot (SkyBot, 0.6.3)"}, 15)
+            "User-Agent": "DiscordBot (SkyBot, 0.6.4)"}, 15)
 
     def invite_url(self):
         if not self.bot_id:

@@ -162,7 +162,7 @@ public class AiMedia {
     public static byte[] download(String url,Map<String,String> headers) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(30000); c.setReadTimeout(60000);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.3");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.4");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet())
             c.setRequestProperty(e.getKey(),e.getValue());
         int code=c.getResponseCode();
