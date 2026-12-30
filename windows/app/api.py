@@ -1566,6 +1566,14 @@ class Api:
     # 无轮子/重编译库：跳过并降级（faiss 用内置纯 Python 替身）
     _HEAVY_DEPS = {"faiss-cpu", "faiss", "faiss-gpu", "torch", "tensorflow",
                    "jax", "cupy", "paddle", "onnxruntime-gpu"}
+    # 有内置纯 Python 替身的库：quart/werkzeug/pillow/faiss 三端都不
+    # pip 下载；pydantic/pyyaml/mcp 在 Termux/安卓无轮子走替身，
+    # 桌面 Linux/Windows 有轮子仍 pip 真装。
+    _STUB_DEPS = {"pydantic", "pydantic-core", "pyyaml", "mcp",
+                  "faiss-cpu", "faiss", "faiss-gpu", "quart",
+                  "werkzeug", "pillow"}
+    _STUB_ALWAYS = {"faiss-cpu", "faiss", "faiss-gpu", "quart",
+                    "werkzeug", "pillow"}
     # 插件没写进 requirements 的常用库：扫 import 自动补
     _IMPORT_PKG = {"mcp": "mcp", "yaml": "pyyaml", "PIL": "pillow",
                    "bs4": "beautifulsoup4", "Crypto": "pycryptodome",
@@ -1577,7 +1585,19 @@ class Api:
                    "dateutil": "python-dateutil", "lxml": "lxml",
                    "qrcode": "qrcode", "numpy": "numpy",
                    "pandas": "pandas", "jieba": "jieba",
-                   "playwright": "playwright", "selenium": "selenium"}
+                   "playwright": "playwright", "selenium": "selenium",
+                   "quart": "quart", "werkzeug": "werkzeug",
+                   "flask": "flask", "sqlalchemy": "sqlalchemy",
+                   "redis": "redis", "jwt": "pyjwt",
+                   "cryptography": "cryptography", "cv2": "opencv-python",
+                   "sklearn": "scikit-learn", "matplotlib": "matplotlib",
+                   "loguru": "loguru", "tenacity": "tenacity",
+                   "aiofiles": "aiofiles", "apscheduler": "apscheduler",
+                   "emoji": "emoji", "pypinyin": "pypinyin",
+                   "markdown": "markdown", "feedparser": "feedparser",
+                   "psutil": "psutil", "tiktoken": "tiktoken",
+                   "chromadb": "chromadb", "boto3": "boto3",
+                   "oss2": "oss2", "qiniu": "qiniu", "minio": "minio"}
 
     def _scan_missing_imports(self, pid, declared):
         """扫插件源码 import，常用库没声明也自动补装。"""
@@ -1636,6 +1656,18 @@ class Api:
         for i, dep in enumerate(deps):
             pct = 78 + int(16 * i / max(total, 1))
             name = re.split(r"[<>=!~\[ ]", dep)[0].strip().lower()
+            _termux = bool(os.environ.get("TERMUX_VERSION")) or \
+                "/data/data/com.termux" in sys.prefix or \
+                "android" in sys.platform
+            if name in self._STUB_DEPS and (name in self._STUB_ALWAYS
+                                            or _termux):
+                installed.append(dep)
+                msg = ("%s 已用内置纯 Python 替身，不用 pip 下载"
+                       "（yaml/pydantic/mcp/faiss/quart/PIL 常用 API）" % dep)
+                core.log("插件 %s %s" % (pid, msg))
+                if prog:
+                    prog("pip 安装依赖", pct, msg)
+                continue
             if name in self._HEAVY_DEPS:
                 skipped.append(dep)
                 msg = ("跳过 %s：没有可用轮子/需本地编译，已降级"

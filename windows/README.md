@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.6.2.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.6.3.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -60,6 +60,10 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.6.3
+
+补齐 AstrBot 全部依赖模块：对照 AstrBot 源码目录树注册 astrbot.* 全部 739 个子模块（含 astrbot.core.agent），清单外新模块按需生成兼容层，不再因 No module named astrbot.core.xxx 整插件加载失败；已知类映射真实现，未知类可继承/可当装饰器/可作异常降级。yaml/pydantic/mcp/faiss/quart/PIL 替身三端齐全，常用第三方库装不上时占位不崩插件。三端同步 0.6.3。
 
 ## 0.6.2
 

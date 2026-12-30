@@ -197,6 +197,50 @@ class MessageEventResult:
         return self.get_plain_text()
 
 
+
+class MessageChain:
+    """AstrBot MessageChain 子集：链式拼消息。"""
+    def __init__(self, chain=None):
+        self.chain = list(chain or [])
+
+    def message(self, text):
+        self.chain.append(Plain(str(text)))
+        return self
+
+    def at(self, name, qq):
+        self.chain.append(At(qq=qq, name=name))
+        return self
+
+    def at_all(self):
+        self.chain.append(AtAll())
+        return self
+
+    def url_image(self, url):
+        self.chain.append(Image(url=url))
+        return self
+
+    def file_image(self, path):
+        self.chain.append(Image(file=path))
+        return self
+
+    def base64_image(self, data):
+        self.chain.append(Image.fromBase64(data))
+        return self
+
+    def reply(self, message_id):
+        self.chain.append(Reply(id=message_id))
+        return self
+
+    def get_plain_text(self):
+        return "".join(_flatten_text(c) for c in self.chain
+                       if isinstance(c, Plain))
+
+    def to_text(self):
+        return "".join(_flatten_text(c) for c in self.chain)
+
+    __str__ = to_text
+
+
 # ---------------- 事件 ----------------
 class _Sender:
     def __init__(self, user_id="", nickname=""):
@@ -1309,6 +1353,741 @@ def dispatch_web_api(registry, plugin_id, method, endpoint, query=None,
         "application/json", ""
 
 
+# ---------------- astrbot.* 全模块兼容层 ----------------
+# 对照 AstrBot 源码 astrbot/ 目录树（api/core/cli/dashboard/utils/
+# builtin_stars 全部子模块，清单见 _ASTRBOT_MODULES）逐个注册；
+# 清单外的新子模块由 MetaPathFinder 按需生成，不再出现
+# "No module named 'astrbot.core.xxx'" 整插件加载失败。
+# 已知类（Star/Context/filter/消息组件/FunctionTool 等）映射到
+# SkyBOT 真实现；未知类给可继承、可实例化、可当装饰器、可作
+# 异常的占位，深度内部 API 降级不崩导入（行为不保证与本体一致）。
+class _CompatConst(str):
+    """未知全大写常量/枚举值占位：按名字相等，可作 dict 键。"""
+    def __new__(cls, name):
+        return super().__new__(cls, name)
+    def __eq__(self, other):
+        return str(self) == str(other)
+    def __hash__(self):
+        return hash(str(self))
+
+
+class _AnyMeta(type):
+    def __call__(cls, *args, **kwargs):
+        if len(args) == 1 and callable(args[0]) and not kwargs \
+                and not isinstance(args[0], type):
+            return args[0]  # 裸装饰器
+        return super().__call__(*args, **kwargs)
+
+    def __getattr__(cls, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _make_any(name)
+
+
+class _Any(Exception, metaclass=_AnyMeta):
+    def __init__(self, *args, **kwargs):
+        Exception.__init__(self, str(args[0]) if args else "")
+        self._args = args
+        self._kwargs = kwargs
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+    def __call__(self, *args, **kwargs):
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return args[0]  # @unknown("x") 形式的装饰器
+        return _Any(*args, **kwargs)
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Any()
+
+    async def _async(self):
+        return None
+
+    def __await__(self):
+        return self._async().__await__()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+    def __getitem__(self, key):
+        return _Any()
+
+    def __contains__(self, item):
+        return False
+
+    def __bool__(self):
+        return True
+
+    def __str__(self):
+        return str(self._args[0]) if self._args else ""
+
+    __repr__ = __str__
+
+
+def _make_any(name):
+    return _AnyMeta(str(name), (_Any,), {})
+
+
+class ToolSet:
+    """astrbot.core.agent.tool.ToolSet 常用子集。"""
+    def __init__(self, tools=None):
+        self.tools = list(tools or [])
+
+    def add_tool(self, tool):
+        self.tools.append(tool)
+        return tool
+
+    add = add_tool
+
+    def get_tool(self, name):
+        for t in self.tools:
+            if getattr(t, "name", None) == name:
+                return t
+        return None
+
+    def __iter__(self):
+        return iter(self.tools)
+
+    def __len__(self):
+        return len(self.tools)
+
+
+class BaseAgentRunHooks:
+    """astrbot.core.agent.hooks.BaseAgentRunHooks：默认全空钩子。"""
+    async def on_agent_begin(self, *args, **kwargs):
+        return None
+
+    async def on_agent_done(self, *args, **kwargs):
+        return None
+
+    async def on_tool_start(self, *args, **kwargs):
+        return None
+
+    async def on_tool_end(self, *args, **kwargs):
+        return None
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        async def _noop(*args, **kwargs):
+            return None
+        return _noop
+
+
+class _CompatModule(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if len(name) > 1 and name.isupper():
+            obj = _CompatConst(name)
+        else:
+            obj = _make_any(name)
+        setattr(self, name, obj)
+        return obj
+
+
+def _known_astrbot_attrs(name):
+    """已知 AstrBot 符号 -> SkyBOT 真实现（按模块名匹配）。"""
+    g = globals()
+    attrs = {}
+    if name in ("astrbot", "astrbot.api", "astrbot.core",
+                "astrbot.core.log", "astrbot.api.util",
+                "astrbot.core.utils", "astrbot.utils"):
+        attrs["logger"] = g.get("logger")
+    if name == "astrbot.core.log":
+        attrs["LogManager"] = _make_any("LogManager")
+    if ".star" in name or name.endswith(".star"):
+        for k in ("Star", "register", "Context", "StarTools"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+    if "message_component" in name or name.endswith(".message.components") \
+            or name == "astrbot.core.message":
+        for k in ("Plain", "At", "AtAll", "Image", "Record", "Video",
+                  "Face", "Reply", "Poke", "Node", "Nodes", "Json",
+                  "Xml", "Share", "Music", "Location", "MessageChain",
+                  "BaseMessageComponent", "Component"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+        if g.get("FileComp") is not None:
+            attrs["File"] = g["FileComp"]
+        elif g.get("File") is not None:
+            attrs["File"] = g["File"]
+    if "message_event_result" in name or name.endswith(".message"):
+        for k in ("MessageEventResult", "MessageChain"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+    if "astr_message_event" in name or name.endswith(".platform") \
+            or ".event" in name:
+        for k in ("AstrMessageEvent", "MessageEventResult",
+                  "EventMessageType", "PermissionType",
+                  "PlatformAdapterType", "GreedyStr"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+    if "provider" in name:
+        for k in ("ProviderRequest", "LLMResponse"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+    if ".agent" in name or name.endswith(".agents"):
+        if g.get("FunctionTool") is not None:
+            attrs["FunctionTool"] = g["FunctionTool"]
+        attrs["ToolSet"] = ToolSet
+        attrs["BaseAgentRunHooks"] = BaseAgentRunHooks
+    if "config" in name:
+        if g.get("AstrBotConfig") is not None:
+            attrs["AstrBotConfig"] = g["AstrBotConfig"]
+    if name in ("astrbot.api", "astrbot.api.all", "astrbot.core"):
+        for k in ("Star", "register", "Context", "AstrMessageEvent",
+                  "AstrBotConfig", "MessageChain", "logger"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+        if g.get("filter") is not None:
+            attrs["filter"] = g["filter"]
+            attrs["llm_tool"] = g["filter"].llm_tool
+    if name.endswith(".web"):
+        for k in ("request", "json_response", "error_response",
+                  "file_response", "stream_response", "PluginUploadFile"):
+            if g.get(k) is not None:
+                attrs[k] = g[k]
+    if "util" in name and g.get("get_astrbot_version") is not None:
+        attrs["get_astrbot_version"] = g["get_astrbot_version"]
+        attrs["get_version"] = g["get_astrbot_version"]
+    return {k: v for k, v in attrs.items() if v is not None}
+
+
+# AstrBot 本体常带、插件常 import 的第三方库：真实库/pip 装的库
+# 优先（finder 在 meta_path 末尾），装不上时给占位不崩插件加载。
+_OPTIONAL_STUB_ROOTS = {
+    "aiohttp", "httpx", "openai", "websockets", "dotenv", "schedule",
+    "bs4", "Crypto", "qrcode", "jieba", "minio", "numpy", "pandas",
+    "cv2", "lxml", "playwright", "selenium", "fastapi", "uvicorn",
+    "sqlalchemy", "redis", "pymongo", "cryptography", "jwt",
+    "starlette", "tiktoken", "chardet", "psutil", "watchfiles",
+    "tenacity", "loguru", "pypinyin", "emoji", "markdown", "bleach",
+    "nh3", "html2text", "feedparser", "dateutil", "pytz", "arrow",
+    "cachetools", "diskcache", "aiosqlite", "greenlet", "msgpack",
+    "orjson", "ujson", "simplejson", "toml", "tomli_w", "pathspec",
+    "packaging", "importlib_metadata", "typing_extensions",
+    "annotated_types", "anyio", "sniffio", "h11", "httpcore",
+    "certifi", "charset_normalizer", "idna", "urllib3", "requests",
+    "socks", "socksio", "pyee", "eventlet", "gevent", "flask",
+    "django", "tornado", "bottle", "falcon", "sanic", "aiofiles",
+    "uvloop", "watchdog", "apscheduler", "celery", "kombu",
+    "PIL", "Pillow", "sklearn", "scipy", "matplotlib", "torch",
+    "tensorflow", "onnxruntime", "transformers", "sentence_transformers",
+    "langchain", "llama_index", "chromadb", "qdrant_client",
+    "weaviate", "pinecone", "elasticsearch", "opensearchpy",
+    "boto3", "botocore", "oss2", "cos_python_sdk_v5", "qiniu",
+    "telegram", "discord", "slack_sdk", "lark_oapi", "dingtalk_stream",
+    "aiocqhttp", "nonebot", "graia", "mirai", "napcat",
+}
+
+
+def _optional_stub_attrs(name):
+    root = name.split(".")[0]
+    attrs = {}
+    if root == "dotenv":
+        attrs["load_dotenv"] = lambda *a, **k: False
+        attrs["dotenv_values"] = lambda *a, **k: {}
+        attrs["find_dotenv"] = lambda *a, **k: ""
+    elif root == "jieba":
+        attrs["cut"] = lambda text, *a, **k: iter([str(text)])
+        attrs["lcut"] = lambda text, *a, **k: [str(text)]
+        attrs["add_word"] = lambda *a, **k: None
+    elif root == "qrcode":
+        attrs["make"] = lambda *a, **k: _Any()
+    elif root == "schedule":
+        attrs["every"] = lambda *a, **k: _Any()
+        attrs["run_pending"] = lambda *a, **k: None
+        attrs["clear"] = lambda *a, **k: None
+    elif root == "bs4":
+        attrs["BeautifulSoup"] = _make_any("BeautifulSoup")
+    return attrs
+
+
+class _AstrBotFinder:
+    """astrbot.* 与可选第三方库的按需兼容模块生成器。"""
+    def find_spec(self, fullname, path=None, target=None):
+        root = fullname.split(".")[0]
+        if root != "astrbot" and root not in _OPTIONAL_STUB_ROOTS:
+            return None
+        if fullname in sys.modules:
+            return None
+        import importlib.util as _ilu
+        return _ilu.spec_from_loader(fullname, self, is_package=True)
+
+    def create_module(self, spec):
+        name = spec.name
+        mod = _CompatModule(name)
+        mod.__package__ = name
+        mod.__path__ = []
+        mod.__skybot_compat__ = True
+        if name.split(".")[0] == "astrbot":
+            for k, v in _known_astrbot_attrs(name).items():
+                setattr(mod, k, v)
+        else:
+            for k, v in _optional_stub_attrs(name).items():
+                setattr(mod, k, v)
+        parent_name, _, child = name.rpartition(".")
+        if parent_name and parent_name in sys.modules:
+            setattr(sys.modules[parent_name], child, mod)
+        return mod
+
+    def exec_module(self, module):
+        return None
+
+
+def _install_astrbot_finder():
+    if not any(isinstance(f, _AstrBotFinder) for f in sys.meta_path):
+        sys.meta_path.append(_AstrBotFinder())
+
+
+def _register_astrbot_tree():
+    """按 AstrBot 源码目录树预注册全部 astrbot.* 子模块。"""
+    for name in _ASTRBOT_MODULES:
+        mod = sys.modules.get(name)
+        if mod is None:
+            mod = _CompatModule(name)
+            mod.__package__ = name
+            mod.__path__ = []
+            mod.__skybot_compat__ = True
+            sys.modules[name] = mod
+        elif not isinstance(mod, _CompatModule):
+            # 旧代码注册的普通模块升级为兼容模块（保留已有属性），
+            # 未知属性不再报 AttributeError 崩插件。
+            upgraded = _CompatModule(name)
+            upgraded.__dict__.update(getattr(mod, "__dict__", {}))
+            upgraded.__package__ = name
+            upgraded.__path__ = []
+            sys.modules[name] = upgraded
+            mod = upgraded
+        for k, v in _known_astrbot_attrs(name).items():
+            if not hasattr(mod, k) or getattr(mod, k) is None:
+                setattr(mod, k, v)
+        parent_name, _, child = name.rpartition(".")
+        if parent_name and parent_name in sys.modules:
+            parent = sys.modules[parent_name]
+            existing = parent.__dict__.get(child)
+            # filter.command 等装饰器属性不能被同名子模块覆盖
+            if existing is None or isinstance(existing, types.ModuleType):
+                setattr(parent, child, mod)
+    _install_astrbot_finder()
+
+
+# 对照 AstrBotDevs/AstrBot 源码 astrbot/ 目录树（709 个模块）
+# + 旧版常用路径；清单外新模块由 _AstrBotFinder 按需生成。
+_ASTRBOT_MODULES = (
+    "astrbot astrbot.api astrbot.api.agents astrbot.api.all astrbot.api.event astrbot.api.event.filter "
+    "astrbot.api.event.filter.command astrbot.api.event.filter.command_group "
+    "astrbot.api.event.filter.custom_filter astrbot.api.event.filter.event_message_type "
+    "astrbot.api.event.filter.llm_tool astrbot.api.event.filter.permission_type "
+    "astrbot.api.event.filter.platform_adapter_type astrbot.api.event.filter.regex "
+    "astrbot.api.interactive_ui astrbot.api.message_components astrbot.api.platform "
+    "astrbot.api.platform.astr_message_event astrbot.api.platform.message_session astrbot.api.provider "
+    "astrbot.api.provider.entities astrbot.api.star astrbot.api.star.context astrbot.api.star.star "
+    "astrbot.api.star.star_tools astrbot.api.util astrbot.api.util.astrbot_path astrbot.api.util.io "
+    "astrbot.api.web astrbot.builtin_stars astrbot.builtin_stars.astrbot "
+    "astrbot.builtin_stars.astrbot.group_chat_context astrbot.builtin_stars.astrbot.i18n "
+    "astrbot.builtin_stars.astrbot.main astrbot.builtin_stars.astrbot.skills "
+    "astrbot.builtin_stars.astrbot.skills.documents "
+    "astrbot.builtin_stars.astrbot.skills.documents.references "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts.docx_table_to_csv "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts.inspect_docx "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts.privacy_scrub "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts.render_docx "
+    "astrbot.builtin_stars.astrbot.skills.documents.scripts.validate_docx "
+    "astrbot.builtin_stars.astrbot.skills.pdf astrbot.builtin_stars.astrbot.skills.pdf.references "
+    "astrbot.builtin_stars.astrbot.skills.pdf.scripts "
+    "astrbot.builtin_stars.astrbot.skills.pdf.scripts.markdown_to_pdf "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.references "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.scripts "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.scripts.csv_to_xlsx "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.scripts.inspect_workbook "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.scripts.render_workbook "
+    "astrbot.builtin_stars.astrbot.skills.spreadsheets.scripts.validate_workbook "
+    "astrbot.builtin_stars.builtin_commands astrbot.builtin_stars.builtin_commands.commands "
+    "astrbot.builtin_stars.builtin_commands.commands.admin "
+    "astrbot.builtin_stars.builtin_commands.commands.conversation "
+    "astrbot.builtin_stars.builtin_commands.commands.help "
+    "astrbot.builtin_stars.builtin_commands.commands.name "
+    "astrbot.builtin_stars.builtin_commands.commands.provider "
+    "astrbot.builtin_stars.builtin_commands.commands.sandbox "
+    "astrbot.builtin_stars.builtin_commands.commands.setunset "
+    "astrbot.builtin_stars.builtin_commands.commands.sid astrbot.builtin_stars.builtin_commands.i18n "
+    "astrbot.builtin_stars.builtin_commands.main astrbot.cli astrbot.cli.__main__ astrbot.cli.commands "
+    "astrbot.cli.commands.cmd_conf astrbot.cli.commands.cmd_init astrbot.cli.commands.cmd_password "
+    "astrbot.cli.commands.cmd_plug astrbot.cli.commands.cmd_run astrbot.cli.utils astrbot.cli.utils.basic "
+    "astrbot.cli.utils.plugin astrbot.cli.utils.version_comparator astrbot.core astrbot.core.agent "
+    "astrbot.core.agent.agent astrbot.core.agent.config astrbot.core.agent.config_store "
+    "astrbot.core.agent.context astrbot.core.agent.context.compressor astrbot.core.agent.context.config "
+    "astrbot.core.agent.context.manager astrbot.core.agent.context.round_utils "
+    "astrbot.core.agent.context.token_counter astrbot.core.agent.conversation_events "
+    "astrbot.core.agent.delta_buffer astrbot.core.agent.event_stream astrbot.core.agent.events "
+    "astrbot.core.agent.handoff astrbot.core.agent.hooks astrbot.core.agent.input "
+    "astrbot.core.agent.mcp_client astrbot.core.agent.message astrbot.core.agent.output "
+    "astrbot.core.agent.prompt astrbot.core.agent.prompt_history astrbot.core.agent.response "
+    "astrbot.core.agent.run_context astrbot.core.agent.runners astrbot.core.agent.runners.base "
+    "astrbot.core.agent.runners.coze astrbot.core.agent.runners.coze.coze_agent_runner "
+    "astrbot.core.agent.runners.coze.coze_api_client astrbot.core.agent.runners.dashscope "
+    "astrbot.core.agent.runners.dashscope.dashscope_agent_runner astrbot.core.agent.runners.deerflow "
+    "astrbot.core.agent.runners.deerflow.constants "
+    "astrbot.core.agent.runners.deerflow.deerflow_agent_runner "
+    "astrbot.core.agent.runners.deerflow.deerflow_api_client "
+    "astrbot.core.agent.runners.deerflow.deerflow_content_mapper "
+    "astrbot.core.agent.runners.deerflow.deerflow_stream_utils astrbot.core.agent.runners.dify "
+    "astrbot.core.agent.runners.dify.dify_agent_runner astrbot.core.agent.runners.dify.dify_api_client "
+    "astrbot.core.agent.runners.tool_loop_agent_runner astrbot.core.agent.runtime astrbot.core.agent.tool "
+    "astrbot.core.agent.tool_executor astrbot.core.agent.tool_image_cache astrbot.core.agent_chat "
+    "astrbot.core.agent_input astrbot.core.agent_media astrbot.core.agent_output "
+    "astrbot.core.agent_output_content astrbot.core.agent_permissions astrbot.core.agent_service "
+    "astrbot.core.agent_wakeup astrbot.core.astr_agent_context astrbot.core.astr_agent_run_util "
+    "astrbot.core.astr_agent_runtime astrbot.core.astr_agent_runtime.computer "
+    "astrbot.core.astr_agent_runtime.computer.booters "
+    "astrbot.core.astr_agent_runtime.computer.booters.base "
+    "astrbot.core.astr_agent_runtime.computer.booters.bay_manager "
+    "astrbot.core.astr_agent_runtime.computer.booters.boxlite "
+    "astrbot.core.astr_agent_runtime.computer.booters.cua "
+    "astrbot.core.astr_agent_runtime.computer.booters.cua_defaults "
+    "astrbot.core.astr_agent_runtime.computer.booters.local "
+    "astrbot.core.astr_agent_runtime.computer.booters.shell_background "
+    "astrbot.core.astr_agent_runtime.computer.booters.shipyard "
+    "astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo "
+    "astrbot.core.astr_agent_runtime.computer.booters.shipyard_search_file_util "
+    "astrbot.core.astr_agent_runtime.computer.computer_client "
+    "astrbot.core.astr_agent_runtime.computer.file_read_utils "
+    "astrbot.core.astr_agent_runtime.computer.local_file_security "
+    "astrbot.core.astr_agent_runtime.computer.local_file_security_windows "
+    "astrbot.core.astr_agent_runtime.computer.neo_skill_sync "
+    "astrbot.core.astr_agent_runtime.computer.olayer "
+    "astrbot.core.astr_agent_runtime.computer.olayer.browser "
+    "astrbot.core.astr_agent_runtime.computer.olayer.filesystem "
+    "astrbot.core.astr_agent_runtime.computer.olayer.gui "
+    "astrbot.core.astr_agent_runtime.computer.olayer.python "
+    "astrbot.core.astr_agent_runtime.computer.olayer.shell "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.base "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.bubblewrap "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.seatbelt "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.unix "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.windows "
+    "astrbot.core.astr_agent_runtime.computer.process_sandbox.windows_setup "
+    "astrbot.core.astr_agent_runtime.computer.windows_job astrbot.core.astr_agent_runtime.context "
+    "astrbot.core.astr_agent_runtime.delegated_session astrbot.core.astr_agent_runtime.execution "
+    "astrbot.core.astr_agent_runtime.history astrbot.core.astr_agent_runtime.hooks "
+    "astrbot.core.astr_agent_runtime.in_memory astrbot.core.astr_agent_runtime.llm_stream "
+    "astrbot.core.astr_agent_runtime.main_agent astrbot.core.astr_agent_runtime.main_agent.builder "
+    "astrbot.core.astr_agent_runtime.main_agent.chat "
+    "astrbot.core.astr_agent_runtime.main_agent.computer_use "
+    "astrbot.core.astr_agent_runtime.main_agent.config "
+    "astrbot.core.astr_agent_runtime.main_agent.knowledge_base "
+    "astrbot.core.astr_agent_runtime.main_agent.persona "
+    "astrbot.core.astr_agent_runtime.main_agent.providers "
+    "astrbot.core.astr_agent_runtime.main_agent.request astrbot.core.astr_agent_runtime.main_agent.runner "
+    "astrbot.core.astr_agent_runtime.main_agent.settlement "
+    "astrbot.core.astr_agent_runtime.main_agent.subagent "
+    "astrbot.core.astr_agent_runtime.main_agent.web_search "
+    "astrbot.core.astr_agent_runtime.main_agent.workspace astrbot.core.astr_agent_runtime.runner "
+    "astrbot.core.astr_agent_runtime.runtime astrbot.core.astr_agent_runtime.session "
+    "astrbot.core.astr_agent_runtime.subagents astrbot.core.astr_agent_runtime.subagents.caller "
+    "astrbot.core.astr_agent_runtime.subagents.context astrbot.core.astr_agent_runtime.subagents.delivery "
+    "astrbot.core.astr_agent_runtime.subagents.messages astrbot.core.astr_agent_runtime.subagents.native "
+    "astrbot.core.astr_agent_runtime.subagents.service astrbot.core.astr_agent_runtime.subagents.store "
+    "astrbot.core.astr_agent_runtime.tool_executor astrbot.core.astr_agent_runtime.tools "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.cua "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.fs "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.python "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.shell "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills "
+    "astrbot.core.astr_agent_runtime.tools.computer_tools.util "
+    "astrbot.core.astr_agent_runtime.tools.cron_tools "
+    "astrbot.core.astr_agent_runtime.tools.knowledge_base_tools "
+    "astrbot.core.astr_agent_runtime.tools.message_tools astrbot.core.astr_agent_runtime.tools.output "
+    "astrbot.core.astr_agent_runtime.tools.subagent "
+    "astrbot.core.astr_agent_runtime.tools.web_search_tools astrbot.core.astr_agent_tool_exec "
+    "astrbot.core.astr_main_agent astrbot.core.astrbot_config_mgr astrbot.core.backup "
+    "astrbot.core.backup.constants astrbot.core.backup.exporter astrbot.core.backup.importer "
+    "astrbot.core.computer astrbot.core.computer.booters astrbot.core.computer.computer_client "
+    "astrbot.core.config astrbot.core.config.agent astrbot.core.config.agent_runner "
+    "astrbot.core.config.astrbot_config astrbot.core.config.default astrbot.core.config.i18n_utils "
+    "astrbot.core.config.runtime astrbot.core.config.snapshot astrbot.core.config_bindings "
+    "astrbot.core.conversation_mgr astrbot.core.core_lifecycle astrbot.core.cron "
+    "astrbot.core.cron.cron_tool_provider astrbot.core.cron.manager astrbot.core.dashboard_assets "
+    "astrbot.core.db astrbot.core.db.chat_usage astrbot.core.db.chat_usage_writer "
+    "astrbot.core.db.conversation astrbot.core.db.migration astrbot.core.db.migration.migra_45_to_46 "
+    "astrbot.core.db.migration.migra_agent_configs astrbot.core.db.migration.migra_config_bindings "
+    "astrbot.core.db.migration.migra_conversation_events "
+    "astrbot.core.db.migration.migra_session_overrides astrbot.core.db.migration.migra_token_usage "
+    "astrbot.core.db.migration.migra_webchat_session astrbot.core.db.po astrbot.core.db.sqlite "
+    "astrbot.core.db.vec_db astrbot.core.db.vec_db.base astrbot.core.db.vec_db.faiss_impl "
+    "astrbot.core.db.vec_db.faiss_impl.document_storage "
+    "astrbot.core.db.vec_db.faiss_impl.embedding_storage astrbot.core.db.vec_db.faiss_impl.vec_db "
+    "astrbot.core.db.webchat_projection astrbot.core.desktop_runtime astrbot.core.event_bus "
+    "astrbot.core.exceptions astrbot.core.file_token_service astrbot.core.i18n "
+    "astrbot.core.initial_loader astrbot.core.knowledge_base astrbot.core.knowledge_base.chunking "
+    "astrbot.core.knowledge_base.chunking.base astrbot.core.knowledge_base.chunking.fixed_size "
+    "astrbot.core.knowledge_base.chunking.markdown astrbot.core.knowledge_base.chunking.recursive "
+    "astrbot.core.knowledge_base.kb_db_sqlite astrbot.core.knowledge_base.kb_helper "
+    "astrbot.core.knowledge_base.kb_mgr astrbot.core.knowledge_base.models "
+    "astrbot.core.knowledge_base.parsers astrbot.core.knowledge_base.parsers.base "
+    "astrbot.core.knowledge_base.parsers.epub_parser "
+    "astrbot.core.knowledge_base.parsers.markitdown_parser astrbot.core.knowledge_base.parsers.pdf_parser "
+    "astrbot.core.knowledge_base.parsers.text_parser astrbot.core.knowledge_base.parsers.url_parser "
+    "astrbot.core.knowledge_base.parsers.util astrbot.core.knowledge_base.prompts "
+    "astrbot.core.knowledge_base.retrieval astrbot.core.knowledge_base.retrieval.manager "
+    "astrbot.core.knowledge_base.retrieval.rank_fusion "
+    "astrbot.core.knowledge_base.retrieval.sparse_retriever "
+    "astrbot.core.knowledge_base.retrieval.tokenizer astrbot.core.llm_error_messages astrbot.core.log "
+    "astrbot.core.message astrbot.core.message.components astrbot.core.message.interactive_ui "
+    "astrbot.core.message.mention_render astrbot.core.message.message_event_result "
+    "astrbot.core.message.message_type astrbot.core.persona_error_reply astrbot.core.persona_mgr "
+    "astrbot.core.pipeline astrbot.core.pipeline.bootstrap astrbot.core.pipeline.content_safety_check "
+    "astrbot.core.pipeline.content_safety_check.stage "
+    "astrbot.core.pipeline.content_safety_check.strategies "
+    "astrbot.core.pipeline.content_safety_check.strategies.baidu_aip "
+    "astrbot.core.pipeline.content_safety_check.strategies.keywords "
+    "astrbot.core.pipeline.content_safety_check.strategies.strategy astrbot.core.pipeline.context "
+    "astrbot.core.pipeline.context_utils astrbot.core.pipeline.preprocess_stage "
+    "astrbot.core.pipeline.preprocess_stage.stage astrbot.core.pipeline.process_stage "
+    "astrbot.core.pipeline.process_stage.follow_up astrbot.core.pipeline.process_stage.method "
+    "astrbot.core.pipeline.process_stage.method.agent_request "
+    "astrbot.core.pipeline.process_stage.method.agent_sub_stages "
+    "astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal "
+    "astrbot.core.pipeline.process_stage.method.agent_sub_stages.third_party "
+    "astrbot.core.pipeline.process_stage.method.agent_sub_stages.webchat "
+    "astrbot.core.pipeline.process_stage.method.star_request astrbot.core.pipeline.process_stage.stage "
+    "astrbot.core.pipeline.rate_limit_check astrbot.core.pipeline.rate_limit_check.stage "
+    "astrbot.core.pipeline.respond astrbot.core.pipeline.respond.stage "
+    "astrbot.core.pipeline.result_decorate astrbot.core.pipeline.result_decorate.stage "
+    "astrbot.core.pipeline.scheduler astrbot.core.pipeline.session_status_check "
+    "astrbot.core.pipeline.session_status_check.stage astrbot.core.pipeline.stage "
+    "astrbot.core.pipeline.stage_order astrbot.core.pipeline.waking_check "
+    "astrbot.core.pipeline.waking_check.stage astrbot.core.pipeline.waking_check.umo_auto_name "
+    "astrbot.core.pipeline.whitelist_check astrbot.core.pipeline.whitelist_check.stage "
+    "astrbot.core.platform astrbot.core.platform.agent_wakeup_event "
+    "astrbot.core.platform.astr_message_event astrbot.core.platform.astrbot_message "
+    "astrbot.core.platform.button_interaction astrbot.core.platform.manager "
+    "astrbot.core.platform.message_session astrbot.core.platform.message_type "
+    "astrbot.core.platform.platform astrbot.core.platform.platform_metadata "
+    "astrbot.core.platform.register astrbot.core.platform.sources astrbot.core.platform.sources.aiocqhttp "
+    "astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event "
+    "astrbot.core.platform.sources.aiocqhttp.aiocqhttp_platform_adapter "
+    "astrbot.core.platform.sources.dingtalk astrbot.core.platform.sources.dingtalk.app_registration "
+    "astrbot.core.platform.sources.dingtalk.dingtalk_adapter "
+    "astrbot.core.platform.sources.dingtalk.dingtalk_event astrbot.core.platform.sources.discord "
+    "astrbot.core.platform.sources.discord.client astrbot.core.platform.sources.discord.components "
+    "astrbot.core.platform.sources.discord.discord_platform_adapter "
+    "astrbot.core.platform.sources.discord.discord_platform_event astrbot.core.platform.sources.kook "
+    "astrbot.core.platform.sources.kook.kook_adapter astrbot.core.platform.sources.kook.kook_client "
+    "astrbot.core.platform.sources.kook.kook_config astrbot.core.platform.sources.kook.kook_event "
+    "astrbot.core.platform.sources.kook.kook_roles_record astrbot.core.platform.sources.kook.kook_types "
+    "astrbot.core.platform.sources.lark astrbot.core.platform.sources.lark.app_registration "
+    "astrbot.core.platform.sources.lark.bot_info astrbot.core.platform.sources.lark.lark_adapter "
+    "astrbot.core.platform.sources.lark.lark_event astrbot.core.platform.sources.lark.lark_group_info "
+    "astrbot.core.platform.sources.lark.server astrbot.core.platform.sources.line "
+    "astrbot.core.platform.sources.line.line_adapter astrbot.core.platform.sources.line.line_api "
+    "astrbot.core.platform.sources.line.line_event astrbot.core.platform.sources.mattermost "
+    "astrbot.core.platform.sources.mattermost.client "
+    "astrbot.core.platform.sources.mattermost.mattermost_adapter "
+    "astrbot.core.platform.sources.mattermost.mattermost_event astrbot.core.platform.sources.misskey "
+    "astrbot.core.platform.sources.misskey.misskey_adapter "
+    "astrbot.core.platform.sources.misskey.misskey_api "
+    "astrbot.core.platform.sources.misskey.misskey_event "
+    "astrbot.core.platform.sources.misskey.misskey_utils astrbot.core.platform.sources.qqofficial "
+    "astrbot.core.platform.sources.qqofficial.login_registration "
+    "astrbot.core.platform.sources.qqofficial.qqofficial_chunked_upload "
+    "astrbot.core.platform.sources.qqofficial.qqofficial_group_info "
+    "astrbot.core.platform.sources.qqofficial.qqofficial_message_event "
+    "astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter "
+    "astrbot.core.platform.sources.qqofficial_webhook "
+    "astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_adapter "
+    "astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_event "
+    "astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_server "
+    "astrbot.core.platform.sources.satori astrbot.core.platform.sources.satori.satori_adapter "
+    "astrbot.core.platform.sources.satori.satori_event astrbot.core.platform.sources.slack "
+    "astrbot.core.platform.sources.slack.client astrbot.core.platform.sources.slack.slack_adapter "
+    "astrbot.core.platform.sources.slack.slack_event astrbot.core.platform.sources.telegram "
+    "astrbot.core.platform.sources.telegram.tg_adapter astrbot.core.platform.sources.telegram.tg_event "
+    "astrbot.core.platform.sources.webchat astrbot.core.platform.sources.webchat.message_parts_helper "
+    "astrbot.core.platform.sources.webchat.request_flags "
+    "astrbot.core.platform.sources.webchat.webchat_adapter "
+    "astrbot.core.platform.sources.webchat.webchat_event "
+    "astrbot.core.platform.sources.webchat.webchat_queue_mgr astrbot.core.platform.sources.wecom "
+    "astrbot.core.platform.sources.wecom.wecom_adapter astrbot.core.platform.sources.wecom.wecom_event "
+    "astrbot.core.platform.sources.wecom.wecom_kf astrbot.core.platform.sources.wecom.wecom_kf_message "
+    "astrbot.core.platform.sources.wecom_ai_bot "
+    "astrbot.core.platform.sources.wecom_ai_bot.WXBizJsonMsgCrypt "
+    "astrbot.core.platform.sources.wecom_ai_bot.ierror "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_adapter "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_api "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_buttons "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_event "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_long_connection "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_queue_mgr "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_server "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_utils "
+    "astrbot.core.platform.sources.wecom_ai_bot.wecomai_webhook astrbot.core.platform.sources.weixin_oc "
+    "astrbot.core.platform.sources.weixin_oc.login_registration "
+    "astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter "
+    "astrbot.core.platform.sources.weixin_oc.weixin_oc_client "
+    "astrbot.core.platform.sources.weixin_oc.weixin_oc_event "
+    "astrbot.core.platform.sources.weixin_official_account "
+    "astrbot.core.platform.sources.weixin_official_account.weixin_offacc_adapter "
+    "astrbot.core.platform.sources.weixin_official_account.weixin_offacc_event "
+    "astrbot.core.platform.streaming astrbot.core.platform.webhook_server "
+    "astrbot.core.platform_message_history_mgr astrbot.core.process_restart astrbot.core.provider "
+    "astrbot.core.provider.capabilities astrbot.core.provider.decision astrbot.core.provider.entites "
+    "astrbot.core.provider.entities astrbot.core.provider.func_tool_manager astrbot.core.provider.headers "
+    "astrbot.core.provider.manager astrbot.core.provider.modalities astrbot.core.provider.provider "
+    "astrbot.core.provider.register astrbot.core.provider.sources "
+    "astrbot.core.provider.sources.anthropic_source astrbot.core.provider.sources.azure_tts_source "
+    "astrbot.core.provider.sources.bailian_rerank_source astrbot.core.provider.sources.chat_request "
+    "astrbot.core.provider.sources.dashscope_embedding_source astrbot.core.provider.sources.dashscope_tts "
+    "astrbot.core.provider.sources.decision_common astrbot.core.provider.sources.deepseek_stt_api_source "
+    "astrbot.core.provider.sources.deepseek_tts_api_source astrbot.core.provider.sources.edge_tts_source "
+    "astrbot.core.provider.sources.elevenlabs_tts_source "
+    "astrbot.core.provider.sources.fishaudio_tts_api_source "
+    "astrbot.core.provider.sources.gemini_api_common astrbot.core.provider.sources.gemini_decision_source "
+    "astrbot.core.provider.sources.gemini_embedding_source astrbot.core.provider.sources.gemini_source "
+    "astrbot.core.provider.sources.gemini_tts_source astrbot.core.provider.sources.genie_tts "
+    "astrbot.core.provider.sources.groq_source astrbot.core.provider.sources.gsv_selfhosted_source "
+    "astrbot.core.provider.sources.gsvi_tts_source astrbot.core.provider.sources.kimi_code_source "
+    "astrbot.core.provider.sources.longcat_source astrbot.core.provider.sources.mimo_api_common "
+    "astrbot.core.provider.sources.mimo_stt_api_source astrbot.core.provider.sources.mimo_tts_api_source "
+    "astrbot.core.provider.sources.minimax_token_plan_source "
+    "astrbot.core.provider.sources.minimax_tts_api_source astrbot.core.provider.sources.mirarouter_source "
+    "astrbot.core.provider.sources.nvidia_embedding_source "
+    "astrbot.core.provider.sources.nvidia_rerank_source astrbot.core.provider.sources.oai_aihubmix_source "
+    "astrbot.core.provider.sources.ollama_embedding_source "
+    "astrbot.core.provider.sources.openai_decision_source "
+    "astrbot.core.provider.sources.openai_embedding_source "
+    "astrbot.core.provider.sources.openai_responses_source astrbot.core.provider.sources.openai_source "
+    "astrbot.core.provider.sources.openai_tts_api_source astrbot.core.provider.sources.opencode_go_source "
+    "astrbot.core.provider.sources.openrouter_source astrbot.core.provider.sources.request_retry "
+    "astrbot.core.provider.sources.sensevoice_selfhosted_source "
+    "astrbot.core.provider.sources.ssycloud_source astrbot.core.provider.sources.stepfun_tts_api_source "
+    "astrbot.core.provider.sources.system_one_decision_source "
+    "astrbot.core.provider.sources.tei_rerank_source astrbot.core.provider.sources.vllm_rerank_source "
+    "astrbot.core.provider.sources.volcengine_embedding_source "
+    "astrbot.core.provider.sources.volcengine_tts astrbot.core.provider.sources.whisper_api_source "
+    "astrbot.core.provider.sources.whisper_selfhosted_source astrbot.core.provider.sources.xai_source "
+    "astrbot.core.provider.sources.xiaomi_source astrbot.core.provider.sources.xiaomi_token_plan_source "
+    "astrbot.core.provider.sources.xinference_rerank_source "
+    "astrbot.core.provider.sources.xinference_stt_provider astrbot.core.provider.sources.zhipu_source "
+    "astrbot.core.repository astrbot.core.resource_settings astrbot.core.sentinels "
+    "astrbot.core.session_overrides astrbot.core.skills astrbot.core.skills.skill_manager "
+    "astrbot.core.speech_output astrbot.core.star astrbot.core.star.agent_capabilities "
+    "astrbot.core.star.base astrbot.core.star.command_management astrbot.core.star.config "
+    "astrbot.core.star.context astrbot.core.star.error_messages astrbot.core.star.filter "
+    "astrbot.core.star.filter.button_action astrbot.core.star.filter.command "
+    "astrbot.core.star.filter.command_group astrbot.core.star.filter.custom_filter "
+    "astrbot.core.star.filter.event_message_type astrbot.core.star.filter.permission "
+    "astrbot.core.star.filter.platform_adapter_type astrbot.core.star.filter.regex "
+    "astrbot.core.star.filter.ui_action astrbot.core.star.plugin_data "
+    "astrbot.core.star.plugin_installation astrbot.core.star.plugin_service astrbot.core.star.register "
+    "astrbot.core.star.register.star astrbot.core.star.register.star_handler astrbot.core.star.runtime "
+    "astrbot.core.star.runtime.base astrbot.core.star.runtime.in_process astrbot.core.star.runtime.sdk "
+    "astrbot.core.star.runtime.status astrbot.core.star.sdk_bridge "
+    "astrbot.core.star.sdk_bridge.asset_paths astrbot.core.star.sdk_bridge.bindings "
+    "astrbot.core.star.sdk_bridge.convert astrbot.core.star.sdk_bridge.handlers "
+    "astrbot.core.star.sdk_bridge.hooks astrbot.core.star.sdk_bridge.host "
+    "astrbot.core.star.sdk_bridge.planner astrbot.core.star.sdk_bridge.policy "
+    "astrbot.core.star.sdk_bridge.pool astrbot.core.star.sdk_bridge.preflight "
+    "astrbot.core.star.sdk_bridge.resources astrbot.core.star.sdk_bridge.runners "
+    "astrbot.core.star.sdk_bridge.services astrbot.core.star.sdk_bridge.services.agent_session "
+    "astrbot.core.star.sdk_bridge.services.assets astrbot.core.star.sdk_bridge.services.base "
+    "astrbot.core.star.sdk_bridge.services.conversation astrbot.core.star.sdk_bridge.services.decision "
+    "astrbot.core.star.sdk_bridge.services.embed astrbot.core.star.sdk_bridge.services.llm "
+    "astrbot.core.star.sdk_bridge.services.llm_request astrbot.core.star.sdk_bridge.services.messages "
+    "astrbot.core.star.sdk_bridge.services.personas astrbot.core.star.sdk_bridge.services.plugin_service "
+    "astrbot.core.star.sdk_bridge.services.plugins astrbot.core.star.sdk_bridge.services.render "
+    "astrbot.core.star.sdk_bridge.services.sessions astrbot.core.star.sdk_bridge.services.speech "
+    "astrbot.core.star.sdk_bridge.services.storage astrbot.core.star.sdk_bridge.services.tools "
+    "astrbot.core.star.sdk_bridge.services.web astrbot.core.star.sdk_bridge.session "
+    "astrbot.core.star.sdk_bridge.supervisor astrbot.core.star.sdk_bridge.venv "
+    "astrbot.core.star.sdk_bridge.views astrbot.core.star.sdk_bridge.ws_listener "
+    "astrbot.core.star.sdk_plugin_metadata astrbot.core.star.service_contract astrbot.core.star.star "
+    "astrbot.core.star.star_handler astrbot.core.star.star_manager astrbot.core.star.star_tools "
+    "astrbot.core.star.tool_execution astrbot.core.star.updater astrbot.core.storage "
+    "astrbot.core.subagent_orchestrator astrbot.core.tool_provider astrbot.core.tools "
+    "astrbot.core.tools.kb_query astrbot.core.umo_alias astrbot.core.umop_config_router "
+    "astrbot.core.updater astrbot.core.utils astrbot.core.utils.active_event_registry "
+    "astrbot.core.utils.archive astrbot.core.utils.astrbot_path astrbot.core.utils.async_generator "
+    "astrbot.core.utils.auth_password astrbot.core.utils.command_parser astrbot.core.utils.config_number "
+    "astrbot.core.utils.console_sink astrbot.core.utils.core_constraints "
+    "astrbot.core.utils.datetime_utils astrbot.core.utils.desktop_core_lock "
+    "astrbot.core.utils.error_redaction astrbot.core.utils.event_id "
+    "astrbot.core.utils.event_loop_diagnostics astrbot.core.utils.file_extract "
+    "astrbot.core.utils.http_ssl astrbot.core.utils.image_input astrbot.core.utils.image_ref_utils "
+    "astrbot.core.utils.io astrbot.core.utils.llm_metadata astrbot.core.utils.log_pipe "
+    "astrbot.core.utils.media_utils astrbot.core.utils.metrics astrbot.core.utils.migra_helper "
+    "astrbot.core.utils.network_utils astrbot.core.utils.path_util astrbot.core.utils.pip_installer "
+    "astrbot.core.utils.plugin_kv_store astrbot.core.utils.plugin_scope astrbot.core.utils.quoted_message "
+    "astrbot.core.utils.quoted_message.chain_parser astrbot.core.utils.quoted_message.extractor "
+    "astrbot.core.utils.quoted_message.image_refs astrbot.core.utils.quoted_message.image_resolver "
+    "astrbot.core.utils.quoted_message.onebot_client astrbot.core.utils.quoted_message.settings "
+    "astrbot.core.utils.quoted_message_parser astrbot.core.utils.requirements_utils "
+    "astrbot.core.utils.runtime_env astrbot.core.utils.session_lock astrbot.core.utils.session_waiter "
+    "astrbot.core.utils.shared_preferences astrbot.core.utils.storage_cleaner "
+    "astrbot.core.utils.string_utils astrbot.core.utils.t2i astrbot.core.utils.t2i.local_strategy "
+    "astrbot.core.utils.t2i.network_strategy astrbot.core.utils.t2i.renderer "
+    "astrbot.core.utils.t2i.template astrbot.core.utils.t2i.template_manager astrbot.core.utils.telemetry "
+    "astrbot.core.utils.temp_dir_cleaner astrbot.core.utils.tencent_record_helper astrbot.core.utils.totp "
+    "astrbot.core.utils.trace astrbot.core.utils.trace_store astrbot.core.utils.upload "
+    "astrbot.core.utils.version_comparator astrbot.core.utils.web_search astrbot.core.utils.webhook_utils "
+    "astrbot.core.workspace astrbot.core.zip_updater astrbot.dashboard astrbot.dashboard.api "
+    "astrbot.dashboard.api.agent_configs astrbot.dashboard.api.api_keys astrbot.dashboard.api.app "
+    "astrbot.dashboard.api.auth astrbot.dashboard.api.backups astrbot.dashboard.api.bots "
+    "astrbot.dashboard.api.chat astrbot.dashboard.api.chat_projects astrbot.dashboard.api.config_profiles "
+    "astrbot.dashboard.api.conversations astrbot.dashboard.api.cron astrbot.dashboard.api.extensions "
+    "astrbot.dashboard.api.files astrbot.dashboard.api.knowledge_bases astrbot.dashboard.api.live_chat "
+    "astrbot.dashboard.api.logs astrbot.dashboard.api.multipart astrbot.dashboard.api.open_api "
+    "astrbot.dashboard.api.personas astrbot.dashboard.api.platform astrbot.dashboard.api.plugins "
+    "astrbot.dashboard.api.providers astrbot.dashboard.api.router astrbot.dashboard.api.sessions "
+    "astrbot.dashboard.api.skills astrbot.dashboard.api.static_files astrbot.dashboard.api.stats "
+    "astrbot.dashboard.api.t2i astrbot.dashboard.api.tools astrbot.dashboard.api.updates "
+    "astrbot.dashboard.asgi_runtime astrbot.dashboard.async_utils astrbot.dashboard.password_state "
+    "astrbot.dashboard.plugin_page_auth astrbot.dashboard.responses astrbot.dashboard.schemas "
+    "astrbot.dashboard.server astrbot.dashboard.services astrbot.dashboard.services.agent_config_service "
+    "astrbot.dashboard.services.api_key_service astrbot.dashboard.services.auth_service "
+    "astrbot.dashboard.services.backup_service astrbot.dashboard.services.bot_cleanup_service "
+    "astrbot.dashboard.services.chat_service astrbot.dashboard.services.chatui_project_service "
+    "astrbot.dashboard.services.chunked_upload_service astrbot.dashboard.services.command_service "
+    "astrbot.dashboard.services.config_service astrbot.dashboard.services.conversation_service "
+    "astrbot.dashboard.services.cron_service astrbot.dashboard.services.diagnostic_service "
+    "astrbot.dashboard.services.file_service astrbot.dashboard.services.knowledge_base_service "
+    "astrbot.dashboard.services.live_chat_service astrbot.dashboard.services.log_service "
+    "astrbot.dashboard.services.open_api_service astrbot.dashboard.services.persona_service "
+    "astrbot.dashboard.services.platform_service astrbot.dashboard.services.plugin_page_service "
+    "astrbot.dashboard.services.plugin_service astrbot.dashboard.services.session_management_service "
+    "astrbot.dashboard.services.skills_service astrbot.dashboard.services.stat_service "
+    "astrbot.dashboard.services.static_file_service astrbot.dashboard.services.t2i_service "
+    "astrbot.dashboard.services.tools_service astrbot.dashboard.services.update_service "
+    "astrbot.dashboard.static_encoding astrbot.dashboard.utils astrbot.utils "
+    "astrbot.utils.http_ssl_common astrbot.utils.io "
+).split()
+
+
 def _install_compat_modules():
     """把 skybot 与 astrbot.* 兼容模块装进 sys.modules。"""
     skybot = types.ModuleType("skybot")
@@ -1452,6 +2231,7 @@ def _install_compat_modules():
     sys.modules["astrbot.core"] = core_mod
     sys.modules["astrbot.core.star"] = core_star
     sys.modules["astrbot.core.star.filter"] = core_filter
+    _register_astrbot_tree()
 
 
 _install_compat_modules()
@@ -2555,13 +3335,13 @@ def _install_mcp_stub():
         "PromptMessage": {"role": "user"},
         "GetPromptResult": {"messages": []},
         "ListPromptsResult": {"prompts": []},
-        "Implementation": {"name": "skybot", "version": "0.6.2"},
+        "Implementation": {"name": "skybot", "version": "0.6.3"},
         "ServerCapabilities": {},
         "ClientCapabilities": {},
         "InitializeResult": {"protocolVersion": "2024-11-05",
                              "capabilities": {},
                              "serverInfo": {"name": "skybot",
-                                            "version": "0.6.2"}},
+                                            "version": "0.6.3"}},
         "EmptyResult": {},
         "Root": {},
         "ListRootsResult": {"roots": []},
@@ -2685,7 +3465,7 @@ def _install_mcp_stub():
                 return types_mod.InitializeResult()
             result = await self._transport.request("initialize", {
                 "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "SkyBOT", "version": "0.6.2"}})
+                "clientInfo": {"name": "SkyBOT", "version": "0.6.3"}})
             await self._transport.notify("notifications/initialized")
             return types_mod.InitializeResult(**result) \
                 if isinstance(result, dict) else result

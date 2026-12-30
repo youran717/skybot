@@ -1,13 +1,13 @@
-# SkyBOT Linux / Termux 版 0.6.2
+# SkyBOT Linux / Termux 版 0.6.3
 
 和 Windows 版、安卓版功能对齐的 SkyBOT：六个平台（微信 ClawBot 扫码、
 QQ 个人号 OneBot v11、QQ 官方、Discord、Telegram、Matrix）、插件
 （SkyBOT 原生格式 + AstrBot 插件兼容）、知识库、未来任务、pip 装库。
 纯 Python 标准库，不用装任何第三方依赖，Python 3.9 以上即可。
 
-> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.6.2**。
+> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.6.3**。
 
-0.6.2：大退应用不删插件：插件、依赖与配置都在持久目录并同步落盘，划掉后台/强行停止都不清；安装中途被杀留下的隐藏备份启动自动恢复；插件数据目录与安装目录分开（plugin-data），更新/重装保留运行时数据。三端同步 0.6.2。
+0.6.3：补齐 AstrBot 全部依赖模块：对照 AstrBot 源码目录树注册 astrbot.* 全部 739 个子模块（含 astrbot.core.agent），清单外新模块按需生成兼容层，不再因 No module named astrbot.core.xxx 整插件加载失败；已知类映射真实现，未知类可继承/可当装饰器/可作异常降级。yaml/pydantic/mcp/faiss/quart/PIL 替身三端齐全，常用第三方库装不上时占位不崩插件。三端同步 0.6.3。
 
 0.6.0：Linux/Windows 网页扩展面板 bridge 改为注入 <head> 最前面（页面 head 脚本运行前就绪），修 window.AstrBotPluginPage.ready 未定义报错，面板地址加防缓存参数；插件安装取消后自动删除本次已装数据（插件目录、配置、本次新装依赖），更新旧插件时取消恢复旧版。三端同步 0.6.0。
 > 插件市场双切换（SkyBOT / AstrBot）、内存存储 GB 显示、应用内下载更新、
@@ -44,8 +44,8 @@ curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install
 ### 已经下载了 tar.gz 包
 
 ```bash
-tar -xzf skybot-linux-0.6.2.tar.gz
-cd skybot-linux-0.6.2
+tar -xzf skybot-linux-0.6.3.tar.gz
+cd skybot-linux-0.6.3
 ./install.sh
 ```
 
