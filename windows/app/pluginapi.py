@@ -1468,16 +1468,28 @@ def _install_pil_shim():
 _install_pil_shim()
 
 def _match_web_route(route, endpoint):
-    """route /<plugin>/items/<id> 或 /items/<path:rest> 对 endpoint items/123。"""
+    scored = _match_web_route_scored(route, endpoint)
+    return scored[1] if scored else None
+
+def _match_web_route_scored(route, endpoint):
+    """route /<plugin>/items/<id> 或 /items/<path:rest> 对 endpoint items/123。
+
+    返回 (字面段匹配数, kwargs)。剥前缀后通配段能吞任意段
+    （如 packs/import/session/chunk/<sid>/<i>/<n> 剥到只剩三个通配段，
+    会误吞 community/index/fetch 并报导入凭证无效），所以 dispatch
+    必须在所有路由里选字面匹配最多的一条，不能先到先得。
+    """
     r = [x for x in str(route).strip("/").split("/") if x]
     e = [x for x in str(endpoint).strip("/").split("/") if x]
-    # endpoint 不带插件名前缀：route 可带一段或多段前缀
-    # （/<plugin>/community/...、/api/<plugin>/...），逐段剥前缀试匹配
+    best = None
     for _strip in range(0, max(0, len(r) - len(e)) + 1):
         _kw = _match_web_segments(r[_strip:], e)
-        if _kw is not None:
-            return _kw
-    return None
+        if _kw is None:
+            continue
+        _score = sum(1 for _s in r[_strip:] if not _s.startswith("<"))
+        if best is None or _score > best[0]:
+            best = (_score, _kw)
+    return best
 
 def _match_web_segments(r, e):
     kwargs = {}
@@ -1498,12 +1510,17 @@ def _match_web_segments(r, e):
 def dispatch_web_api(core, plugin_id, method, endpoint, query=None,
                      body=None, files=None, form=None):
     routes = (getattr(core, "plugin_web_apis", {}) or {}).get(plugin_id) or []
+    _best = None
     for route, handler, methods, desc in routes:
         if methods and method.upper() not in [m.upper() for m in methods]:
             continue
-        kwargs = _match_web_route(route, endpoint)
-        if kwargs is None:
+        _scored = _match_web_route_scored(route, endpoint)
+        if _scored is None:
             continue
+        if _best is None or _scored[0] > _best[0]:
+            _best = (_scored[0], route, handler, methods, desc, _scored[1])
+    for route, handler, methods, desc, kwargs in (
+            [_best[1:]] if _best else []):
         _web_local.request = _WebRequest(method, endpoint, query, body,
                                          plugin_name=plugin_id,
                                          files=files, form=form)

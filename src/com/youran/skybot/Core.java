@@ -2307,7 +2307,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.5");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2316,7 +2316,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.5");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.6");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2565,7 +2565,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，应用内下载带进度，下载完弹系统安装） ----------
-    public static final String APP_VERSION="0.6.5";
+    public static final String APP_VERSION="0.6.6";
     public static final String UPDATE_REPO="youran717/skybot";
     /** 内存/存储统一 GB 一位小数（与 Windows/Linux 口径一致）。 */
     public static String fmtGB(long bytes){
