@@ -727,25 +727,76 @@ class PlatformAdapterType:
     MATRIX = "matrix"
 
 
+class _EnumVal:
+    def __init__(self, name):
+        self.name = name
+    def __str__(self):
+        return self.name
+
+class _EnumMeta(type):
+    def __getattr__(cls, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _EnumVal(name)
+
+class ComponentType(metaclass=_EnumMeta):
+    Plain = _EnumVal("Plain"); Image = _EnumVal("Image")
+    Record = _EnumVal("Record"); Video = _EnumVal("Video")
+    At = _EnumVal("At"); AtAll = _EnumVal("AtAll"); Face = _EnumVal("Face")
+    Reply = _EnumVal("Reply"); Poke = _EnumVal("Poke")
+    Node = _EnumVal("Node"); Nodes = _EnumVal("Nodes")
+    Json = _EnumVal("Json"); Xml = _EnumVal("Xml"); File = _EnumVal("File")
+
+class ResultContentType(metaclass=_EnumMeta):
+    LLM_RESULT = _EnumVal("LLM_RESULT")
+    STREAMING_RESULT = _EnumVal("STREAMING_RESULT")
+    STREAMING_FINISH = _EnumVal("STREAMING_FINISH")
+    AGENT_RUNNER_ERROR = _EnumVal("AGENT_RUNNER_ERROR")
+    GENERAL_RESULT = _EnumVal("GENERAL_RESULT")
+
+class MessageType(metaclass=_EnumMeta):
+    GROUP_MESSAGE = _EnumVal("GROUP_MESSAGE")
+    FRIEND_MESSAGE = _EnumVal("FRIEND_MESSAGE")
+    OTHER_MESSAGE = _EnumVal("OTHER_MESSAGE")
+
+
 class GreedyStr(str):
     """AstrBot 指令参数注解：吃掉剩余全部文本。"""
 
 
 class _CommandGroup:
-    def __init__(self, name, **kwargs):
+    def __init__(self, name, parents=None, **kwargs):
         self.name = str(name).lstrip("/")
+        self.alias = [str(a).lstrip("/") for a in (kwargs.get("alias") or [])]
+        self.parents = list(parents or [])
         self.kwargs = kwargs
+
+    def _prefixes(self):
+        prefixes = [""]
+        for layer in self.parents + [[self.name] + self.alias]:
+            prefixes = [(p + " " + n).strip() for p in prefixes for n in layer]
+        return prefixes
 
     def __call__(self, fn):
         # AstrBot 写法：@filter.command_group("g") def g(self): ...
-        # 然后 @g.command("sub")，所以返回既可调用又能挂子指令的包装
+        # 然后 @g.command("sub") / @g.group("sub2")，返回可调用又能挂子指令的包装
         return _CommandGroupFunction(self, fn)
 
     def command(self, sub, **kwargs):
+        prefixes = self._prefixes()
         def deco(fn):
-            return _mark(fn, "command", "%s %s" % (self.name, str(sub).lstrip("/")),
-                         alias=kwargs.get("alias") or [], group=self.name)
+            _mark(fn, "command", "%s %s" % (prefixes[0], str(sub).lstrip("/")),
+                  alias=[("%s %s" % (p, str(a).lstrip("/")))
+                         for p in prefixes for a in (kwargs.get("alias") or [])]
+                        + [("%s %s" % (p, str(sub).lstrip("/")))
+                           for p in prefixes[1:]],
+                  group=self.name)
+            return fn
         return deco
+
+    def group(self, sub, **kwargs):
+        return _CommandGroup(sub, parents=self.parents + [[self.name] + self.alias],
+                             **kwargs)
 
 
 class _CommandGroupFunction:
@@ -755,10 +806,16 @@ class _CommandGroupFunction:
         self._instance = instance
         self.__wrapped__ = fn
         self.__name__ = getattr(fn, "__name__", group.name)
-        _mark(self, "command_group", group.name)
+        _mark(self, "command_group", group._prefixes()[0],
+              alias=group._prefixes()[1:])
 
     def command(self, sub, **kwargs):
         return self._group.command(sub, **kwargs)
+
+    def group(self, sub, **kwargs):
+        return self._group.group(sub, **kwargs)
+
+    command_group = group
 
     def __get__(self, obj, objtype=None):
         if obj is None:
@@ -769,7 +826,7 @@ class _CommandGroupFunction:
         bound.__name__ = self.__name__
         bound._skybot_handlers = list(self._skybot_handlers)
         bound._skybot_kind = "command_group"
-        bound._skybot_arg = self._group.name
+        bound._skybot_arg = self._group._prefixes()[0]
         try:
             params = list(inspect.signature(self._fn).parameters.values())
             bound.__signature__ = inspect.Signature(params[1:])
@@ -1513,6 +1570,15 @@ class _AnyMeta(type):
             raise AttributeError(name)
         return _make_any(name)
 
+    def __iter__(cls):
+        return iter(())
+
+    def __len__(cls):
+        return 0
+
+    def __contains__(cls, item):
+        return False
+
 
 class _Any(Exception, metaclass=_AnyMeta):
     def __init__(self, *args, **kwargs):
@@ -1641,6 +1707,9 @@ def _known_astrbot_attrs(name):
                 "astrbot.core.log", "astrbot.api.util",
                 "astrbot.core.utils", "astrbot.utils"):
         attrs["logger"] = g.get("logger")
+    if name.endswith("star_handler"):
+        attrs["star_handlers_registry"] = []
+        attrs["StarHandlerMetadata"] = _make_any("StarHandlerMetadata")
     if name == "astrbot.core.log":
         attrs["LogManager"] = _make_any("LogManager")
     if ".star" in name or name.endswith(".star"):
@@ -1652,7 +1721,7 @@ def _known_astrbot_attrs(name):
         for k in ("Plain", "At", "AtAll", "Image", "Record", "Video",
                   "Face", "Reply", "Poke", "Node", "Nodes", "Json",
                   "Xml", "Share", "Music", "Location", "MessageChain",
-                  "BaseMessageComponent", "Component"):
+                  "BaseMessageComponent", "Component", "ComponentType"):
             if g.get(k) is not None:
                 attrs[k] = g[k]
         if g.get("FileComp") is not None:
@@ -1665,7 +1734,8 @@ def _known_astrbot_attrs(name):
                 attrs[k] = g[k]
     if "astr_message_event" in name or name.endswith(".platform") \
             or ".event" in name:
-        for k in ("AstrMessageEvent", "MessageEventResult",
+        for k in ("AstrMessageEvent", "MessageEventResult", "MessageChain",
+                  "ResultContentType", "MessageType",
                   "EventMessageType", "PermissionType",
                   "PlatformAdapterType", "GreedyStr"):
             if g.get(k) is not None:
@@ -1684,7 +1754,8 @@ def _known_astrbot_attrs(name):
             attrs["AstrBotConfig"] = g["AstrBotConfig"]
     if name in ("astrbot.api", "astrbot.api.all", "astrbot.core"):
         for k in ("Star", "register", "Context", "AstrMessageEvent",
-                  "AstrBotConfig", "MessageChain", "logger"):
+                  "AstrBotConfig", "MessageChain", "logger", "ToolSet",
+                  "FunctionTool", "ResultContentType", "MessageType"):
             if g.get(k) is not None:
                 attrs[k] = g[k]
         if g.get("filter") is not None:

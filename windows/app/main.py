@@ -36,7 +36,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -209,7 +209,7 @@ class Core:
                              if isinstance(v, (int, float)) and v > _now}
         except Exception:
             self.sessions = {}
-        self.initial_password = ""  # 0.6.4 Windows 不要登录密码，不生成初始密码
+        self.initial_password = ""  # 0.6.5 Windows 不要登录密码，不生成初始密码
         self._save_timer = None
         self._apply_proxy()
         self.scan_plugins()
@@ -802,8 +802,18 @@ class Core:
                 continue
             try:
                 mod_name = "skybot_plugin_%s_%s" % (re.sub(r"\W", "_", pid), uid())
-                spec = importlib.util.spec_from_file_location(mod_name, entry)
+                # 包式加载：插件相对导入（from .mixins import ...）可用，
+                # 否则 meme_manager 这类多文件插件报 attempted relative import
+                import types as _types
+                pkg = _types.ModuleType(mod_name)
+                pkg.__path__ = [meta["_dir"]]
+                pkg.__package__ = mod_name
+                sys.modules[mod_name] = pkg
+                spec = importlib.util.spec_from_file_location(
+                    mod_name + ".main", entry)
                 mod = importlib.util.module_from_spec(spec)
+                mod.__package__ = mod_name
+                sys.modules[mod_name + ".main"] = mod
                 if meta["_dir"] not in sys.path:
                     sys.path.insert(0, meta["_dir"])
                 spec.loader.exec_module(mod)
@@ -1778,7 +1788,7 @@ def main():
         if not args.no_browser:
             open_console("http://127.0.0.1:%d/" % port)
         return
-    server, real_port = serve(core, port, False)  # 0.6.4 无密码，只绑本机
+    server, real_port = serve(core, port, False)  # 0.6.5 无密码，只绑本机
     url = "http://127.0.0.1:%d/" % real_port
     core.log("SkyBOT %s 控制台已启动：%s（数据目录 %s）" % (VERSION, url, data_dir))
     threading.Thread(target=core.scheduler_loop, daemon=True).start()

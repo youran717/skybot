@@ -1,6 +1,6 @@
 # SkyBOT Windows 免安装版源码
 
-交付：`~/workspace/your_files/skybot-windows-0.6.4.exe`（单文件 24MB，GUI 子系统，带图标）
+交付：`~/workspace/your_files/skybot-windows-0.6.5.exe`（单文件 24MB，GUI 子系统，带图标）
 示例 AstrBot 插件：`~/workspace/your_files/skybot-astrbot-demo-plugin.zip`
 （源码在 `examples/astrbot_plugin_skybot_demo/`）
 
@@ -60,6 +60,10 @@
 cd ~/workspace/skybot-windows && python3 build.py
 python3 test_plugin_compat.py && python3 test_astrbot_io.py
 ```
+
+## 0.6.5
+
+修表情包管理器加载失败 AttributeError: 'function' object has no attribute 'command'：安卓指令组装饰器返回普通函数没挂 .command，@meme_manager.command 子指令注册崩；组函数补 .command/.group 嵌套与 alias，filter 钩子接受 priority 参数，ComponentType/ResultContentType/MessageType 枚举与 star_handlers_registry 补齐；Linux/Windows 插件改包式加载，相对导入可用。拿真实表情包管理器 v5.6.0 本地三端加载成功（安卓纯标准库 43 个处理器、89 条 Web API，Linux/Windows 28 个处理器），面板 packs 接口返回 200。三端同步 0.6.5。
 
 ## 0.6.4
 

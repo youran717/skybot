@@ -1,11 +1,13 @@
-# SkyBOT Linux / Termux 版 0.6.4
+# SkyBOT Linux / Termux 版 0.6.5
 
 和 Windows 版、安卓版功能对齐的 SkyBOT：六个平台（微信 ClawBot 扫码、
 QQ 个人号 OneBot v11、QQ 官方、Discord、Telegram、Matrix）、插件
 （SkyBOT 原生格式 + AstrBot 插件兼容）、知识库、未来任务、pip 装库。
 纯 Python 标准库，不用装任何第三方依赖，Python 3.9 以上即可。
 
-> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.6.4**。
+> 版本口径：Linux / Termux、Windows、安卓三端同步递增，当前统一 **0.6.5**。
+
+0.6.5：修表情包管理器加载失败 AttributeError: 'function' object has no attribute 'command'：安卓指令组装饰器返回普通函数没挂 .command，@meme_manager.command 子指令注册崩；组函数补 .command/.group 嵌套与 alias，filter 钩子接受 priority 参数，ComponentType/ResultContentType/MessageType 枚举与 star_handlers_registry 补齐；Linux/Windows 插件改包式加载，相对导入可用。拿真实表情包管理器 v5.6.0 本地三端加载成功（安卓纯标准库 43 个处理器、89 条 Web API，Linux/Windows 28 个处理器），面板 packs 接口返回 200。三端同步 0.6.5。
 
 0.6.4：修插件加载失败 ValueError: pydantic_core.__spec__ is None：手工注册的替身/兼容模块（pydantic/pydantic_core/yaml/mcp/faiss/quart/werkzeug/PIL 与 astrbot.*、skybot）统一补正规 ModuleSpec，插件调 importlib.util.find_spec 不再整插件加载失败。三端同步 0.6.4。
 
@@ -46,8 +48,8 @@ curl -fsSL https://raw.githubusercontent.com/youran717/skybot/main/linux/install
 ### 已经下载了 tar.gz 包
 
 ```bash
-tar -xzf skybot-linux-0.6.4.tar.gz
-cd skybot-linux-0.6.4
+tar -xzf skybot-linux-0.6.5.tar.gz
+cd skybot-linux-0.6.5
 ./install.sh
 ```
 

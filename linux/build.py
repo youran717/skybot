@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """打包 SkyBOT Linux / Termux 版：拼 ui.html + 打 tar.gz。
 
-产物：~/workspace/your_files/skybot-linux-0.6.4.tar.gz
-包内顶层目录 skybot-linux-0.6.4/，含 install.sh、skybot 启动脚本、
+产物：~/workspace/your_files/skybot-linux-0.6.5.tar.gz
+包内顶层目录 skybot-linux-0.6.5/，含 install.sh、skybot 启动脚本、
 start.sh、skybot.service、README.md、app/、examples/。
 """
 import hashlib
@@ -11,7 +11,7 @@ import tarfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 TOP = "skybot-linux-" + VERSION
 OUT = os.path.expanduser("~/workspace/your_files/%s.tar.gz" % TOP)
 EXEC_FILES = {"install.sh", "skybot", "start.sh"}

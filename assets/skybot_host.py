@@ -526,37 +526,60 @@ def regex(pattern):
 
 
 class _CommandGroup:
-    def __init__(self, name):
+    """AstrBot 指令组：@filter.command_group("g") def g(self): pass
+    之后 @g.command("sub") / @g.group("sub2") 嵌套。组函数本身
+    必须带 .command/.group 属性，否则插件加载报
+    AttributeError: 'function' object has no attribute 'command'。"""
+
+    def __init__(self, name, alias=None, parents=None, **kw):
         self.name = str(name).lstrip("/")
+        self.alias = [str(a).lstrip("/") for a in (alias or [])]
+        self.parents = list(parents or [])  # 每层 [主名, 别名...]
+
+    def _prefixes(self):
+        prefixes = [""]
+        for layer in self.parents + [[self.name] + self.alias]:
+            prefixes = [(p + " " + n).strip() for p in prefixes
+                        for n in layer]
+        return prefixes
 
     def __call__(self, fn):
-        return _add_handler(fn, "command", [self.name])
+        _add_handler(fn, "command", self._prefixes())
+        fn.command = self.command
+        fn.group = self.group
+        fn.command_group = self.group
+        return fn
 
-    def command(self, sub, alias=None):
-        names = [self.name + " " + str(sub).lstrip("/")]
-        if alias:
-            for a in alias:
-                names.append(self.name + " " + str(a).lstrip("/"))
+    def command(self, sub, alias=None, **kw):
+        names = []
+        for prefix in self._prefixes():
+            names.append(prefix + " " + str(sub).lstrip("/"))
+            for a in (alias or []):
+                names.append(prefix + " " + str(a).lstrip("/"))
         return _decorator("command", names)
+
+    def group(self, sub, alias=None, **kw):
+        return _CommandGroup(sub, alias=alias,
+                             parents=self.parents + [[self.name] + self.alias])
 
 
 class _Filter:
     """astrbot.api.event.filter 的兼容实现。"""
 
     @staticmethod
-    def command(name, alias=None):
+    def command(name, alias=None, **kw):
         return command(name, alias=alias)
 
     @staticmethod
-    def command_group(name, alias=None):
-        return _CommandGroup(name)
+    def command_group(name, alias=None, **kw):
+        return _CommandGroup(name, alias=alias)
 
     @staticmethod
-    def regex(pattern):
+    def regex(pattern, **kw):
         return regex(pattern)
 
     @staticmethod
-    def event_message_type(kind):
+    def event_message_type(kind, **kw):
         # kind: EventMessageType 枚举或字符串；ALL/GROUP/PRIVATE
         name = getattr(kind, "name", str(kind)).upper()
         if "GROUP" in name:
@@ -568,36 +591,36 @@ class _Filter:
         return _decorator("message", arg)
 
     @staticmethod
-    def permission_type(kind):
+    def permission_type(kind, **kw):
         # SkyBOT 没有管理员判定数据，权限装饰器只登记不拦截
         return _decorator("hook", "permission")
 
     @staticmethod
-    def platform_adapter_type(kind):
+    def platform_adapter_type(kind, **kw):
         return _decorator("hook", "platform")
 
     @staticmethod
-    def on_llm_request():
+    def on_llm_request(**kw):
         return _decorator("hook", "llm_request")
 
     @staticmethod
-    def on_llm_response():
+    def on_llm_response(**kw):
         return _decorator("hook", "llm_response")
 
     @staticmethod
-    def on_decorating_result():
+    def on_decorating_result(**kw):
         return _decorator("hook", "decorating_result")
 
     @staticmethod
-    def on_after_message_sent():
+    def on_after_message_sent(**kw):
         return _decorator("hook", "after_message_sent")
 
     @staticmethod
-    def on_agent_begin():
+    def on_agent_begin(**kw):
         return _decorator("hook", "agent_begin")
 
     @staticmethod
-    def on_agent_done():
+    def on_agent_done(**kw):
         return _decorator("hook", "agent_done")
 
     @staticmethod
@@ -614,15 +637,15 @@ class _Filter:
         return deco
 
     @staticmethod
-    def on_waiting_llm_request():
+    def on_waiting_llm_request(**kw):
         return _decorator("hook", "waiting_llm_request")
 
     @staticmethod
-    def on_astrbot_loaded():
+    def on_astrbot_loaded(**kw):
         return _decorator("hook", "astrbot_loaded")
 
     @staticmethod
-    def on_platform_loaded():
+    def on_platform_loaded(**kw):
         return _decorator("hook", "astrbot_loaded")
 
     @staticmethod
@@ -630,11 +653,11 @@ class _Filter:
         return _decorator("message", "")
 
     @staticmethod
-    def on_using_llm_tool():
+    def on_using_llm_tool(*args, **kw):
         return _decorator("hook", "using_llm_tool")
 
     @staticmethod
-    def on_llm_tool_respond():
+    def on_llm_tool_respond(*args, **kw):
         return _decorator("hook", "llm_tool_respond")
 
     def __getattr__(self, name):
@@ -745,6 +768,37 @@ class PermissionType(metaclass=_EnumMeta):
 
 class PlatformAdapterType(metaclass=_EnumMeta):
     pass
+
+
+class ComponentType(metaclass=_EnumMeta):
+    Plain = _EnumVal("Plain")
+    Image = _EnumVal("Image")
+    Record = _EnumVal("Record")
+    Video = _EnumVal("Video")
+    At = _EnumVal("At")
+    AtAll = _EnumVal("AtAll")
+    Face = _EnumVal("Face")
+    Reply = _EnumVal("Reply")
+    Poke = _EnumVal("Poke")
+    Node = _EnumVal("Node")
+    Nodes = _EnumVal("Nodes")
+    Json = _EnumVal("Json")
+    Xml = _EnumVal("Xml")
+    File = _EnumVal("File")
+
+
+class ResultContentType(metaclass=_EnumMeta):
+    LLM_RESULT = _EnumVal("LLM_RESULT")
+    STREAMING_RESULT = _EnumVal("STREAMING_RESULT")
+    STREAMING_FINISH = _EnumVal("STREAMING_FINISH")
+    AGENT_RUNNER_ERROR = _EnumVal("AGENT_RUNNER_ERROR")
+    GENERAL_RESULT = _EnumVal("GENERAL_RESULT")
+
+
+class MessageType(metaclass=_EnumMeta):
+    GROUP_MESSAGE = _EnumVal("GROUP_MESSAGE")
+    FRIEND_MESSAGE = _EnumVal("FRIEND_MESSAGE")
+    OTHER_MESSAGE = _EnumVal("OTHER_MESSAGE")
 
 
 _Filter.EventMessageType = EventMessageType
@@ -1422,6 +1476,16 @@ class _AnyMeta(type):
             raise AttributeError(name)
         return _make_any(name)
 
+    # 占位类被当注册表/集合迭代时给空集合，不崩插件加载
+    def __iter__(cls):
+        return iter(())
+
+    def __len__(cls):
+        return 0
+
+    def __contains__(cls, item):
+        return False
+
 
 class _Any(Exception, metaclass=_AnyMeta):
     def __init__(self, *args, **kwargs):
@@ -1550,6 +1614,9 @@ def _known_astrbot_attrs(name):
                 "astrbot.core.log", "astrbot.api.util",
                 "astrbot.core.utils", "astrbot.utils"):
         attrs["logger"] = g.get("logger")
+    if name.endswith("star_handler"):
+        attrs["star_handlers_registry"] = []
+        attrs["StarHandlerMetadata"] = _make_any("StarHandlerMetadata")
     if name == "astrbot.core.log":
         attrs["LogManager"] = _make_any("LogManager")
     if ".star" in name or name.endswith(".star"):
@@ -1561,7 +1628,7 @@ def _known_astrbot_attrs(name):
         for k in ("Plain", "At", "AtAll", "Image", "Record", "Video",
                   "Face", "Reply", "Poke", "Node", "Nodes", "Json",
                   "Xml", "Share", "Music", "Location", "MessageChain",
-                  "BaseMessageComponent", "Component"):
+                  "BaseMessageComponent", "Component", "ComponentType"):
             if g.get(k) is not None:
                 attrs[k] = g[k]
         if g.get("FileComp") is not None:
@@ -1574,7 +1641,8 @@ def _known_astrbot_attrs(name):
                 attrs[k] = g[k]
     if "astr_message_event" in name or name.endswith(".platform") \
             or ".event" in name:
-        for k in ("AstrMessageEvent", "MessageEventResult",
+        for k in ("AstrMessageEvent", "MessageEventResult", "MessageChain",
+                  "ResultContentType", "MessageType",
                   "EventMessageType", "PermissionType",
                   "PlatformAdapterType", "GreedyStr"):
             if g.get(k) is not None:
@@ -1593,7 +1661,8 @@ def _known_astrbot_attrs(name):
             attrs["AstrBotConfig"] = g["AstrBotConfig"]
     if name in ("astrbot.api", "astrbot.api.all", "astrbot.core"):
         for k in ("Star", "register", "Context", "AstrMessageEvent",
-                  "AstrBotConfig", "MessageChain", "logger"):
+                  "AstrBotConfig", "MessageChain", "logger", "ToolSet",
+                  "FunctionTool", "ResultContentType", "MessageType"):
             if g.get(k) is not None:
                 attrs[k] = g[k]
         if g.get("filter") is not None:
@@ -2196,7 +2265,7 @@ def _install_compat_modules():
         setattr(comp_mod, cls.__name__, cls)
     comp_mod.File = FileComp
     comp_mod.BaseMessageComponent = BaseMessageComponent
-    comp_mod.ComponentType = _EnumVal
+    comp_mod.ComponentType = ComponentType
 
     provider_mod = types.ModuleType("astrbot.api.provider")
 
@@ -3380,13 +3449,13 @@ def _install_mcp_stub():
         "PromptMessage": {"role": "user"},
         "GetPromptResult": {"messages": []},
         "ListPromptsResult": {"prompts": []},
-        "Implementation": {"name": "skybot", "version": "0.6.4"},
+        "Implementation": {"name": "skybot", "version": "0.6.5"},
         "ServerCapabilities": {},
         "ClientCapabilities": {},
         "InitializeResult": {"protocolVersion": "2024-11-05",
                              "capabilities": {},
                              "serverInfo": {"name": "skybot",
-                                            "version": "0.6.4"}},
+                                            "version": "0.6.5"}},
         "EmptyResult": {},
         "Root": {},
         "ListRootsResult": {"roots": []},
@@ -3510,7 +3579,7 @@ def _install_mcp_stub():
                 return types_mod.InitializeResult()
             result = await self._transport.request("initialize", {
                 "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "SkyBOT", "version": "0.6.4"}})
+                "clientInfo": {"name": "SkyBOT", "version": "0.6.5"}})
             await self._transport.notify("notifications/initialized")
             return types_mod.InitializeResult(**result) \
                 if isinstance(result, dict) else result
