@@ -1712,107 +1712,163 @@ public class MainActivity extends Activity {
      * 开了 App 锁 -> 先解锁；新手连接设置可跳过，与账号流程分开；
      * 都完成则直达首页。
      */
+    boolean splashDone = false;
     void showSplash() {
+        // Mewi Studio 纯白启动图（照 Mewi cat）：logo 淡入放大，停留后淡出，点任意处跳过
         screenName = "splash";
-        FrameLayout splash = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{BG1, BG2, ACCENT_SOFT});
-        splash.setBackground(bg);
+        splashDone = false;
+        final FrameLayout splash = new FrameLayout(this);
+        splash.setBackgroundColor(Color.WHITE);
+        final ImageView logo = new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int res = getResources().getIdentifier("mewi_logo", "drawable", getPackageName());
+        if (res != 0) logo.setImageResource(res);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(220), dp(240));
+        lp.gravity = Gravity.CENTER;
+        splash.addView(logo, lp);
+        TextView studio = tv("Mewi Studio · 喵云社", 13, 0xFF6E6796, false);
+        studio.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-1, -2);
+        sp.gravity = Gravity.BOTTOM; sp.bottomMargin = dp(48);
+        splash.addView(studio, sp);
+        setContentView(splash);
+        logo.setAlpha(0f); logo.setScaleX(0.94f); logo.setScaleY(0.94f);
+        logo.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(900).setInterpolator(DECEL).start();
+        animateIn(studio, 500, 8, 1f, 500);
+        final Runnable goTitle = new Runnable() {
+            public void run() {
+                if (splashDone) return;
+                splashDone = true;
+                splash.animate().alpha(0f).setDuration(350).setInterpolator(DECEL)
+                        .withEndAction(new Runnable() {
+                            public void run() { showTitle(); }
+                        }).start();
+            }
+        };
+        splash.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { goTitle.run(); }
+        });
+        handler.postDelayed(goTitle, 2100);
+    }
+
+    void showTitle() {
+        // 标题界面（照 Mewi cat）：六人云朵全屏，底部沉底排版，逐字浮现，四角文字，点任意处进入
+        screenName = "title";
+        final FrameLayout root2 = new FrameLayout(this);
+        root2.setBackgroundColor(0xFF17162B);
+        final ImageView bgImg = new ImageView(this);
+        bgImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        int res = getResources().getIdentifier("title_bg", "drawable", getPackageName());
+        if (res != 0) bgImg.setImageResource(res);
+        root2.addView(bgImg, new FrameLayout.LayoutParams(-1, -1));
+        bgImg.setAlpha(0f); bgImg.setScaleX(1.04f); bgImg.setScaleY(1.04f);
+        bgImg.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(1800).setInterpolator(DECEL).start();
+        // 底部柔和压暗渐变（无蒙版卡片）
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x0017162B, 0x6617162B, 0xE617162B}));
+        FrameLayout.LayoutParams shp = new FrameLayout.LayoutParams(-1, -1);
+        root2.addView(shade, shp);
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(32), dp(40), dp(32), dp(40));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(32), dp(24), dp(32), dp(56));
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2);
+        bp.gravity = Gravity.BOTTOM;
+        root2.addView(box, bp);
 
-        FrameLayout avatarBox = new FrameLayout(this);
-        ImageView av = new ImageView(this);
-        av.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        TextView avText = tv("S", 44, Color.WHITE, true);
-        avText.setGravity(Gravity.CENTER);
-        avatarBox.addView(av, new FrameLayout.LayoutParams(-1, -1));
-        avatarBox.addView(avText, new FrameLayout.LayoutParams(-1, -1));
-        applyAvatar(av, avText, 104);
-        LinearLayout.LayoutParams avp = new LinearLayout.LayoutParams(dp(104), dp(104));
-        avp.gravity = Gravity.CENTER_HORIZONTAL;
-        box.addView(avatarBox, avp);
-        // 轻动画：头像上浮淡入后呼吸一次（放大-回落，不循环拖慢进入）
-        avatarBox.setAlpha(0f);
-        avatarBox.setTranslationY(dp(16));
-        avatarBox.setScaleX(0.92f); avatarBox.setScaleY(0.92f);
-        final FrameLayout avatarRef = avatarBox;
-        avatarBox.animate().alpha(1f).translationY(0)
-                .scaleX(1.04f).scaleY(1.04f)
-                .setDuration(340).setInterpolator(OVERSHOOT)
-                .withEndAction(new Runnable() {
-                    public void run() {
-                        avatarRef.animate().scaleX(1f).scaleY(1f)
-                                .setDuration(300).setInterpolator(DECEL).start();
-                    }
-                }).start();
+        ImageView logo = new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        int lres = getResources().getIdentifier("logo", "drawable", getPackageName());
+        if (lres != 0) logo.setImageResource(lres);
+        logo.setBackground(round(Color.WHITE, 18));
+        logo.setClipToOutline(true);
+        logo.setOutlineProvider(new ViewOutlineProvider() {
+            public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(18));
+            }
+        });
+        LinearLayout.LayoutParams lgp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        lgp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(logo, lgp);
+        animateIn(logo, 550, 14, 0.92f, 450);
 
-        TextView name = tv(core.botName(), 26, INK, true);
-        name.setGravity(Gravity.CENTER);
-        name.setPadding(0, dp(18), 0, 0);
-        box.addView(name);
-        TextView ver = tv("Sky Bot · v" + Core.APP_VERSION.replace("-test","") + (Core.APP_VERSION.contains("-test") ? " 测试版" : ""), 13, MUTED, false);
-        ver.setGravity(Gravity.CENTER);
-        ver.setPadding(0, dp(4), 0, 0);
-        box.addView(ver);
-        TextView slogan = tv("QQ · 微信 · AI · 扩展", 13, MUTED, false);
-        slogan.setGravity(Gravity.CENTER);
-        box.addView(slogan);
+        TextView badge = tv("AI BOT", 11, 0xFFE6A7FF, true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setLetterSpacing(0.35f);
+        badge.setPadding(0, dp(12), 0, 0);
+        box.addView(badge);
+        animateIn(badge, 950, 10, 1f, 400);
 
-        // 加载进度条（细条动画，不拖慢进入）
-        FrameLayout barWrap = new FrameLayout(this);
-        barWrap.setBackground(round(LINE, 999));
-        final View bar = new View(this);
-        bar.setBackground(round(ACCENT, 999));
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(0, dp(6));
-        bar.setLayoutParams(barLp);
-        barWrap.addView(bar);
-        LinearLayout.LayoutParams bwp = new LinearLayout.LayoutParams(dp(200), dp(6));
-        bwp.gravity = Gravity.CENTER_HORIZONTAL;
-        bwp.setMargins(0, dp(36), 0, dp(10));
-        box.addView(barWrap, bwp);
-        final TextView status = tv("正在加载配置…", 13, MUTED, false);
-        status.setGravity(Gravity.CENTER);
-        box.addView(status);
-
-        splash.addView(box, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(splash);
-        animateIn(name, 90, 12, 1f, 300);
-        animateIn(ver, 170, 10, 1f, 280);
-        animateIn(slogan, 230, 10, 1f, 280);
-        animateIn(barWrap, 300, 8, 1f, 260);
-        animateIn(status, 340, 8, 1f, 260);
-
-        final String[] steps = {"正在加载配置…", "正在加载插件…", "正在准备连接…"};
-        final int totalWidth = dp(200);
-        for (int i = 0; i < steps.length; i++) {
-            final int idx = i;
-            handler.postDelayed(new Runnable() {
-                public void run() {
-                    if (idx > 0) setTextFade(status, steps[idx]);
-                    else status.setText(steps[idx]);
-                    android.animation.ValueAnimator anim =
-                            android.animation.ValueAnimator.ofInt(
-                                    bar.getLayoutParams().width,
-                                    totalWidth * (idx + 1) / steps.length);
-                    anim.setDuration(240);
-                    anim.setInterpolator(DECEL);
-                    anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
-                        public void onAnimationUpdate(android.animation.ValueAnimator a) {
-                            bar.getLayoutParams().width = (Integer) a.getAnimatedValue();
-                            bar.requestLayout();
-                        }
-                    });
-                    anim.start();
-                }
-            }, idx * 260L);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER);
+        String title = "SkyBOT";
+        int[] cols = {0xFFF4F1FF, 0xFFE6A7FF, 0xFFC9B8FF, 0xFF8B7CFF, 0xFF70E1C1, 0xFFF4F1FF};
+        for (int i = 0; i < title.length(); i++) {
+            TextView ch = tv(String.valueOf(title.charAt(i)), 46, cols[i], true);
+            ch.setShadowLayer(dp(6), 0, dp(2), 0xAA17162B);
+            titleRow.addView(ch);
+            animateIn(ch, 1150 + i * 170L, 18, 0.9f, 450);
         }
-        handler.postDelayed(new Runnable() {
-            public void run() { afterSplash(); }
-        }, steps.length * 260L + 120);
+        box.addView(titleRow);
+
+        TextView sub = tv("手机上就能跑的 AI 机器人", 14, 0xFFF4F1FF, false);
+        sub.setGravity(Gravity.CENTER);
+        sub.setShadowLayer(dp(4), 0, dp(1), 0xAA17162B);
+        box.addView(sub);
+        animateIn(sub, 2250, 10, 1f, 400);
+
+        View line = new View(this);
+        line.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF8B7CFF, 0xFFE6A7FF, 0xFF70E1C1}));
+        LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(dp(120), dp(3));
+        lip.gravity = Gravity.CENTER_HORIZONTAL;
+        lip.setMargins(0, dp(14), 0, dp(14));
+        box.addView(line, lip);
+        line.setScaleX(0f);
+        line.animate().scaleX(1f).setStartDelay(2450).setDuration(500)
+                .setInterpolator(DECEL).start();
+
+        final TextView hint = tv("点任意地方进入", 12, 0xFFD8D2F5, false);
+        hint.setGravity(Gravity.CENTER);
+        box.addView(hint);
+        animateIn(hint, 2700, 8, 1f, 400);
+
+        // 四角透明文字
+        String[][] corners = {{"SKYBOT", "tl"}, {"PREVIEW", "tr"},
+                {"SkyBOT · © 2026", "bl"}, {"v" + Core.APP_VERSION + " 测试版", "br"}};
+        for (int i = 0; i < corners.length; i++) {
+            TextView c = tv(corners[i][0], 10, 0xCCF4F1FF, false);
+            c.setLetterSpacing(0.2f);
+            c.setShadowLayer(dp(3), 0, dp(1), 0xAA17162B);
+            FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2);
+            if (corners[i][1].equals("tl")) { cp.gravity = Gravity.TOP | Gravity.LEFT; cp.setMargins(dp(18), dp(20), 0, 0); }
+            if (corners[i][1].equals("tr")) { cp.gravity = Gravity.TOP | Gravity.RIGHT; cp.setMargins(0, dp(20), dp(18), 0); }
+            if (corners[i][1].equals("bl")) { cp.gravity = Gravity.BOTTOM | Gravity.LEFT; cp.setMargins(dp(18), 0, 0, dp(18)); }
+            if (corners[i][1].equals("br")) { cp.gravity = Gravity.BOTTOM | Gravity.RIGHT; cp.setMargins(0, 0, dp(18), dp(18)); }
+            root2.addView(c, cp);
+            animateIn(c, 3500 + i * 200L, 6, 1f, 500);
+        }
+        setContentView(root2);
+        final boolean[] entered = {false};
+        final Runnable enter = new Runnable() {
+            public void run() {
+                if (entered[0]) return;
+                entered[0] = true;
+                root2.animate().alpha(0f).setDuration(300).setInterpolator(DECEL)
+                        .withEndAction(new Runnable() {
+                            public void run() { afterSplash(); }
+                        }).start();
+            }
+        };
+        root2.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { enter.run(); }
+        });
+        handler.postDelayed(enter, 6000);
     }
 
     // ---------- 首次流程：介绍页 -> 管理员账号 + 协议 -> 新手连接设置（可跳过） ----------
@@ -1903,7 +1959,7 @@ public class MainActivity extends Activity {
         FrameLayout root2 = new FrameLayout(this);
         GradientDrawable sky = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF0B7CF0, 0xFF4FB2FA, 0xFFC7DFFC});
+                new int[]{0xFF17162B, 0xFF526BCE, 0xFF8B7CFF});
         root2.setBackground(sky);
         final ImageView introImg = new ImageView(this);
         introImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -8710,16 +8766,15 @@ public class MainActivity extends Activity {
         pageBox.addView(card);
 
         LinearLayout look = card();
-        look.addView(label("主题色（浅蓝默认，点色板切换并保存）"));
+        look.addView(label("主题色（极光紫）"));
         LinearLayout swatches = row();
-        String[][] themes = {{"blue", "浅蓝"}, {"purple", "紫色"}, {"pink", "粉色"},
-                {"green", "绿色"}, {"orange", "橙色"}};
-        int[] themeColors = {0xFF2F9BF0, 0xFF7B6CF0, 0xFFFF8FB3, 0xFF2FBF9B, 0xFFFF9F43};
+        String[][] themes = {{"aurora", "极光紫"}};
+        int[] themeColors = {0xFF8B7CFF};
         for (int i = 0; i < themes.length; i++) {
             final String themeKey = themes[i][0];
             FrameLayout swatch = new FrameLayout(this);
             swatch.setBackground(round(themeColors[i], 999));
-            if (core.cfg("themeColor", "blue").equals(themeKey)) {
+            if (core.cfg("themeColor", "aurora").equals(themeKey)) {
                 ImageView check = iconView("ic_check", 20, Color.WHITE);
                 FrameLayout.LayoutParams ckp = new FrameLayout.LayoutParams(dp(20), dp(20));
                 ckp.gravity = Gravity.CENTER;
@@ -10529,14 +10584,7 @@ void pageProfiles() {
                 })
                 .setNegativeButton("取消", null).show();
     }
-    String themeLabel() {
-        String t = core.cfg("themeColor", "blue");
-        if ("purple".equals(t)) return "紫色";
-        if ("pink".equals(t)) return "粉色";
-        if ("green".equals(t)) return "绿色";
-        if ("orange".equals(t)) return "橙色";
-        return "浅蓝";
-    }
+    String themeLabel() { return "极光紫"; }
     String logsText(int max) {
         StringBuilder sb = new StringBuilder();
         synchronized (core.logs) {

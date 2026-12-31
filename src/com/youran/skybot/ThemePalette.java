@@ -79,47 +79,35 @@ public class ThemePalette {
         ThemePalette p = new ThemePalette();
         p.mode = modeOf(core);
         p.dark = resolveDark(ctx, core);
-        String theme = core.cfg("themeColor", "blue");
+        String theme = core.cfg("themeColor", "aurora");
         // 每种主题色：浅色 accent / accentText / accentSoft / bg1 / bg2，
         // 深色 accent（略提亮）/ accentText（明显提亮做文字）/ accentSoft（深色托底）
         int[] light, darkSet;
-        if ("purple".equals(theme)) {
-            light = new int[]{0xFF7B6CF0, 0xFF5546C9, 0xFFECE9FF, 0xFFE6E2FF, 0xFFF3F1FF};
-            darkSet = new int[]{0xFF8B7CF5, 0xFFC2BAFF, 0xFF2C2752};
-        } else if ("pink".equals(theme)) {
-            light = new int[]{0xFFFF8FB3, 0xFFC93A68, 0xFFFFE7EF, 0xFFFFE0EA, 0xFFFFF2F6};
-            darkSet = new int[]{0xFFFF9DBD, 0xFFFFB9CE, 0xFF472636};
-        } else if ("green".equals(theme)) {
-            light = new int[]{0xFF1FA98A, 0xFF0E7A5F, 0xFFDFF7EF, 0xFFD8F5EC, 0xFFEFFAF6};
-            darkSet = new int[]{0xFF2FBF9B, 0xFF6FE3C1, 0xFF173D33};
-        } else if ("orange".equals(theme)) {
-            light = new int[]{0xFFF08A24, 0xFFB85E04, 0xFFFFF0DD, 0xFFFFE8CF, 0xFFFFF7EC};
-            darkSet = new int[]{0xFFFF9F43, 0xFFFFC27A, 0xFF453016};
-        } else {
-            light = new int[]{0xFF2F8CFF, 0xFF0F6CBD, 0xFFE0EFFF, 0xFFDBEAFE, 0xFFEAF4FF}; // 预览浅蓝
-            darkSet = new int[]{0xFF4DA3FF, 0xFF8CCBFF, 0xFF14365E}; // 预览深蓝
-        }
+        // 极光紫全套（用户定版）：主色 #8B7CFF 辅助 #526BCE 背景 #17162B
+        // 卡片 #292642 高亮 #E6A7FF 成功 #70E1C1 文字 #F4F1FF；浅色为月光白派生
+        light = new int[]{0xFF8B7CFF, 0xFF526BCE, 0xFFE9E4FF, 0xFFF4F1FF, 0xFFEDE8FF};
+        darkSet = new int[]{0xFF8B7CFF, 0xFFE6A7FF, 0xFF292642};
         if (p.dark) {
             p.accent = darkSet[0];
             p.accentText = darkSet[1];
             p.accentSoft = darkSet[2];
-            p.bg1 = 0xFF07182E;
-            p.bg2 = 0xFF0A213D;
-            p.card = 0xFF0E2747;
-            p.inputBg = 0xFF0A213D;
-            p.ink = 0xFFE6F2FF;
-            p.muted = 0xFF9DBFDD;
-            p.line = 0xFF1D4068;
-            p.navBg = 0xF20E1F30;
-            p.drawerBg = 0xFF0A213D;
-            p.hint = 0xFF7E9BB5;
-            p.success = 0xFF4ADE9C; p.successBg = 0xFF14352A;
+            p.bg1 = 0xFF17162B;
+            p.bg2 = 0xFF1E1C38;
+            p.card = 0xFF292642;
+            p.inputBg = 0xFF1E1C38;
+            p.ink = 0xFFF4F1FF;
+            p.muted = 0xFFB9B3D9;
+            p.line = 0xFF3D3866;
+            p.navBg = 0xF217162B;
+            p.drawerBg = 0xFF1E1C38;
+            p.hint = 0xFF8F89B8;
+            p.success = 0xFF70E1C1; p.successBg = 0xFF173B34;
             p.warn = 0xFFF2C14E;    p.warnBg = 0xFF3A3016;
             p.danger = 0xFFFF9A94;  p.dangerBg = 0xFF3D2327;
-            p.plan = 0xFFC2BAFF;    p.planBg = 0xFF2A2450;
-            p.grayBg = 0xFF22364C;
+            p.plan = 0xFFE6A7FF;    p.planBg = 0xFF292642;
+            p.grayBg = 0xFF292642;
             p.noticeBg = 0xFF3A3016; p.noticeText = 0xFFF0DFA3;
-            p.logText = 0xFFC4DAEE;
+            p.logText = 0xFFD8D2F5;
         } else {
             p.accent = light[0];
             p.accentText = light[1];
@@ -127,20 +115,20 @@ public class ThemePalette {
             p.bg1 = light[3];
             p.bg2 = light[4];
             p.card = Color.WHITE;
-            p.inputBg = 0xFFF0F7FF;
-            p.ink = 0xFF0F2A4A;
-            p.muted = 0xFF5B7A9E;
-            p.line = 0xFFD6E7FA;
+            p.inputBg = 0xFFF4F1FF;
+            p.ink = 0xFF292642;
+            p.muted = 0xFF6E6796;
+            p.line = 0xFFDDD6FF;
             p.navBg = 0xF2FFFFFF;
-            p.drawerBg = 0xFFF0F7FF;
-            p.hint = 0xFF8AA9C2;
-            p.success = 0xFF0E7A45; p.successBg = 0xFFE2F5EA;
+            p.drawerBg = 0xFFF4F1FF;
+            p.hint = 0xFF9A93BE;
+            p.success = 0xFF0E7A5F; p.successBg = 0xFFDFF7EF;
             p.warn = 0xFF8A5F00;    p.warnBg = 0xFFFFF1D6;
             p.danger = 0xFFB3261E;  p.dangerBg = 0xFFFFE7E4;
-            p.plan = 0xFF5B3FC4;    p.planBg = 0xFFF1EAFF;
+            p.plan = 0xFF526BCE;    p.planBg = 0xFFE9E4FF;
             p.grayBg = 0xFFEEF2F6;
             p.noticeBg = 0xFFFFF7E0; p.noticeText = 0xFF7A5B00;
-            p.logText = 0xFF33536E;
+            p.logText = 0xFF3D3866;
         }
         return p;
     }

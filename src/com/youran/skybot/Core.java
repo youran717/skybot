@@ -2571,7 +2571,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，应用内下载带进度，下载完弹系统安装） ----------
-    public static final String APP_VERSION="1.0.2";
+    public static final String APP_VERSION="1.0.3";
     public static final String UPDATE_REPO="youran717/skybot";
     /** 内存/存储统一 GB 一位小数（与 Windows/Linux 口径一致）。 */
     public static String fmtGB(long bytes){
