@@ -71,7 +71,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <a class="btn primary" href="https://github.com/youran717/skybot/releases/tag/v1.0.0-test" target="_blank" rel="noopener">下载 v1.0.0 测试版（三端）</a>
 <a class="btn" href="https://github.com/youran717/skybot" target="_blank" rel="noopener">在 GitHub 查看源码</a>
 </div>
-<div class="note">安卓：skybot-1.0.1-test.apk · Windows：skybot-windows-1.0.0-setup-fix4.exe · Linux/Termux：skybot-linux-1.0.0-test.tar.gz。配置与运行数据保存在本机；模型请求将发送至用户自行配置的服务商。</div>
+<div class="note">安卓：skybot-1.0.2-test.apk · Windows：skybot-windows-1.0.0-setup-fix4.exe · Linux/Termux：skybot-linux-1.0.0-test.tar.gz。配置与运行数据保存在本机；模型请求将发送至用户自行配置的服务商。</div>
 <div class="shots">
 <figure class="css-card c1"><b>多平台连接</b><span>微信扫码、QQ、Discord 等平台接入</span></figure>
 <figure class="css-card c2"><b>三端运行</b><span>安卓、Windows、Linux/Termux</span></figure>
@@ -91,7 +91,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 </section>
 
 <section id="release" class="reveal">
-<h2>1.0.0 测试版更新说明</h2><p class="sub">版本号升至 1.0.0 测试版，换新 logo。Windows 改原生应用程序窗口与安装程序（自定义安装目录、卸载项、启动/关闭/重启/关闭所有服务按钮），不再打开浏览器；安卓修服务启动关闭重启循环（1.0.1）；Linux 终端只写 SKYBOT 文字启动 logo，网页换新 logo。这是测试版，未经完整真机验证，遇到问题请带日志反馈。</p>
+<h2>1.0.0 测试版更新说明</h2><p class="sub">版本号升至 1.0.0 测试版，换新 logo。Windows 改原生应用程序窗口与安装程序（自定义安装目录、卸载项、启动/关闭/重启/关闭所有服务按钮），不再打开浏览器；安卓修服务启动关闭重启循环并换六人云朵图标与应用内 logo（1.0.2）；Linux 终端只写 SKYBOT 文字启动 logo，网页换新 logo。这是测试版，未经完整真机验证，遇到问题请带日志反馈。</p>
 <div class="grid">
 <div class="card"><div class="ic">市</div><h3>插件市场双切换</h3><p>可在 SkyBOT 市场（topic:skybot-plugin）与 AstrBot 官方市场之间切换并搜索、安装插件，切换状态会被记住。</p></div>
 <div class="card"><div class="ic">更</div><h3>应用内下载更新</h3><p>检查到新版本后，可在应用内下载更新包并查看进度，无需跳转外部浏览器；提供校验值时将进行完整性校验。</p></div>
@@ -105,7 +105,7 @@ footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);f
 <section id="start" class="reveal">
 <h2>快速开始</h2><p class="sub">安卓与 Windows 可直接下载安装包；Linux/Termux 可使用一条命令安装。</p>
 <div class="steps">
-<div class="step"><b class="num">1</b><h3>安装程序</h3><p>安卓安装 skybot-1.0.1-test.apk，Windows 运行 skybot-windows-1.0.0-setup-fix4.exe，Linux/Termux 按下方命令安装或解压 skybot-linux-1.0.0-test.tar.gz。</p></div>
+<div class="step"><b class="num">1</b><h3>安装程序</h3><p>安卓安装 skybot-1.0.2-test.apk，Windows 运行 skybot-windows-1.0.0-setup-fix4.exe，Linux/Termux 按下方命令安装或解压 skybot-linux-1.0.0-test.tar.gz。</p></div>
 <div class="step"><b class="num">2</b><h3>连接平台并配置模型</h3><p>新建机器人后连接微信、QQ 等平台，并在模型提供商设置中填写服务商密钥与模型名称。</p></div>
 <div class="step"><b class="num">3</b><h3>启动机器人</h3><p>在总览页启动机器人，即可在相应平台收发消息。Linux/Termux 版通过控制台 http://127.0.0.1:7493 管理。</p></div>
 </div>
@@ -132,7 +132,7 @@ class Main(Star):
 <h2>常见问题</h2><p class="sub">以下说明适用于 1.0.0 测试版 三端版本。</p>
 <div class="faq">
 <details><summary>是否需要自备服务器？</summary><p>不需要。SkyBOT 在安卓手机、Windows 电脑或 Linux/Termux 环境中本地运行。运行设备需保持开机，且程序不应被系统后台管理终止。</p></details>
-<details><summary>支持哪些平台与系统？</summary><p>1.0.0 测试版提供安卓、Windows 与 Linux/Termux 三个版本，下载文件分别为 skybot-1.0.1-test.apk、skybot-windows-1.0.0-setup-fix4.exe 与 skybot-linux-1.0.0-test.tar.gz。</p></details>
+<details><summary>支持哪些平台与系统？</summary><p>1.0.0 测试版提供安卓、Windows 与 Linux/Termux 三个版本，下载文件分别为 skybot-1.0.2-test.apk、skybot-windows-1.0.0-setup-fix4.exe 与 skybot-linux-1.0.0-test.tar.gz。</p></details>
 <details><summary>微信连接是否存在账号风险？</summary><p>微信连接采用官方 ClawBot 扫码接口，但任何第三方接入方式均无法保证账号绝对不受限制。建议遵守平台规则、控制回复频率，并优先使用非主要账号测试。</p></details>
 <details><summary>模型服务是否收费？</summary><p>SkyBOT 本身以 MIT 许可证开源。AI 回复使用用户自行配置的模型服务，费用与免费额度以相应服务商的规定为准；也可配置本地模型服务。</p></details>
 <details><summary>与 AstrBot 是什么关系？</summary><p>SkyBOT 与 AstrBot 为两个独立项目。SkyBOT 支持导入、导出 AstrBot 配置，插件市场也可切换至 AstrBot 官方市场；兼容范围以实际插件所用接口为准，不保证全部兼容。</p></details>
@@ -146,7 +146,7 @@ class Main(Star):
 <h2>下载 SkyBOT 1.0.0 测试版</h2>
 <p>当前版本为 v1.0.0 测试版，MIT 开源。安卓、Windows 与 Linux/Termux 三端安装包均发布于 GitHub Releases。</p>
 <div class="dl-grid">
-<div class="card"><h3>安卓</h3><p><code>skybot-1.0.1-test.apk</code></p><p>下载后在安卓设备上安装。</p></div>
+<div class="card"><h3>安卓</h3><p><code>skybot-1.0.2-test.apk</code></p><p>下载后在安卓设备上安装。</p></div>
 <div class="card"><h3>Windows</h3><p><code>skybot-windows-1.0.0-setup-fix4.exe</code></p><p>下载后运行可执行文件。</p></div>
 <div class="card"><h3>Linux / Termux</h3><p><code>skybot-linux-1.0.0-test.tar.gz</code></p><p>也可使用上方一条命令安装。</p></div>
 </div>
