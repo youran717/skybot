@@ -56,7 +56,7 @@ public class PluginManager {
     };
     static final long MAX_PLUGIN_BYTES = 20L * 1024 * 1024;
     static final int API_VERSION = 1;
-    static final String RUNTIME_VERSION = "3.14.2-10"; // -10: Web API 路由字面匹配修复，触发重解压
+    static final String RUNTIME_VERSION = "3.14.2-11"; // -11: Event 补 get_extra/set_extra 兼容，触发重解压
     static final long DISPATCH_TIMEOUT_MS = 10000;
     static final long LOAD_TIMEOUT_MS = 30000;
 

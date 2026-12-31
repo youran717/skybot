@@ -134,6 +134,79 @@ public class MainActivity extends Activity {
     int pluginTab = 0;        // 0已安装 1插件市场
     String marketSearchText = ""; // 市场搜索词（切页保留）
     int dataTab = 0;          // 0统计 1对话 2日志 3追踪
+    TextView liveLogView, liveTraceView;
+    ScrollView liveLogScroll, liveTraceScroll;
+    String liveLogText = "", liveTraceText = "", liveDataSig = "";
+    boolean livePolling = false;
+    final Runnable livePoll = new Runnable() {
+        public void run() {
+            if (tab != 6) { livePolling = false; return; }
+            try {
+                if (dataTab == 2 && liveLogView != null && liveLogView.getParent() != null) {
+                    String now = logsText(120);
+                    if (!now.equals(liveLogText)) {
+                        final ScrollView ls = liveLogScroll;
+                        boolean nearBottom = ls == null || ls.getChildAt(0) == null
+                            || ls.getScrollY() + ls.getHeight()
+                               >= ls.getChildAt(0).getHeight() - dp(80);
+                        liveLogText = now;
+                        liveLogView.setText(now);
+                        if (nearBottom) handler.post(new Runnable() {
+                            public void run() { if (ls != null) ls.fullScroll(View.FOCUS_DOWN); }
+                        });
+                    }
+                } else if (dataTab == 3 && liveTraceView != null && liveTraceView.getParent() != null) {
+                    String now = tracesText();
+                    if (!now.equals(liveTraceText)) {
+                        final ScrollView ts = liveTraceScroll;
+                        boolean nearBottom = ts == null || ts.getChildAt(0) == null
+                            || ts.getScrollY() + ts.getHeight()
+                               >= ts.getChildAt(0).getHeight() - dp(80);
+                        liveTraceText = now;
+                        liveTraceView.setText(now);
+                        if (nearBottom) handler.post(new Runnable() {
+                            public void run() { if (ts != null) ts.fullScroll(View.FOCUS_DOWN); }
+                        });
+                    }
+                } else if (dataTab == 0 || dataTab == 1) {
+                    String sig = core.todayMsg.get() + "/" + core.tokenTodayTotal() + "/"
+                        + core.sessionList().size() + "/" + core.messages.size() + "/" + core.running;
+                    if (!liveDataSig.isEmpty() && !sig.equals(liveDataSig)) {
+                        liveDataSig = sig;
+                        refreshCurrentPreservingScroll();
+                    } else liveDataSig = sig;
+                }
+            } catch (Exception ignored) {}
+            handler.postDelayed(this, 1000);
+        }
+    };
+    void startLivePoll() {
+        if (livePolling) return;
+        livePolling = true;
+        handler.postDelayed(livePoll, 1000);
+    }
+    // 日志/追踪独立滚动区：固定高度内上下滑看旧日志，不被外层页面滚动和文字选中吃掉手势
+    ScrollView logScroller(TextView v) {
+        v.setTextIsSelectable(false);
+        v.setFocusable(false);
+        final ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setNestedScrollingEnabled(true);
+        sv.setVerticalScrollBarEnabled(true);
+        sv.setScrollbarFadingEnabled(false);
+        sv.addView(v, new ScrollView.LayoutParams(-1, -2));
+        sv.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View view, android.view.MotionEvent e) {
+                if (view.getParent() != null)
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
+                return false;
+            }
+        });
+        sv.post(new Runnable() {
+            public void run() { sv.fullScroll(View.FOCUS_DOWN); }
+        });
+        return sv;
+    }
     int configTab = 0;        // 0 AI 1平台与消息 2访问控制 3插件
     FrameLayout pluginPanelOverlay; // 插件 pages 面板全屏层（WebView），null=没打开
     // ---- 动画状态 ----
@@ -8935,6 +9008,7 @@ void pageProfiles() {
 
     // ---------- 数据 ----------
     void pageLogsSections() {
+        startLivePoll();
         bigTitle("数据与日志");
         tabRow(new String[]{"统计", "对话", "日志", "追踪"}, dataTab,
                 new java.util.function.IntConsumer() {
@@ -9044,10 +9118,13 @@ void pageProfiles() {
         if (dataTab == 2) {
         section("日志");
         LinearLayout logCard = card();
-        final TextView logView = tvRaw(logsText(120), 12, pal.logText, false);
+        liveLogText = logsText(120);
+        final TextView logView = tvRaw(liveLogText, 12, pal.logText, false);
+        liveLogView = logView;
+        startLivePoll();
         logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextIsSelectable(true);
-        logCard.addView(logView);
+        liveLogScroll = logScroller(logView);
+        logCard.addView(liveLogScroll, new LinearLayout.LayoutParams(-1, dp(420)));
         LinearLayout logActions = row();
         Button shareLogs = btn("分享日志", false);
         shareLogs.setOnClickListener(new View.OnClickListener() {
@@ -9077,10 +9154,13 @@ void pageProfiles() {
         if (dataTab == 3) {
         section("追踪（每次消息处理）");
         LinearLayout traceCard = card();
-        TextView traceView = tvRaw(tracesText(), 12, pal.logText, false);
+        liveTraceText = tracesText();
+        TextView traceView = tvRaw(liveTraceText, 12, pal.logText, false);
+        liveTraceView = traceView;
+        startLivePoll();
         traceView.setTypeface(Typeface.MONOSPACE);
-        traceView.setTextIsSelectable(true);
-        traceCard.addView(traceView);
+        liveTraceScroll = logScroller(traceView);
+        traceCard.addView(liveTraceScroll, new LinearLayout.LayoutParams(-1, dp(420)));
         pageBox.addView(traceCard);
 
         }

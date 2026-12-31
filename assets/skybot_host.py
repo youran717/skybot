@@ -276,6 +276,7 @@ class Event:
         self.timestamp_ms = raw.get("timestampMs", 0)
         self._stopped = False
         self._result = None
+        self._extras = {}
         self.message_obj = _MessageObj(self)
 
     # SkyBOT 写法
@@ -355,6 +356,19 @@ class Event:
 
     def continue_event(self):
         self._stopped = False
+
+    def is_stopped(self):
+        return self._stopped
+
+    # AstrBot 插件在事件上挂临时数据的写法：set_extra 存、get_extra 取
+    def set_extra(self, key, value):
+        self._extras[key] = value
+
+    def get_extra(self, key, default=None):
+        return self._extras.get(key, default)
+
+    def clear_extra(self):
+        self._extras.clear()
 
 
 AstrMessageEvent = Event
