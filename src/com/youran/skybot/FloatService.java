@@ -406,12 +406,10 @@ public class FloatService extends Service {
         final Core core = Core.get(this);
         core.setDesiredRunning(false);
         try { stopService(new Intent(this, BotService.class)); } catch (Exception ignored) {}
+        // 只由 BotService.onDestroy 串行停 Core，延迟兜底停会误杀刚重启的服务
         handler.postDelayed(new Runnable() {
-            public void run() {
-                if (core.running) core.stop();
-                refresh(core, true);
-            }
-        }, 400);
+            public void run() { refresh(core, true); }
+        }, 600);
         refreshLater();
     }
 

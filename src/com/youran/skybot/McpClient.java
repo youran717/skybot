@@ -65,7 +65,7 @@ public class McpClient {
         params.put("protocolVersion","2025-03-26");
         params.put("capabilities",new JSONObject());
         JSONObject info=new JSONObject();
-        info.put("name","SkyBOT"); info.put("version","0.6.6");
+        info.put("name","SkyBOT"); info.put("version","1.0.0");
         params.put("clientInfo",info);
         rpc("initialize",params,false);
         try{ rpc("notifications/initialized",new JSONObject(),true); }

@@ -36,7 +36,7 @@ import pluginapi  # noqa: E402
 
 sys.modules.setdefault("skybot", pluginapi)
 pluginapi.install_astrbot_modules()
-VERSION = "0.6.6"
+VERSION = "1.0.0"
 DEFAULT_PORT = 7493  # 控制台统一端口；不用 AstrBot 的 6185（面板）/6199（QQ 连接）
 ASTRBOT_PORTS = (6185, 6199)
 LEGACY_CONSOLE_PORTS = (7473, 6185, 6199)  # 旧控制台端口，启动时自动迁到 7493
@@ -209,7 +209,7 @@ class Core:
                              if isinstance(v, (int, float)) and v > _now}
         except Exception:
             self.sessions = {}
-        self.initial_password = ""  # 0.6.6 Windows 不要登录密码，不生成初始密码
+        self.initial_password = ""  # 1.0.0 Windows 不要登录密码，不生成初始密码
         self._save_timer = None
         self._apply_proxy()
         self.scan_plugins()
@@ -1712,8 +1712,16 @@ def serve(core, port, lan):
                 else:
                     self._send(200, ui_html.encode("utf-8"))
                 return
-            if path == "/favicon.ico":
-                self._send(204, b"")
+            if path in ("/favicon.ico", "/logo.png"):
+                logo_path = os.path.join(APP_DIR, "logo.png")
+                try:
+                    with open(logo_path, "rb") as _f:
+                        logo_data = _f.read()
+                except Exception:
+                    self._send(204, b"")
+                    return
+                self._send(200, ("__raw__", logo_data, "image/png", None),
+                           {"Cache-Control": "max-age=86400"})
                 return
             result = api.handle(self, method, path, query, body)
             self._send(result[0], result[1], result[2] if len(result) > 2 else None)
@@ -1788,7 +1796,7 @@ def main():
         if not args.no_browser:
             open_console("http://127.0.0.1:%d/" % port)
         return
-    server, real_port = serve(core, port, False)  # 0.6.6 无密码，只绑本机
+    server, real_port = serve(core, port, False)  # 1.0.0 无密码，只绑本机
     url = "http://127.0.0.1:%d/" % real_port
     core.log("SkyBOT %s 控制台已启动：%s（数据目录 %s）" % (VERSION, url, data_dir))
     threading.Thread(target=core.scheduler_loop, daemon=True).start()

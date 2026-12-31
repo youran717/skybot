@@ -379,7 +379,7 @@ public class DiscordClient {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent", "DiscordBot (SkyBot, 0.6.6)");
+        c.setRequestProperty("User-Agent", "DiscordBot (SkyBot, 1.0.0)");
         c.setRequestProperty("Authorization", "Bot " + token);
         if (body != null) {
             c.setDoOutput(true);

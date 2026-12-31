@@ -27,6 +27,12 @@ public class BotService extends Service {
     PowerManager.WakeLock lock;
     Handler handler = new Handler(Looper.getMainLooper());
     boolean refreshing = false;
+    // 启停串行工作线程：core.start/stop 含插件扫描、端口绑定、连接关闭，
+    // 绝不在主线程同步跑（主线程卡死会被系统杀进程，START_STICKY 又拉起，
+    // 表现为启动就重启、关闭还重启的循环）。
+    static final java.util.concurrent.ExecutorService WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    static volatile int generation = 0;
 
     public IBinder onBind(Intent i) { return null; }
 
@@ -38,12 +44,30 @@ public class BotService extends Service {
         }
         startForeground(1, buildNotification(core));
         applyWakeLock(core);
-        core.start();
-        // core.start 后再刷一次通知，让状态从「启动中」变「运行中」
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            nm.notify(1, buildNotification(core));
-        } catch (Exception ignored) {}
+        final int gen = ++generation;
+        WORKER.execute(new Runnable() {
+            public void run() {
+                Core c = Core.get(BotService.this);
+                if (gen != generation || !c.desiredRunning()) return;
+                try {
+                    c.start();
+                } catch (Throwable t) {
+                    // 启动失败清掉期望状态并停服务，不让粘性服务反复拉起崩溃循环
+                    c.log("服务启动失败，已停止自动重启（中文提示：看日志上一行原因，"
+                            + "修好后手动点启动）：" + t);
+                    c.setDesiredRunning(false);
+                    try { stopForeground(true); } catch (Exception ignored) {}
+                    stopSelf();
+                    return;
+                }
+                if (gen != generation) return;
+                try {
+                    NotificationManager nm = (NotificationManager)
+                            getSystemService(NOTIFICATION_SERVICE);
+                    nm.notify(1, buildNotification(c));
+                } catch (Exception ignored) {}
+            }
+        });
         startRefresh();
         return START_STICKY;
     }
@@ -88,7 +112,7 @@ public class BotService extends Service {
         handler.postDelayed(new Runnable() {
             public void run() {
                 Core core = Core.get(BotService.this);
-                if (!core.desiredRunning() || !core.running) { refreshing = false; return; }
+                if (!core.desiredRunning()) { refreshing = false; return; }
                 try {
                     NotificationManager nm = (NotificationManager)
                             getSystemService(NOTIFICATION_SERVICE);
@@ -103,7 +127,15 @@ public class BotService extends Service {
     public void onDestroy() {
         refreshing = false;
         handler.removeCallbacksAndMessages(null);
-        Core.get(this).stop();
+        generation++;
+        // 与启动任务同一串行队列：先启动完再停，或先停完再启动，顺序不乱；
+        // 不在主线程同步停连接/插件，避免关闭时卡死被杀又被拉起。
+        WORKER.execute(new Runnable() {
+            public void run() {
+                try { Core.get(BotService.this).stop(); }
+                catch (Throwable ignored) {}
+            }
+        });
         try { if (lock != null && lock.isHeld()) lock.release(); } catch (Exception ignored) {}
         super.onDestroy();
     }

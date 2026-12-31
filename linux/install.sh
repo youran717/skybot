@@ -1,5 +1,5 @@
 #!/bin/sh
-# SkyBOT Linux / Termux 安装脚本（版本 0.6.6）。
+# SkyBOT Linux / Termux 安装脚本（版本 1.0.0）。
 #
 # 两种用法：
 # 1) 已经解压好安装包，在解压目录里运行：  ./install.sh
@@ -12,7 +12,7 @@
 # Termux 放 $PREFIX/bin，Linux 放 ~/.local/bin。
 set -eu
 
-VERSION="0.6.6"
+VERSION="1.0.0"
 DEST="${SKYBOT_HOME:-$HOME/skybot}"
 IS_TERMUX=0
 case "${PREFIX:-}" in

@@ -3466,13 +3466,13 @@ def _install_mcp_stub():
         "PromptMessage": {"role": "user"},
         "GetPromptResult": {"messages": []},
         "ListPromptsResult": {"prompts": []},
-        "Implementation": {"name": "skybot", "version": "0.6.6"},
+        "Implementation": {"name": "skybot", "version": "1.0.0"},
         "ServerCapabilities": {},
         "ClientCapabilities": {},
         "InitializeResult": {"protocolVersion": "2024-11-05",
                              "capabilities": {},
                              "serverInfo": {"name": "skybot",
-                                            "version": "0.6.6"}},
+                                            "version": "1.0.0"}},
         "EmptyResult": {},
         "Root": {},
         "ListRootsResult": {"roots": []},
@@ -3596,7 +3596,7 @@ def _install_mcp_stub():
                 return types_mod.InitializeResult()
             result = await self._transport.request("initialize", {
                 "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "SkyBOT", "version": "0.6.6"}})
+                "clientInfo": {"name": "SkyBOT", "version": "1.0.0"}})
             await self._transport.notify("notifications/initialized")
             return types_mod.InitializeResult(**result) \
                 if isinstance(result, dict) else result

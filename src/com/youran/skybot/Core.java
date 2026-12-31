@@ -1110,12 +1110,18 @@ public class Core {
         serverError=""; onebotListening=false;
         // 机器人服务：各机器人监听端口在 startBotRuntime 里同步绑定，
         // 绑失败带中文原因，不假装运行
-        pluginManager.loadAll();
-        synchronized(bots){ for(JSONObject b:bots){
-            BotRuntime rt=runtimes.get(js(b,"id",""));
-            if(rt!=null) startBotRuntime(rt);
-        }}
-        startTaskScheduler();
+        try{
+            pluginManager.loadAll();
+            synchronized(bots){ for(JSONObject b:bots){
+                BotRuntime rt=runtimes.get(js(b,"id",""));
+                if(rt!=null) startBotRuntime(rt);
+            }}
+            startTaskScheduler();
+        }catch(RuntimeException e){
+            running=false;
+            log("SkyBOT启动失败："+e.getMessage());
+            throw e;
+        }
         log("SkyBOT正在运行");
     }
     public void startDiscord(){
@@ -2307,7 +2313,7 @@ public class Core {
     String httpGetH(String url,Map<String,String> headers,int timeout) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.6");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/1.0.0");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         return readResp(c);
     }
@@ -2316,7 +2322,7 @@ public class Core {
         c.setRequestMethod("POST"); c.setDoOutput(true);
         c.setConnectTimeout(timeout); c.setReadTimeout(timeout);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/0.6.6");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 SkyBot/1.0.0");
         if(headers!=null) for(Map.Entry<String,String> e:headers.entrySet()) c.setRequestProperty(e.getKey(),e.getValue());
         OutputStream os=c.getOutputStream(); os.write(body.getBytes("UTF-8")); os.close();
         return readResp(c);
@@ -2565,7 +2571,7 @@ public class Core {
     }
 
     // ---------- 更新检查（GitHub Release，应用内下载带进度，下载完弹系统安装） ----------
-    public static final String APP_VERSION="0.6.6";
+    public static final String APP_VERSION="1.0.1";
     public static final String UPDATE_REPO="youran717/skybot";
     /** 内存/存储统一 GB 一位小数（与 Windows/Linux 口径一致）。 */
     public static String fmtGB(long bytes){

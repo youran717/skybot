@@ -11,8 +11,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 VENDOR = os.path.join(ROOT, "vendor")
 ZIG = os.path.expanduser("~/workspace/toolchain/zig-x86_64-linux-0.14.1/zig")
-OUT = os.path.expanduser("~/workspace/your_files/skybot-windows-0.6.6.exe")
-VERSION = "0.6.6"
+OUT = os.path.expanduser("~/workspace/your_files/skybot-windows-1.0.0-setup-fix4.exe")
+VERSION = "1.0.0"
 
 
 def build_ui():
@@ -45,8 +45,9 @@ def build_payload():
             z.writestr("runtime/" + name, data)
         for name in ("main.py", "api.py", "astrbot_io.py", "astrbot_compat.py",
                      "platforms.py", "pluginapi.py",
-                     "qrcodegen.py", "ui.html", "pip.whl"):
+                     "qrcodegen.py", "ui.html", "pip.whl", "logo.png"):
             z.write(os.path.join(APP, name), "app/" + name)
+        z.write(os.path.join(ROOT, "launcher", "webview2", "WebView2Loader.dll"), "WebView2Loader.dll")
         z.comment = b"SKYBOT_PAYLOAD_V1 " + VERSION.encode()
     payload = buf.getvalue()
     print("payload", len(payload))
@@ -81,7 +82,8 @@ def main():
     exe_tmp = os.path.join(ROOT, "launcher", "skybot-launcher.exe")
     cmd = [ZIG, "cc", "-target", "x86_64-windows-gnu", "-O2",
            "-Wl,--subsystem,windows",
-           "-o", exe_tmp, launcher]
+           "-o", exe_tmp, launcher, "-luser32", "-lole32", "-lws2_32", "-lgdi32",
+           "-lshell32", "-lcomctl32", "-ladvapi32", "-luuid"]
     if res:
         cmd.append(res)
     r = subprocess.run(cmd, capture_output=True, text=True)

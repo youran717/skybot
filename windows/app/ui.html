@@ -4,21 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SkyBOT 电脑版</title>
+<link rel="icon" href="/logo.png">
 <style>
 
 :root{
-  --bg:#e9f3fe; --bg2:#dcecfb; --card:#ffffff; --card2:#f3f8ff;
-  --text:#16324f; --muted:#6b87a3; --line:#d7e6f5;
-  --blue:#2f8cff; --blue2:#57b6ff; --blue-soft:#e3f0ff; --blue-deep:#1668c4;
-  --green:#22b573; --amber:#f5a623; --red:#ef5b6b; --violet:#7c6cf0;
-  --shadow:0 8px 28px rgba(47,140,255,.10),0 2px 6px rgba(22,50,79,.05);
+  --bg:#17162B; --bg2:#1E1B38; --card:#292642; --card2:#211E3D;
+  --text:#F4F1FF; --muted:#B9B0E6; --line:rgba(230,167,255,.18);
+  --blue:#8B7CFF; --blue2:#E6A7FF; --blue-soft:rgba(139,124,255,.24); --blue-deep:#526BCE;
+  --green:#70E1C1; --amber:#E6A7FF; --red:#E6A7FF; --violet:#8B7CFF;
+  --shadow:0 10px 26px rgba(0,0,0,.30),0 2px 6px rgba(0,0,0,.20);
   --radius:16px; --sidebar:236px;
 }
 html[data-theme="dark"]{
-  --bg:#0a1626; --bg2:#0d1d33; --card:#12253d; --card2:#0f2036;
-  --text:#e6f1fd; --muted:#93aec9; --line:#1f3a59;
-  --blue:#4da3ff; --blue2:#6fc2ff; --blue-soft:#17365c; --blue-deep:#8fc6ff;
-  --shadow:0 8px 28px rgba(0,0,0,.35);
+  --bg:#17162B; --bg2:#1E1B38; --card:#292642; --card2:#211E3D;
+  --text:#F4F1FF; --muted:#B9B0E6; --line:rgba(230,167,255,.18);
+  --blue:#8B7CFF; --blue2:#E6A7FF; --blue-soft:rgba(139,124,255,.24); --blue-deep:#526BCE;
+  --shadow:0 10px 26px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
@@ -34,7 +35,7 @@ svg.ic{width:19px;height:19px;flex:none;stroke:currentColor;fill:none;stroke-wid
 /* 左菜单 */
 .sidebar{width:var(--sidebar);flex:none;display:flex;flex-direction:column;background:var(--card);border-right:1px solid var(--line);padding:18px 14px 14px;z-index:20}
 .logo{display:flex;align-items:center;gap:11px;padding:2px 8px 16px}
-.logo-mark{width:42px;height:42px;border-radius:13px;background:linear-gradient(140deg,var(--blue2),var(--blue-deep));display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(47,140,255,.4)}
+.logo-mark{width:46px;height:46px;border-radius:13px;object-fit:cover;flex:none;box-shadow:0 6px 16px rgba(82,107,206,.35)}
 .logo-mark svg{width:24px;height:24px;stroke:#fff}
 .logo h1{font-size:19px;letter-spacing:.5px;line-height:1.1}
 .logo h1 b{color:var(--blue)}
@@ -381,7 +382,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
   <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
   <aside class="sidebar">
     <div class="logo">
-      <div class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-1 4-6 8-6 3 0 4 2 6 2"/><path d="M3 20c3-1.2 6-1.2 9 0s6 1.2 9 0"/><circle cx="16.5" cy="7.5" r="2.6"/><path d="M12 11c-.5-2 .5-4 2.5-4.5"/></svg></div>
+      <img class="logo-mark" src="/logo.png" alt="SkyBOT">
       <div><h1>Sky<b>BOT</b></h1><small>电脑版 · Windows</small></div>
     </div>
     <nav id="nav">
@@ -400,7 +401,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     </nav>
     <div class="side-settings">
       <button class="nav-item" data-page="settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg><span>系统设置</span></button>
-      <div class="side-ver"><span id="sideVersion">v0.6.6</span><span class="sp"></span>
+      <div class="side-ver"><span id="sideVersion">v1.0.0</span><span class="sp"></span>
       <button class="theme-btn" title="切换深色 / 浅色" onclick="toggleTheme()"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></button></div>
     </div>
   </aside>
@@ -409,7 +410,7 @@ select{transition:border-color .2s ease,box-shadow .2s ease,background-color .3s
     <header class="topbar">
       <button class="hamburger" onclick="toggleDrawer()" aria-label="菜单"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div><h2 id="pageTitle">总览</h2><div class="sub" id="pageSub">一眼看清机器人现在跑得怎么样</div></div>
-      <span class="tag" id="versionTag">v0.6.6</span>
+      <span class="tag" id="versionTag">v1.0.0</span>
       <div class="opt-wrap">
         <button class="opt-btn" onclick="toggleOptions(event)" aria-label="选项"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg><span data-i18n="选项">选项</span></button>
         <div class="opt-menu" id="optionsMenu">

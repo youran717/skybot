@@ -108,3 +108,17 @@ Linux/Windows 网页扩展面板 bridge 改为注入 <head> 最前面（页面 h
   工具调用、WebUI 后端路由等深度 API 未实现（占位不崩导入）。
 - 未真机 Windows 验证：embeddable Python 的 ._pth 路径、Edge app 窗口、
   开机自启注册表、中文路径都只做了代码层处理。
+
+## Windows 安装与卸载（1.0.0 setup fix2 起）
+
+安装窗口选目录（默认 `%LOCALAPPDATA%\Programs\SkyBOT`），装完写卸载注册表
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SkyBOT`，Windows
+设置「应用」里能找到 SkyBOT 并卸载；开始菜单也有「卸载 SkyBOT」。
+卸载会删安装目录（含 skybot-data 数据）、快捷方式和卸载记录，先关 SkyBOT 窗口。
+
+手动卸载（旧版没写注册表、设置里找不到时）：关 SkyBOT，任务管理器结束
+pythonw.exe，删除安装文件夹（默认 `%LOCALAPPDATA%\Programs\SkyBOT`，
+在资源管理器地址栏粘贴这个路径回车），再删桌面/开始菜单 SkyBOT 快捷方式。
+
+打不开排查：窗口依赖 Microsoft Edge WebView2 Runtime（Win11 自带）；
+日志在安装目录 `skybot-data\logs\launcher.log` 和 `launcher-python.log`。
